@@ -18,6 +18,27 @@ import heroDeskImg from '../assets/images/hero_carnage_desk_1798220984468.jpg';
 import modeDelireImg from '../assets/images/mode_sujet_libre_1798220985595.jpg';
 import modeGribouillisImg from '../assets/images/mode_gribouillis_1798220985465.jpg';
 import modeBonusImg from '../assets/images/mode_carnage_bonus_1798220988556.jpg';
+import {
+  CATEGORY_COUNT,
+  DUO_CATEGORY_PRESETS,
+  TOTAL_WORD_COUNT,
+  WORD_BANKS_BY_CATEGORY,
+  WORD_CATEGORY_LABELS,
+} from './wordBanks';
+import {
+  EXTRA_DRAWING_PROMPTS,
+  EXTRA_MASHUP_ACTIONS,
+  EXTRA_MASHUP_SUBJECTS,
+  EXTRA_MASHUP_TWISTS,
+} from './extraPrompts';
+
+export {
+  CATEGORY_COUNT,
+  DUO_CATEGORY_PRESETS,
+  TOTAL_WORD_COUNT,
+  WORD_BANKS_BY_CATEGORY,
+  WORD_CATEGORY_LABELS,
+};
 
 export const STUDIO_ASSETS = {
   heroDesk: heroDeskImg,
@@ -898,6 +919,7 @@ export const DRAWING_PROMPTS: DrawingPrompt[] = [
     maxAge: 99,
     tiers: ['10-12', '13-15', '16+'],
   },
+  ...EXTRA_DRAWING_PROMPTS,
 ];
 
 // Combinatorial Mashup Machine for infinite fresh Ty Carnage-style prompts
@@ -918,6 +940,7 @@ const MASHUP_SUBJECTS: { text: string; minAge: number; maxAge: number }[] = [
   { text: 'Un frigo qui s’enfuit', minAge: 8, maxAge: 99 },
   { text: 'Un mage qui a perdu ses lunettes', minAge: 9, maxAge: 99 },
   { text: 'Un blob gélatineux en costume-cravate', minAge: 11, maxAge: 99 },
+  ...EXTRA_MASHUP_SUBJECTS,
 ];
 
 const MASHUP_ACTIONS: { text: string; minAge: number; maxAge: number }[] = [
@@ -933,6 +956,7 @@ const MASHUP_ACTIONS: { text: string; minAge: number; maxAge: number }[] = [
   { text: 'qui lance une révolution dans un supermarché', minAge: 10, maxAge: 99 },
   { text: 'qui fait du surf sur une vague de spaghettis', minAge: 6, maxAge: 99 },
   { text: 'qui essaie de cacher un éléphant dans sa chambre', minAge: 6, maxAge: 99 },
+  ...EXTRA_MASHUP_ACTIONS,
 ];
 
 const MASHUP_TWISTS: string[] = [
@@ -944,6 +968,7 @@ const MASHUP_TWISTS: string[] = [
   'au sommet d’une montagne de coussins',
   'avec au moins trois trucs en train de voler dans les airs',
   'en pleine nuit éclairée par une lampe de poche',
+  ...EXTRA_MASHUP_TWISTS,
 ];
 
 export const CHALLENGE_CARDS: ChallengeCard[] = [
@@ -1340,7 +1365,11 @@ function shuffle<T>(items: T[]): T[] {
   return copy;
 }
 
-export function generateMashupPrompt(minAge: number, maxAge: number): DrawingPrompt {
+export function generateMashupPrompt(
+  minAge: number,
+  maxAge: number,
+  targetMode: Exclude<CarnageMode, 'all'> = 'detournement'
+): DrawingPrompt {
   const validSubjects = MASHUP_SUBJECTS.filter((s) => s.minAge <= minAge && s.maxAge >= maxAge);
   const validActions = MASHUP_ACTIONS.filter((a) => a.minAge <= minAge && a.maxAge >= maxAge);
 
@@ -1359,7 +1388,7 @@ export function generateMashupPrompt(minAge: number, maxAge: number): DrawingPro
     title: `${subject.text} ${action.text}`,
     spark: `Bonus d’ambiance : ${twist}.`,
     carnageTip: 'Combinaison aléatoire : lâche-toi sur les expressions et invente le décor le plus fou possible !',
-    mode: 'detournement',
+    mode: targetMode,
     minAge,
     maxAge,
     tiers: tiers.length > 0 ? tiers : ['10-12', '13-15'],
@@ -1377,8 +1406,8 @@ export function pickPromptForAges(
   const oldest = ages.length > 0 ? Math.max(...ages) : 13;
 
   // Chance to craft an infinite combinatorial mashup when allowed & mode fits
-  if (allowMashups && (mode === 'all' || mode === 'detournement' || mode === 'delire') && Math.random() < 0.22) {
-    return generateMashupPrompt(youngest, oldest);
+  if (allowMashups && (mode === 'all' || mode === 'detournement' || mode === 'delire') && Math.random() < 0.28) {
+    return generateMashupPrompt(youngest, oldest, mode === 'delire' ? 'delire' : 'detournement');
   }
 
   let pool = DRAWING_PROMPTS.filter((p) => {
@@ -1527,191 +1556,6 @@ export function pickRandomSeedWord(exclude: string[] = []): string {
   return randomItem(pool.length > 0 ? pool : RANDOM_SEED_WORDS);
 }
 
-export const WORD_CATEGORY_LABELS: Record<WordCategory, string> = {
-  all: 'Tout mélangé',
-  animal: 'Animal',
-  adjectif: 'Adjectif',
-  objet: 'Objet',
-  personnage: 'Personnage',
-  nourriture: 'Nourriture',
-  lieu: 'Lieu',
-};
-
-export const WORD_BANKS_BY_CATEGORY: Record<Exclude<WordCategory, 'all'>, string[]> = {
-  animal: [
-    'Canard',
-    'Chat',
-    'Dragon',
-    'Requin',
-    'Panda',
-    'Lama',
-    'Pieuvre',
-    'Renard',
-    'Pigeon',
-    'Hibou',
-    'Escargot',
-    'Gorille',
-    'Tigre',
-    'Baleine',
-    'Hérisson',
-    'T-Rex',
-    'Manchot',
-    'Koala',
-    'Caméléon',
-    'Crabe',
-    'Loup',
-    'Hamster',
-    'Poule',
-    'Raton laveur',
-    'Éléphant',
-    'Flamant rose',
-    'Crocodile',
-    'Grenouille',
-  ],
-  adjectif: [
-    'Géant',
-    'Minuscule',
-    'En panique',
-    'Furieux',
-    'Invisible',
-    'Gluant',
-    'Électrique',
-    'Royal',
-    'Maladroit',
-    'Endormi',
-    'Cosmique',
-    'Déguisé',
-    'Gonflable',
-    'Rebelle',
-    'Mignon',
-    'Mutant',
-    'Pixelisé',
-    'Flottant',
-    'Gelé',
-    'Explosif',
-    'Timide',
-    'Hypnotisé',
-    'Futuriste',
-    'Fâché',
-    'Rayé',
-    'Magique',
-  ],
-  objet: [
-    'Skateboard',
-    'Parapluie',
-    'Aspirateur',
-    'Grille-pain',
-    'Baskets',
-    'Guitare',
-    'Fusée',
-    'Couronne',
-    'Manette',
-    'Valise',
-    'Trampoline',
-    'Télécommande',
-    'Chaussette',
-    'Trottinette',
-    'Sac à dos',
-    'Lampe magique',
-    'Catapulte',
-    'Vélo',
-    'Réveil',
-    'Micro-ondes',
-    'Crayon',
-    'Bateau',
-    'Avion',
-    'Cactus',
-    'Nuage',
-    'Éclair',
-  ],
-  personnage: [
-    'Ange',
-    'Pirate',
-    'Ninja',
-    'Fantôme',
-    'Robot',
-    'Chevalier',
-    'Sorcier',
-    'Vampire',
-    'Alien',
-    'Samouraï',
-    'Sirène',
-    'Squelette',
-    'Fée',
-    'Roi',
-    'Super-héros',
-    'Détective',
-    'Astronaute',
-    'Monstre',
-    'Savant fou',
-    'Viking',
-    'Espion',
-    'Zombie',
-    'Licorne',
-    'Clown',
-  ],
-  nourriture: [
-    'Pizza',
-    'Sushi',
-    'Croissant',
-    'Glace',
-    'Fromage',
-    'Gâteau',
-    'Spaghetti',
-    'Gaufre',
-    'Brocoli',
-    'Baguette',
-    'Burger',
-    'Donut',
-    'Tacos',
-    'Guimauve',
-    'Crêpe',
-    'Pomme',
-    'Pastèque',
-    'Popcorn',
-    'Ketchup',
-    'Camembert',
-    'Frites',
-    'Chocolat',
-  ],
-  lieu: [
-    'Volcan',
-    'Château',
-    'Lune',
-    'Plage',
-    'Boulangerie',
-    'Supermarché',
-    'École',
-    'Forêt magique',
-    'Espace',
-    'Désert',
-    'Cuisine',
-    'Bateau pirate',
-    'Phare',
-    'Parc aquatique',
-    'Cabane',
-    'Montagne',
-    'Île déserte',
-    'Chambre',
-    'Cinéma',
-    'Stade',
-  ],
-};
-
-export const DUO_CATEGORY_PRESETS: {
-  id: string;
-  label: string;
-  cat1: WordCategory;
-  cat2: WordCategory;
-}[] = [
-  { id: 'animal-adj', label: 'Animal + Adjectif', cat1: 'animal', cat2: 'adjectif' },
-  { id: 'animal-obj', label: 'Animal + Objet', cat1: 'animal', cat2: 'objet' },
-  { id: 'perso-food', label: 'Personnage + Nourriture', cat1: 'personnage', cat2: 'nourriture' },
-  { id: 'obj-adj', label: 'Objet + Adjectif', cat1: 'objet', cat2: 'adjectif' },
-  { id: 'perso-lieu', label: 'Personnage + Lieu', cat1: 'personnage', cat2: 'lieu' },
-  { id: 'all-all', label: '2 mots libres', cat1: 'all', cat2: 'all' },
-];
-
 export function pickWordByCategory(category: WordCategory, exclude: string[] = []): string {
   const lowerExcluded = exclude.map((w) => w.trim().toLowerCase());
   const source =
@@ -1726,23 +1570,30 @@ export function pickSimpleWord(exclude: string[] = []): string {
   return pickWordByCategory('all', exclude);
 }
 
-export function createTwoWordPrompt(wordA: string, wordB: string, ages: number[]): DrawingPrompt {
+export function createMultiWordPrompt(rawWords: string[], ages: number[]): DrawingPrompt {
+  const words = rawWords.map((w) => w.trim()).filter(Boolean);
+  const safeWords = words.length >= 2 ? words.slice(0, 4) : ['Ange', 'Pizza'];
   const youngest = ages.length > 0 ? Math.min(...ages) : 10;
   const oldest = ages.length > 0 ? Math.max(...ages) : 13;
   const tiers: AgeTier[] = ['6-9', '10-12', '13-15', '16+'];
+  const quoted = formatQuotedWords(safeWords);
 
   return {
-    id: `duo-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
-    title: `${wordA} + ${wordB}`,
-    spark: `Dessinez librement une scène, un personnage ou une fusion qui réunit « ${wordA} » et « ${wordB} » !`,
-    carnageTip: 'Deux mots simples, zéro règle rigide : drôle, stylé, mignon ou complètement absurde, tout est permis.',
+    id: `multi-${safeWords.length}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+    title: safeWords.join(' + '),
+    spark: `Dessinez librement une scène, un personnage ou une fusion qui réunit ${quoted} !`,
+    carnageTip: `${safeWords.length} mots au hasard, zéro règle rigide : drôle, stylé, mignon ou complètement absurde, tout est permis.`,
     mode: 'detournement',
     minAge: youngest,
     maxAge: oldest,
     tiers,
     isMashup: true,
-    twoWords: [wordA, wordB],
+    twoWords: safeWords,
   };
+}
+
+export function createTwoWordPrompt(wordA: string, wordB: string, ages: number[]): DrawingPrompt {
+  return createMultiWordPrompt([wordA, wordB], ages);
 }
 
 function formatQuotedWords(words: string[]): string {

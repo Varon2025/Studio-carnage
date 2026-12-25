@@ -45,6 +45,7 @@ import { ContestView } from './components/ContestView';
 import { ArtistsView } from './components/ArtistsView';
 import { ArchivesView } from './components/ArchivesView';
 import { FamilyLoginScreen } from './components/FamilyLoginScreen';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Dices }[] = [
   { id: 'generator', label: 'Générateur', icon: Dices },
@@ -727,6 +728,8 @@ export default function App() {
           })}
         </div>
       </nav>
+      {/* Discreet Offline PWA Banner */}
+      <OfflineIndicator />
     </div>
   );
 }

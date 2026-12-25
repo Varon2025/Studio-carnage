@@ -1,5 +1,7 @@
 export type AgeTier = '6-9' | '10-12' | '13-15' | '16+';
 
+export type GameModeType = 'classic' | 'rotating_sheet' | 'word_clash' | 'comic_3_panels';
+
 export type CarnageMode = 'all' | 'delire' | 'gribouillis' | 'detournement' | 'bd';
 
 export type IntensityLevel = 'cool' | 'pimente' | 'carnage';
@@ -18,8 +20,17 @@ export type WordCategory =
   | 'adjectif'
   | 'objet'
   | 'personnage'
+  | 'celebrites'
+  | 'manga'
+  | 'bd'
+  | 'jeux_video'
+  | 'action'
   | 'nourriture'
-  | 'lieu';
+  | 'lieu'
+  | 'vehicule'
+  | 'costume'
+  | 'nature'
+  | 'style';
 
 export interface Artist {
   id: string;
@@ -58,7 +69,8 @@ export interface DrawingPrompt {
   tiers: AgeTier[];
   hasSquiggleStarter?: boolean;
   isMashup?: boolean;
-  twoWords?: [string, string];
+  twoWords?: string[];
+  comicPanels?: [string, string, string];
 }
 
 export interface ChallengeCard {
@@ -106,6 +118,11 @@ export interface RoundAward {
   artistId: string;
 }
 
+export interface FunAward {
+  label: string;
+  artistId: string;
+}
+
 export interface SavedDrawingPhoto {
   id: string;
   artistId?: string;
@@ -117,6 +134,7 @@ export interface SavedDrawingPhoto {
 export interface ContestRound {
   id: string;
   entryType?: 'contest' | 'free_drawing';
+  gameType?: GameModeType;
   dateIso: string;
   durationMinutes: number;
   durationSeconds?: number;
@@ -131,11 +149,13 @@ export interface ContestRound {
   }[];
   eventsTriggered: string[];
   awards: RoundAward[];
+  funAwards?: FunAward[];
   photos: SavedDrawingPhoto[];
   note: string;
 }
 
 export interface GeneratorSettings {
+  gameType?: GameModeType;
   mode: CarnageMode;
   intensity: IntensityLevel;
   challengeCount: 0 | 1 | 2 | 3;
@@ -146,4 +166,6 @@ export interface GeneratorSettings {
   midRoundAlertsEnabled: boolean;
   defaultDurationMinutes: number;
   defaultDurationSeconds?: number;
+  rotatingIntervalSec?: number;
+  rotatingPasses?: number;
 }

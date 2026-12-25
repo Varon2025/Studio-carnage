@@ -1,17 +1,21 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   Check,
   Dices,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   Minus,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  Repeat,
   Shuffle,
   SlidersHorizontal,
+  Sparkles,
   Unlock,
   Users,
   Volume2,
@@ -25,14 +29,16 @@ import {
   ChallengeCard,
   DistributionMode,
   DrawingPrompt,
+  GameModeType,
   GeneratorSettings,
   IntensityLevel,
   WordCategory,
 } from '../types';
 import {
   ARTIST_COLOR_STYLES,
+  CATEGORY_COUNT,
   CATEGORY_LABELS,
-  createTwoWordPrompt,
+  createMultiWordPrompt,
   DUO_CATEGORY_PRESETS,
   generateWordMashupChoices,
   getAgeTierMeta,
@@ -41,9 +47,13 @@ import {
   pickRandomSeedWord,
   pickWordByCategory,
   STUDIO_ASSETS,
+  TOTAL_WORD_COUNT,
   WORD_CATEGORY_LABELS,
 } from '../data/carnageData';
+import { pickComicPromptsForAges } from '../data/gameModesData';
 import { SquiggleStarter } from './SquiggleStarter';
+import { GameModeMenu } from './GameModeMenu';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface GeneratorViewProps {
   artists: Artist[];
@@ -114,17 +124,32 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [editingNames, setEditingNames] = useState(false);
 
-  // Prompt generator tabs: 3 choices | 2 simple random words (with categories) | 1 word each
+  // Prompt generator tabs: 3 choices | 2 to 4 random express words (with categories) | 2 to 4 custom mashup words
   const [promptTab, setPromptTab] = useState<'draw' | 'duo' | 'words'>('draw');
-  const [duoCategories, setDuoCategories] = useState<[WordCategory, WordCategory]>([
+  const [expressWordCount, setExpressWordCount] = useState<2 | 3 | 4>(2);
+  const [duoCategories, setDuoCategories] = useState<WordCategory[]>([
     'personnage',
     'nourriture',
+    'lieu',
+    'style',
   ]);
-  const [duoWords, setDuoWords] = useState<[string, string]>(() => ['Ange', 'Pizza']);
-  const [duoLocks, setDuoLocks] = useState<[boolean, boolean]>([false, false]);
+  const [duoWords, setDuoWords] = useState<string[]>(() => [
+    'Ange',
+    'Pizza',
+    'Volcan',
+    'Style Manga',
+  ]);
+  const [duoLocks, setDuoLocks] = useState<boolean[]>([false, false, false, false]);
+  const [mashupWordCount, setMashupWordCount] = useState<2 | 3 | 4>(2);
   const [artistWords, setArtistWords] = useState<Record<string, string>>({});
   const [hiddenWords, setHiddenWords] = useState<Record<string, boolean>>({});
   const [wordMashupError, setWordMashupError] = useState('');
+
+  // Optional server-side Gemini AI idea generator (uses GEMINI_API_KEY on server / Vercel)
+  const [aiThemeHint, setAiThemeHint] = useState('');
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiSuccessNote, setAiSuccessNote] = useState('');
 
   const activeArtists = artists.filter((a) => a.active);
   const effectiveArtists = activeArtists.length > 0 ? activeArtists : artists.slice(0, 1);
@@ -137,14 +162,35 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     return `${sorted[0]} à ${sorted[sorted.length - 1]} ans`;
   })();
 
+  const [showOptionalSquiggle, setShowOptionalSquiggle] = useState(false);
+
   const shouldShowSquiggle =
     showSquiggleManual ||
     Boolean(draw.sharedPrompt?.hasSquiggleStarter) ||
     draw.assignments.some((a) => a.prompt.hasSquiggleStarter);
 
+  const mashupSlots: { id: string; label: string; subLabel?: string; swatch?: string }[] = (() => {
+    const artistSlots = effectiveArtists.map((a) => ({
+      id: a.id,
+      label: `Mot de ${a.name}`,
+      subLabel: `${a.age} ans`,
+      swatch: ARTIST_COLOR_STYLES[a.color].swatch,
+    }));
+    const targetCount = Math.max(mashupWordCount, artistSlots.length);
+    const extras: { id: string; label: string; subLabel?: string; swatch?: string }[] = [];
+    for (let i = artistSlots.length; i < Math.min(4, targetCount); i++) {
+      extras.push({
+        id: `bonus-word-${i + 1}`,
+        label: `Mot bonus ${i + 1}`,
+        subLabel: 'Libre',
+      });
+    }
+    return [...artistSlots, ...extras];
+  })();
+
   const handleGenerateFromWords = () => {
-    const words = effectiveArtists
-      .map((a) => (artistWords[a.id] ?? '').trim())
+    const words = mashupSlots
+      .map((slot) => (artistWords[slot.id] ?? '').trim())
       .filter(Boolean);
 
     if (words.length === 0) {
@@ -160,71 +206,217 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     onApplyWordMashupChoices(choices);
   };
 
-  const handleFillRandomWord = (artistId: string) => {
+  const handleFillRandomWord = (slotId: string) => {
     const existing = Object.values(artistWords);
     const word = pickRandomSeedWord(existing);
-    setArtistWords((prev) => ({ ...prev, [artistId]: word }));
+    setArtistWords((prev) => ({ ...prev, [slotId]: word }));
     setWordMashupError('');
   };
 
   const handleFillAllRandomWords = () => {
     const next: Record<string, string> = { ...artistWords };
     const used: string[] = [];
-    effectiveArtists.forEach((a) => {
+    mashupSlots.forEach((slot) => {
       const w = pickRandomSeedWord(used);
-      next[a.id] = w;
+      next[slot.id] = w;
       used.push(w);
     });
     setArtistWords(next);
     setWordMashupError('');
   };
 
-  const applyDuoPair = (w1: string, w2: string) => {
-    setDuoWords([w1, w2]);
+  const applyExpressWords = (wordsAll: string[], count: 2 | 3 | 4 = expressWordCount) => {
+    setDuoWords(wordsAll);
+    const activeSlice = wordsAll.slice(0, count);
     const ages = effectiveArtists.map((a) => a.age);
-    const duoPrompt = createTwoWordPrompt(w1, w2, ages);
-    onApplyWordMashupChoices([duoPrompt]);
+    const multiPrompt = createMultiWordPrompt(activeSlice, ages);
+    onApplyWordMashupChoices([multiPrompt]);
   };
 
-  const handleDrawTwoWords = (cats: [WordCategory, WordCategory] = duoCategories) => {
-    const nextW1 = duoLocks[0] ? duoWords[0] : pickWordByCategory(cats[0], [duoWords[0], duoWords[1]]);
-    const nextW2 = duoLocks[1] ? duoWords[1] : pickWordByCategory(cats[1], [nextW1, duoWords[1]]);
-    applyDuoPair(nextW1, nextW2);
+  const handleDrawExpressWords = (
+    cats: WordCategory[] = duoCategories,
+    count: 2 | 3 | 4 = expressWordCount,
+    locks: boolean[] = duoLocks
+  ) => {
+    const nextWords = [...duoWords];
+    const used: string[] = [];
+    for (let i = 0; i < count; i++) {
+      if (locks[i] && nextWords[i]) {
+        used.push(nextWords[i]);
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      if (!locks[i]) {
+        const picked = pickWordByCategory(cats[i] ?? 'all', [...used, nextWords[i] ?? '']);
+        nextWords[i] = picked;
+        used.push(picked);
+      }
+    }
+    applyExpressWords(nextWords, count);
+  };
+
+  const handleChangeExpressCount = (nextCount: 2 | 3 | 4) => {
+    setExpressWordCount(nextCount);
+    const nextWords = [...duoWords];
+    const used = nextWords.slice(0, expressWordCount);
+    for (let i = expressWordCount; i < nextCount; i++) {
+      const picked = pickWordByCategory(duoCategories[i] ?? 'all', used);
+      nextWords[i] = picked;
+      used.push(picked);
+    }
+    applyExpressWords(nextWords, nextCount);
   };
 
   const handleSelectDuoPreset = (cat1: WordCategory, cat2: WordCategory) => {
-    const nextCats: [WordCategory, WordCategory] = [cat1, cat2];
+    const nextCats: WordCategory[] = [
+      cat1,
+      cat2,
+      duoCategories[2] ?? 'lieu',
+      duoCategories[3] ?? 'style',
+    ];
+    const resetLocks = [false, false, false, false];
     setDuoCategories(nextCats);
-    setDuoLocks([false, false]);
-    const w1 = pickWordByCategory(cat1, [duoWords[0]]);
-    const w2 = pickWordByCategory(cat2, [w1, duoWords[1]]);
-    applyDuoPair(w1, w2);
+    setDuoLocks(resetLocks);
+    handleDrawExpressWords(nextCats, expressWordCount, resetLocks);
   };
 
-  const handleChangeDuoCategory = (index: 0 | 1, cat: WordCategory) => {
-    const nextCats: [WordCategory, WordCategory] =
-      index === 0 ? [cat, duoCategories[1]] : [duoCategories[0], cat];
+  const handleChangeDuoCategory = (index: number, cat: WordCategory) => {
+    const nextCats = [...duoCategories];
+    nextCats[index] = cat;
     setDuoCategories(nextCats);
-    const other = duoWords[index === 0 ? 1 : 0];
-    const replacement = pickWordByCategory(cat, [other]);
-    const nextPair: [string, string] = index === 0 ? [replacement, other] : [other, replacement];
-    applyDuoPair(nextPair[0], nextPair[1]);
+    const others = duoWords.slice(0, expressWordCount).filter((_, i) => i !== index);
+    const replacement = pickWordByCategory(cat, others);
+    const nextWords = [...duoWords];
+    nextWords[index] = replacement;
+    applyExpressWords(nextWords, expressWordCount);
   };
 
-  const handleRerollSingleDuoWord = (index: 0 | 1) => {
-    const other = duoWords[index === 0 ? 1 : 0];
+  const handleRerollSingleDuoWord = (index: number) => {
     const current = duoWords[index];
-    const replacement = pickWordByCategory(duoCategories[index], [current, other]);
-    const nextPair: [string, string] = index === 0 ? [replacement, other] : [other, replacement];
-    applyDuoPair(nextPair[0], nextPair[1]);
+    const others = duoWords.slice(0, expressWordCount).filter((_, i) => i !== index);
+    const replacement = pickWordByCategory(duoCategories[index] ?? 'all', [current, ...others]);
+    const nextWords = [...duoWords];
+    nextWords[index] = replacement;
+    applyExpressWords(nextWords, expressWordCount);
+  };
+
+  const handleMashupFromExpressWords = () => {
+    const activeWords = duoWords.slice(0, expressWordCount).filter(Boolean);
+    if (activeWords.length === 0) return;
+    const ages = effectiveArtists.map((a) => a.age);
+    const choices = generateWordMashupChoices(activeWords, ages);
+    onApplyWordMashupChoices(choices);
   };
 
   const handleOpenDuoTab = () => {
     setPromptTab('duo');
     if (!draw.sharedPrompt?.twoWords) {
-      const w1 = pickWordByCategory(duoCategories[0], []);
-      const w2 = pickWordByCategory(duoCategories[1], [w1]);
-      applyDuoPair(w1, w2);
+      handleDrawExpressWords(duoCategories, expressWordCount, [false, false, false, false]);
+    }
+  };
+
+  const activeGame: GameModeType = settings.gameType ?? 'classic';
+  const rotatingIntervalSec = settings.rotatingIntervalSec ?? 90;
+  const rotatingPasses = settings.rotatingPasses ?? 4;
+
+  const handleDrawComic3Choices = () => {
+    const ages = effectiveArtists.map((a) => a.age);
+    const excludeIds = draw.sharedPromptChoices.map((p) => p.id);
+    const comicChoices = pickComicPromptsForAges(ages, 3, excludeIds);
+    if (comicChoices.length > 0) {
+      onApplyWordMashupChoices(comicChoices);
+    }
+  };
+
+  const handleSelectGameMode = (game: GameModeType) => {
+    setAiError('');
+    setAiSuccessNote('');
+    onUpdateSettings({ gameType: game });
+
+    if (game === 'word_clash') {
+      setPromptTab('duo');
+      if (!draw.sharedPrompt?.twoWords) {
+        handleDrawExpressWords(duoCategories, expressWordCount, [false, false, false, false]);
+      }
+      return;
+    }
+
+    if (game === 'comic_3_panels') {
+      setPromptTab('draw');
+      if (!draw.sharedPrompt?.comicPanels) {
+        handleDrawComic3Choices();
+      }
+      return;
+    }
+
+    if (game === 'rotating_sheet') {
+      setPromptTab('draw');
+      if (draw.sharedPrompt?.comicPanels) {
+        onRerollSharedPrompt();
+      }
+      return;
+    }
+
+    // classic
+    setPromptTab('draw');
+    if (draw.sharedPrompt?.comicPanels || draw.sharedPrompt?.twoWords) {
+      onRerollSharedPrompt();
+    }
+  };
+
+  const handleGenerateAiIdeas = async () => {
+    if (isGeneratingAi) return;
+    setIsGeneratingAi(true);
+    setAiError('');
+    setAiSuccessNote('');
+
+    try {
+      const ages = effectiveArtists.map((a) => a.age);
+      const isComic = activeGame === 'comic_3_panels';
+      const response = await fetch('/api/gemini/ideas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ages,
+          mode: isComic ? 'bd' : settings.mode,
+          kind: isComic ? 'comic3' : 'ideas',
+          themeHint: aiThemeHint.trim(),
+          count: 3,
+        }),
+      });
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'L’API Gemini nécessite un hébergement avec serveur (Vercel gratuit ou votre serveur perso avec GEMINI_API_KEY). Les 1 753 mots et 160+ sujets locaux restent 100 % actifs !'
+        );
+      }
+
+      const payload = (await response.json()) as {
+        ideas?: DrawingPrompt[];
+        error?: string;
+      };
+
+      if (!response.ok || !Array.isArray(payload.ideas) || payload.ideas.length === 0) {
+        throw new Error(
+          payload.error || 'Impossible de générer des idées avec Gemini pour le moment.'
+        );
+      }
+
+      onApplyWordMashupChoices(payload.ideas);
+      setAiSuccessNote(
+        isComic
+          ? `${payload.ideas.length} mini-BD en 3 cases créées avec Gemini — choisissez votre histoire ci-dessous.`
+          : `${payload.ideas.length} idées sur-mesure créées avec Gemini — choisissez votre préférée ci-dessous.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Impossible de joindre le serveur Gemini pour le moment.';
+      setAiError(msg);
+    } finally {
+      setIsGeneratingAi(false);
     }
   };
 
@@ -294,23 +486,26 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div className="lg:col-span-7 bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs font-medium text-zinc-500">
                 Concours de dessin en famille · Adapté de {agesSummary}
               </p>
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ soundEnabled: !settings.soundEnabled })}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                aria-label={settings.soundEnabled ? 'Couper les sons' : 'Activer les sons'}
-              >
-                {settings.soundEnabled ? (
-                  <Volume2 className="w-4 h-4 text-blue-700" />
-                ) : (
-                  <VolumeX className="w-4 h-4 text-zinc-400" />
-                )}
-                <span>{settings.soundEnabled ? 'Sons activés' : 'Sons coupés'}</span>
-              </button>
+              <div className="flex items-center gap-2.5">
+                <PWAInstallButton />
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ soundEnabled: !settings.soundEnabled })}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label={settings.soundEnabled ? 'Couper les sons' : 'Activer les sons'}
+                >
+                  {settings.soundEnabled ? (
+                    <Volume2 className="w-4 h-4 text-blue-700" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-zinc-400" />
+                  )}
+                  <span>{settings.soundEnabled ? 'Sons activés' : 'Sons coupés'}</span>
+                </button>
+              </div>
             </div>
 
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-zinc-950 leading-[1.1]">
@@ -471,6 +666,89 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
         </div>
       </section>
 
+      {/* Simple 4-Game Launcher Menu */}
+      <GameModeMenu activeGame={activeGame} onSelectGame={handleSelectGameMode} />
+
+      {/* Rotating Sheet Quick Setup Banner when Feuille Tournante is active */}
+      {activeGame === 'rotating_sheet' && (
+        <section className="animate-card-pop bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <p className="text-xs font-semibold text-red-600 flex items-center gap-1.5">
+                <Repeat className="w-3.5 h-3.5" />
+                <span>Mode Feuille Tournante · Dessin collectif en relais</span>
+              </p>
+              <h2 className="font-display font-bold text-xl text-zinc-950">
+                Tout le monde démarre le sujet, puis on échange les feuilles à chaque bip !
+              </h2>
+              <p className="text-sm text-zinc-600 leading-relaxed">
+                À chaque tour, le chrono sonne et vous donne une mini-mission rigolote à ajouter sur la feuille de votre voisin.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onStartContest}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Play className="w-4 h-4" />
+              Lancer la Feuille Tournante ({Math.round((rotatingIntervalSec * rotatingPasses) / 60)} min)
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-zinc-100">
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-zinc-500 block">
+                Rythme des échanges de feuilles
+              </span>
+              <div className="grid grid-cols-4 gap-1 p-1 bg-zinc-100 rounded-lg">
+                {[
+                  { sec: 45, label: '45 s' },
+                  { sec: 60, label: '1 min' },
+                  { sec: 90, label: '1m30' },
+                  { sec: 120, label: '2 min' },
+                ].map((opt) => (
+                  <button
+                    key={opt.sec}
+                    type="button"
+                    onClick={() => onUpdateSettings({ rotatingIntervalSec: opt.sec })}
+                    className={`py-2 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
+                      rotatingIntervalSec === opt.sec
+                        ? 'bg-white text-zinc-950 shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-zinc-500 block">
+                Nombre de tours avant la révélation finale
+              </span>
+              <div className="grid grid-cols-4 gap-1 p-1 bg-zinc-100 rounded-lg">
+                {[3, 4, 5, 6].map((passes) => (
+                  <button
+                    key={passes}
+                    type="button"
+                    onClick={() => onUpdateSettings({ rotatingPasses: passes })}
+                    className={`py-2 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
+                      rotatingPasses === passes
+                        ? 'bg-white text-zinc-950 shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    {passes} tours
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Main Focal Stage — Switch between "Tirage d'idées" and "1 mot chacun → Mashup" */}
       <section aria-label="Choix de l'idée de dessin" className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -497,7 +775,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               }`}
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">2 mots</span>
+              <span className="truncate">2 à 4 mots</span>
             </button>
             <button
               type="button"
@@ -552,27 +830,52 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
           </div>
         </div>
 
-        {/* 2 SIMPLE RANDOM WORDS MODE WITH CATEGORIES (e.g. Animal + Adjectif, Ange + Pizza) */}
+        {/* 2 TO 4 RANDOM EXPRESS WORDS MODE WITH CATEGORIES */}
         {promptTab === 'duo' && (
           <div className="animate-card-pop bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="font-display font-bold text-xl text-zinc-950">
-                  2 mots au hasard par catégories
+                  {expressWordCount} mots express au hasard par catégories
                 </h2>
-                <p className="text-sm text-zinc-600 mt-0.5">
-                  Choisissez un duo (Animal + Adjectif, Animal + Objet, Personnage + Nourriture…) ou mélangez vos propres types !
+                <p className="text-sm text-zinc-600 mt-0.5 tabular-nums">
+                  {TOTAL_WORD_COUNT.toLocaleString('fr-FR')} mots répartis en {CATEGORY_COUNT}{' '}
+                  catégories (Animaux, Célébrités, Manga, BD, Jeux vidéo, Actions, Styles…).
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => handleDrawTwoWords()}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Dices className="w-4 h-4" />
-                Tirer 2 nouveaux mots
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {/* 2 / 3 / 4 words selector */}
+                <div
+                  role="group"
+                  aria-label="Nombre de mots à piocher"
+                  className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl"
+                >
+                  {([2, 3, 4] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => handleChangeExpressCount(cnt)}
+                      className={`px-3 py-2 min-h-[38px] text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                        expressWordCount === cnt
+                          ? 'bg-white text-zinc-950 shadow-xs'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      {cnt} mots
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleDrawExpressWords()}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Dices className="w-4 h-4" />
+                  Tirer {expressWordCount} nouveaux mots
+                </button>
+              </div>
             </div>
 
             {/* Quick Category Duo Presets */}
@@ -597,141 +900,193 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               })}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-4">
-              {([0, 1] as const).map((idx) => (
-                <React.Fragment key={idx}>
-                  <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 sm:p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor={`duo-cat-${idx}`} className="sr-only">
-                        Catégorie du mot {idx + 1}
-                      </label>
-                      <select
-                        id={`duo-cat-${idx}`}
-                        value={duoCategories[idx]}
-                        onChange={(e) =>
-                          handleChangeDuoCategory(idx, e.target.value as WordCategory)
+            <div
+              className={`grid grid-cols-1 gap-4 ${
+                expressWordCount === 3
+                  ? 'md:grid-cols-3'
+                  : expressWordCount === 4
+                    ? 'sm:grid-cols-2 lg:grid-cols-4'
+                    : 'sm:grid-cols-2'
+              }`}
+            >
+              {Array.from({ length: expressWordCount }, (_, idx) => (
+                <div
+                  key={idx}
+                  className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 sm:p-5 space-y-3 flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor={`duo-cat-${idx}`} className="sr-only">
+                      Catégorie du mot {idx + 1}
+                    </label>
+                    <select
+                      id={`duo-cat-${idx}`}
+                      value={duoCategories[idx] ?? 'all'}
+                      onChange={(e) =>
+                        handleChangeDuoCategory(idx, e.target.value as WordCategory)
+                      }
+                      className="min-w-0 flex-1 text-base sm:text-xs font-semibold text-zinc-700 bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-700 cursor-pointer"
+                    >
+                      {(Object.keys(WORD_CATEGORY_LABELS) as WordCategory[]).map((catKey) => (
+                        <option key={catKey} value={catKey}>
+                          {WORD_CATEGORY_LABELS[catKey]}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDuoLocks((prev) =>
+                            prev.map((val, i) => (i === idx ? !val : val))
+                          )
                         }
-                        className="text-base sm:text-xs font-semibold text-zinc-700 bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-700 cursor-pointer"
+                        aria-label={duoLocks[idx] ? 'Déverrouiller ce mot' : 'Garder ce mot'}
+                        title={duoLocks[idx] ? 'Mot gardé' : 'Garder ce mot'}
+                        className={`min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                          duoLocks[idx]
+                            ? 'bg-blue-700 text-white'
+                            : 'text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70'
+                        }`}
                       >
-                        {(Object.keys(WORD_CATEGORY_LABELS) as WordCategory[]).map((catKey) => (
-                          <option key={catKey} value={catKey}>
-                            {WORD_CATEGORY_LABELS[catKey]}
-                          </option>
-                        ))}
-                      </select>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDuoLocks((prev) =>
-                              idx === 0 ? [!prev[0], prev[1]] : [prev[0], !prev[1]]
-                            )
-                          }
-                          aria-label={duoLocks[idx] ? 'Déverrouiller ce mot' : 'Garder ce mot'}
-                          title={duoLocks[idx] ? 'Mot gardé' : 'Garder ce mot'}
-                          className={`min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                            duoLocks[idx]
-                              ? 'bg-blue-700 text-white'
-                              : 'text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70'
-                          }`}
-                        >
-                          {duoLocks[idx] ? (
-                            <Lock className="w-4 h-4" />
-                          ) : (
-                            <Unlock className="w-4 h-4" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRerollSingleDuoWord(idx)}
-                          aria-label={`Changer le mot ${idx + 1}`}
-                          title="Changer juste ce mot"
-                          className="min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-lg text-zinc-600 hover:text-zinc-950 hover:bg-zinc-200/70 transition-colors cursor-pointer"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                        </button>
-                      </div>
+                        {duoLocks[idx] ? (
+                          <Lock className="w-4 h-4" />
+                        ) : (
+                          <Unlock className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRerollSingleDuoWord(idx)}
+                        aria-label={`Changer le mot ${idx + 1}`}
+                        title="Changer juste ce mot"
+                        className="min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center rounded-lg text-zinc-600 hover:text-zinc-950 hover:bg-zinc-200/70 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                      </button>
                     </div>
+                  </div>
 
-                    <p className="font-display font-extrabold text-3xl text-zinc-950 tracking-tight">
+                  <div>
+                    <span className="text-[11px] font-mono text-zinc-400 block mb-0.5">
+                      Mot {idx + 1}
+                    </span>
+                    <p
+                      className={`font-display font-extrabold text-zinc-950 tracking-tight break-words ${
+                        expressWordCount >= 4 ? 'text-2xl' : 'text-2xl sm:text-3xl'
+                      }`}
+                    >
                       {duoWords[idx]}
                     </p>
                   </div>
-                  {idx === 0 && (
-                    <div className="text-center font-display font-extrabold text-2xl text-blue-700 select-none">
-                      +
-                    </div>
-                  )}
-                </React.Fragment>
+                </div>
               ))}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <p className="text-xs text-zinc-500">
-                Ce duo est prêt pour le chrono express de 30 s en 30 s.
+                Dessinez directement ces {expressWordCount} mots ou transformez-les en 3 scénarios mashup.
               </p>
-              <button
-                type="button"
-                onClick={onStartContest}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-zinc-900 bg-zinc-100 hover:bg-zinc-200 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5" />
-                Lancer le chrono avec ces 2 mots
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleMashupFromExpressWords}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                  Transformer en 3 idées mashup
+                </button>
+                <button
+                  type="button"
+                  onClick={onStartContest}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-zinc-900 bg-zinc-100 hover:bg-zinc-200 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Lancer le chrono ({expressWordCount} mots)
+                </button>
+              </div>
             </div>
           </div>
         )}
 
-        {/* WORD-EACH MASHUP STUDIO */}
+        {/* WORD-EACH MASHUP STUDIO (2 to 4 words) */}
         {promptTab === 'words' && (
           <div className="animate-card-pop bg-white border border-zinc-200 rounded-2xl p-6 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="font-display font-bold text-xl text-zinc-950">
-                  1 mot chacun → 3 idées de mashup Carnage
+                  Mashup libre ({mashupSlots.length} mots) → 3 idées Carnage
                 </h2>
                 <p className="text-sm text-zinc-600 mt-0.5">
-                  Chacun propose un mot (ou le cache avec l’œil secret), puis mélangez pour obtenir 3 sujets de dessin uniques !
+                  Entrez de 2 à 4 mots (avec œil secret si vous voulez la surprise), puis mélangez-les en 3 sujets de dessin uniques !
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={handleFillAllRandomWords}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Dices className="w-3.5 h-3.5" />
-                Remplir au hasard
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {effectiveArtists.length < 4 && (
+                  <div
+                    role="group"
+                    aria-label="Nombre de mots pour le mashup"
+                    className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl"
+                  >
+                    {([2, 3, 4] as const).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setMashupWordCount(cnt)}
+                        className={`px-3 py-1.5 min-h-[36px] text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                          Math.max(mashupWordCount, effectiveArtists.length) === cnt
+                            ? 'bg-white text-zinc-950 shadow-xs'
+                            : 'text-zinc-600 hover:text-zinc-900'
+                        }`}
+                      >
+                        {cnt} mots
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleFillAllRandomWords}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Dices className="w-3.5 h-3.5" />
+                  Remplir au hasard
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {effectiveArtists.map((artist) => {
-                const colorStyle = ARTIST_COLOR_STYLES[artist.color];
-                const isHidden = Boolean(hiddenWords[artist.id]);
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              {mashupSlots.map((slot) => {
+                const isHidden = Boolean(hiddenWords[slot.id]);
                 return (
                   <div
-                    key={artist.id}
+                    key={slot.id}
                     className="bg-zinc-50 border border-zinc-200 rounded-xl p-3.5 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <label
-                        htmlFor={`word-${artist.id}`}
-                        className="flex items-center gap-2 text-xs font-bold text-zinc-900"
+                        htmlFor={`word-${slot.id}`}
+                        className="flex items-center gap-2 text-xs font-bold text-zinc-900 min-w-0"
                       >
-                        <span className={`w-2.5 h-2.5 rounded-sm ${colorStyle.swatch}`} aria-hidden="true" />
-                        <span>Mot de {artist.name}</span>
-                        <span className="font-mono font-normal text-zinc-500 tabular-nums">
-                          {artist.age} ans
-                        </span>
+                        <span
+                          className={`w-2.5 h-2.5 rounded-sm shrink-0 ${slot.swatch ?? 'bg-zinc-400'}`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{slot.label}</span>
+                        {slot.subLabel && (
+                          <span className="font-mono font-normal text-zinc-500 tabular-nums shrink-0">
+                            {slot.subLabel}
+                          </span>
+                        )}
                       </label>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
-                            setHiddenWords((prev) => ({ ...prev, [artist.id]: !prev[artist.id] }))
+                            setHiddenWords((prev) => ({ ...prev, [slot.id]: !prev[slot.id] }))
                           }
                           aria-label={isHidden ? 'Afficher le mot' : 'Cacher le mot (secret)'}
                           title={isHidden ? 'Mot caché' : 'Mode mot secret'}
@@ -745,8 +1100,8 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleFillRandomWord(artist.id)}
-                          aria-label={`Piocher un mot au hasard pour ${artist.name}`}
+                          onClick={() => handleFillRandomWord(slot.id)}
+                          aria-label={`Piocher un mot au hasard pour ${slot.label}`}
                           title="Piocher un mot au hasard"
                           className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 transition-colors cursor-pointer"
                         >
@@ -756,11 +1111,11 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                     </div>
 
                     <input
-                      id={`word-${artist.id}`}
+                      id={`word-${slot.id}`}
                       type={isHidden ? 'password' : 'text'}
-                      value={artistWords[artist.id] ?? ''}
+                      value={artistWords[slot.id] ?? ''}
                       onChange={(e) => {
-                        setArtistWords((prev) => ({ ...prev, [artist.id]: e.target.value }));
+                        setArtistWords((prev) => ({ ...prev, [slot.id]: e.target.value }));
                         setWordMashupError('');
                       }}
                       onKeyDown={(e) => {
@@ -783,12 +1138,74 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               <button
                 type="button"
                 onClick={handleGenerateFromWords}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Shuffle className="w-4 h-4" />
-                Créer 3 idées avec nos mots
+                Créer 3 idées avec nos {mashupSlots.length} mots
               </button>
             </div>
+          </div>
+        )}
+
+        {/* GEMINI SUR-MESURE BAR (uses server-side GEMINI_API_KEY on Vercel / self-hosted server) */}
+        {promptTab === 'draw' && (
+          <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="relative flex-1 min-w-0">
+                <label htmlFor="gemini-theme-hint" className="sr-only">
+                  Thème libre optionnel pour Gemini
+                </label>
+                <input
+                  id="gemini-theme-hint"
+                  type="text"
+                  value={aiThemeHint}
+                  onChange={(e) => {
+                    setAiThemeHint(e.target.value);
+                    if (aiError) setAiError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleGenerateAiIdeas();
+                  }}
+                  placeholder={
+                    activeGame === 'comic_3_panels'
+                      ? 'Thème de mini-BD (optionnel) : Michael Jackson, Naruto, dinosaure, skate…'
+                      : 'Envie d’un thème précis ? Ex. : Michael Jackson, dinosaures, Naruto, skate…'
+                  }
+                  maxLength={120}
+                  className="w-full px-3.5 py-2.5 min-h-[44px] text-base sm:text-sm bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleGenerateAiIdeas()}
+                disabled={isGeneratingAi}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isGeneratingAi ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Création en cours…</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      {activeGame === 'comic_3_panels'
+                        ? 'Inventer 3 BD (Gemini)'
+                        : 'Inventer 3 idées (Gemini)'}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {aiError && (
+              <p className="text-xs font-medium text-red-600 leading-relaxed">{aiError}</p>
+            )}
+            {aiSuccessNote && !aiError && (
+              <p className="text-xs font-medium text-blue-700 leading-relaxed">{aiSuccessNote}</p>
+            )}
           </div>
         )}
 
@@ -872,11 +1289,21 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={onRerollSharedPrompt}
+                    onClick={() => {
+                      if (activeGame === 'comic_3_panels') {
+                        handleDrawComic3Choices();
+                      } else {
+                        onRerollSharedPrompt();
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    {settings.choiceCount === 3 ? '3 autres idées' : 'Autre idée'}
+                    {activeGame === 'comic_3_panels'
+                      ? '3 autres BD'
+                      : settings.choiceCount === 3
+                        ? '3 autres idées'
+                        : 'Autre idée'}
                   </button>
                 </div>
               </div>
@@ -884,6 +1311,25 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               <h2 className="text-2xl sm:text-3xl font-extrabold text-zinc-950 leading-tight mb-4 max-w-4xl">
                 {draw.sharedPrompt.title}
               </h2>
+
+              {draw.sharedPrompt.comicPanels && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-5">
+                  {draw.sharedPrompt.comicPanels.map((panelText, pIdx) => (
+                    <div
+                      key={pIdx}
+                      className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 space-y-1.5"
+                    >
+                      <p className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Case {pIdx + 1}</span>
+                      </p>
+                      <p className="text-sm text-zinc-800 leading-relaxed">
+                        {panelText.replace(/^Case\s*\d+\s*:\s*/i, '')}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-zinc-100 text-sm">
                 <div>
@@ -899,9 +1345,22 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
           </div>
         )}
 
-        {/* Interactive Simplified Squiggle / Shape Starter */}
+        {/* Optional Squiggle / Shape Starter — collapsed by default so shapes never get in the way */}
         {shouldShowSquiggle && (
-          <SquiggleStarter seed={draw.squiggleSeed} onRegenerate={onRegenerateSquiggle} />
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowOptionalSquiggle((v) => !v)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-50 rounded-xl transition-colors cursor-pointer"
+            >
+              {showOptionalSquiggle
+                ? 'Masquer la forme de départ'
+                : 'Afficher une forme de départ (optionnel)'}
+            </button>
+            {showOptionalSquiggle && (
+              <SquiggleStarter seed={draw.squiggleSeed} onRegenerate={onRegenerateSquiggle} />
+            )}
+          </div>
         )}
 
         {/* Shared Identical Challenges */}

@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
   Camera,
   Check,
   Clock,
@@ -11,7 +14,10 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
+  Repeat,
   RotateCcw,
+  Sparkles,
   Trash2,
   Trophy,
   Upload,
@@ -21,6 +27,7 @@ import {
   ActiveDraw,
   Artist,
   ContestRound,
+  FunAward,
   GeneratorSettings,
   MidRoundEvent,
   RoundAward,
@@ -33,6 +40,12 @@ import {
   MODE_LABELS,
   pickMidRoundEvent,
 } from '../data/carnageData';
+import {
+  FunAwardOption,
+  pickRandomFunAwards,
+  pickRotatingTwist,
+  RotatingTwist,
+} from '../data/gameModesData';
 import {
   playCarnageAlertSound,
   playFinishSound,
@@ -105,8 +118,13 @@ export const ContestView: React.FC<ContestViewProps> = ({
   onGoToGenerator,
   onNewDrawAndStay,
 }) => {
-  const initialSec =
-    settings.defaultDurationSeconds !== undefined
+  const isRotatingSheet = settings.gameType === 'rotating_sheet';
+  const rotatingIntervalSec = settings.rotatingIntervalSec ?? 90;
+  const rotatingPasses = settings.rotatingPasses ?? 4;
+
+  const initialSec = isRotatingSheet
+    ? rotatingIntervalSec * rotatingPasses
+    : settings.defaultDurationSeconds !== undefined
       ? settings.defaultDurationSeconds
       : settings.defaultDurationMinutes * 60;
 
@@ -114,6 +132,16 @@ export const ContestView: React.FC<ContestViewProps> = ({
   const [phase, setPhase] = useState<ContestPhase>('READY');
   const [secondsLeft, setSecondsLeft] = useState<number>(initialSec);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+
+  // Rotating Sheet relay state
+  const [currentPass, setCurrentPass] = useState<number>(1);
+  const [passDirection, setPassDirection] = useState<'right' | 'left'>('right');
+  const [activePassAlert, setActivePassAlert] = useState<{
+    passNumber: number;
+    direction: 'right' | 'left';
+    twist: RotatingTwist;
+  } | null>(null);
+  const [usedTwistIds, setUsedTwistIds] = useState<string[]>([]);
 
   const [checkedChallenges, setCheckedChallenges] = useState<Record<string, boolean>>({});
   const [activeEvent, setActiveEvent] = useState<MidRoundEvent | null>(null);
@@ -126,6 +154,10 @@ export const ContestView: React.FC<ContestViewProps> = ({
     laughter: '',
     challenge: '',
   });
+  const [funAwardOptions, setFunAwardOptions] = useState<FunAwardOption[]>(() =>
+    pickRandomFunAwards(2)
+  );
+  const [funAwardWinners, setFunAwardWinners] = useState<Record<string, string>>({});
   const [photos, setPhotos] = useState<SavedDrawingPhoto[]>([]);
   const [photoError, setPhotoError] = useState<string>('');
   const [note, setNote] = useState<string>('');
@@ -133,6 +165,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
   const [saveToDrive, setSaveToDrive] = useState<boolean>(true);
   const [isSavingRound, setIsSavingRound] = useState<boolean>(false);
   const [driveUploadError, setDriveUploadError] = useState<string>('');
+  const [showOptionalSquiggle, setShowOptionalSquiggle] = useState<boolean>(false);
 
   const contestArtists = draw.assignments
     .map((a) => artists.find((art) => art.id === a.artistId))
@@ -141,16 +174,32 @@ export const ContestView: React.FC<ContestViewProps> = ({
   const youngestAge =
     contestArtists.length > 0 ? Math.min(...contestArtists.map((a) => a.age)) : 10;
 
+  // Keep total duration synced when switching to Rotating Sheet or changing its interval/passes while READY
+  useEffect(() => {
+    if (isRotatingSheet && phase === 'READY') {
+      const target = rotatingIntervalSec * rotatingPasses;
+      setDurationSeconds(target);
+      setSecondsLeft(target);
+    }
+  }, [isRotatingSheet, rotatingIntervalSec, rotatingPasses, phase]);
+
   // Reset round state whenever a brand new draw arrives
   useEffect(() => {
+    const resetSec = isRotatingSheet ? rotatingIntervalSec * rotatingPasses : durationSeconds;
     setPhase('READY');
-    setSecondsLeft(durationSeconds);
+    setDurationSeconds(resetSec);
+    setSecondsLeft(resetSec);
     setElapsedSeconds(0);
+    setCurrentPass(1);
+    setActivePassAlert(null);
+    setUsedTwistIds([]);
     setCheckedChallenges({});
     setActiveEvent(null);
     setTriggeredEvents([]);
     midEventFiredRef.current = false;
     setAwards({ creativity: '', laughter: '', challenge: '' });
+    setFunAwardOptions(pickRandomFunAwards(2));
+    setFunAwardWinners({});
     setPhotos([]);
     setNote('');
     setSavedNotice('');
@@ -171,8 +220,42 @@ export const ContestView: React.FC<ContestViewProps> = ({
             playTimerTickSound(settings.soundEnabled);
           }
 
-          // Auto mid-round Carnage surprise at 50% time (only for rounds >= 2 min)
+          // Rotating Sheet pass trigger every rotatingIntervalSec
+          if (isRotatingSheet && next > 0) {
+            const elapsedNow = durationSeconds - next;
+            if (
+              elapsedNow > 0 &&
+              elapsedNow % rotatingIntervalSec === 0 &&
+              currentPass < rotatingPasses
+            ) {
+              const nextPassNum = currentPass + 1;
+              const twist = pickRotatingTwist(nextPassNum - 2, usedTwistIds);
+              setCurrentPass(nextPassNum);
+              setUsedTwistIds((ids) => [...ids, twist.id]);
+              setActivePassAlert({
+                passNumber: nextPassNum,
+                direction: passDirection,
+                twist,
+              });
+              setTriggeredEvents((list) => [
+                ...list,
+                {
+                  id: twist.id,
+                  title: `Tour ${nextPassNum} : ${twist.title}`,
+                  instruction: twist.instruction,
+                  durationLabel: 'Feuille tournante',
+                  minAge: 6,
+                },
+              ]);
+              playCarnageAlertSound(settings.soundEnabled);
+              setPhase('PAUSED');
+              return next;
+            }
+          }
+
+          // Auto mid-round Carnage surprise at 50% time (only for classic rounds >= 2 min)
           if (
+            !isRotatingSheet &&
             settings.midRoundAlertsEnabled &&
             !midEventFiredRef.current &&
             durationSeconds >= 120 &&
@@ -206,6 +289,12 @@ export const ContestView: React.FC<ContestViewProps> = ({
     settings.midRoundAlertsEnabled,
     youngestAge,
     triggeredEvents,
+    isRotatingSheet,
+    rotatingIntervalSec,
+    rotatingPasses,
+    currentPass,
+    passDirection,
+    usedTwistIds,
   ]);
 
   const applyDurationSeconds = (secs: number) => {
@@ -236,8 +325,13 @@ export const ContestView: React.FC<ContestViewProps> = ({
 
   const handleResetTimer = () => {
     setPhase('READY');
-    setSecondsLeft(durationSeconds);
+    const resetSec = isRotatingSheet ? rotatingIntervalSec * rotatingPasses : durationSeconds;
+    setDurationSeconds(resetSec);
+    setSecondsLeft(resetSec);
     setElapsedSeconds(0);
+    setCurrentPass(1);
+    setActivePassAlert(null);
+    setUsedTwistIds([]);
     setActiveEvent(null);
     midEventFiredRef.current = false;
   };
@@ -337,9 +431,17 @@ export const ContestView: React.FC<ContestViewProps> = ({
       }
     }
 
+    const roundFunAwards: FunAward[] = funAwardOptions
+      .filter((opt) => Boolean(funAwardWinners[opt.label]))
+      .map((opt) => ({
+        label: opt.label,
+        artistId: funAwardWinners[opt.label],
+      }));
+
     const round: ContestRound = {
       id: `round-${Date.now()}`,
       entryType: 'contest',
+      gameType: settings.gameType ?? 'classic',
       dateIso: new Date().toISOString(),
       durationMinutes: Math.max(1, Math.round(finalDurationSec / 60)),
       durationSeconds: finalDurationSec,
@@ -357,6 +459,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
       }),
       eventsTriggered: triggeredEvents.map((e) => e.title),
       awards: roundAwards,
+      funAwards: roundFunAwards,
       photos: finalPhotos,
       note: note.trim(),
     };
@@ -388,18 +491,44 @@ export const ContestView: React.FC<ContestViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           {/* Timer Readout + -30s / +30s stepper */}
           <div className="lg:col-span-5 space-y-3">
-            <div className="flex items-center gap-2 text-xs text-zinc-500">
-              <Clock className="w-3.5 h-3.5" />
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+              {isRotatingSheet ? (
+                <Repeat className="w-3.5 h-3.5 text-red-600" />
+              ) : (
+                <Clock className="w-3.5 h-3.5" />
+              )}
               <span>
-                {phase === 'READY' && 'Prêt à dessiner · Réglage de 30 s en 30 s'}
-                {phase === 'RUNNING' && 'Manche en cours'}
-                {phase === 'PAUSED' && 'Chrono en pause'}
-                {phase === 'JURY' && 'Crayons posés · Chacun propose son dessin'}
+                {isRotatingSheet ? (
+                  <>
+                    <strong className="text-red-600 font-semibold">
+                      Feuille Tournante · Tour {currentPass} / {rotatingPasses}
+                    </strong>
+                    {phase === 'RUNNING' && durationSeconds > 0 && (
+                      <>
+                        {' · '}Prochain échange dans{' '}
+                        <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                          {formatClock(
+                            secondsLeft % rotatingIntervalSec === 0
+                              ? rotatingIntervalSec
+                              : secondsLeft % rotatingIntervalSec
+                          )}
+                        </span>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {phase === 'READY' && 'Prêt à dessiner · Réglage de 30 s en 30 s'}
+                    {phase === 'RUNNING' && 'Manche en cours'}
+                    {phase === 'PAUSED' && 'Chrono en pause'}
+                    {phase === 'JURY' && 'Crayons posés · Chacun propose son dessin'}
+                  </>
+                )}
               </span>
             </div>
 
             <div className="flex items-center justify-center lg:justify-start gap-3">
-              {phase !== 'RUNNING' && phase !== 'JURY' && (
+              {phase !== 'RUNNING' && phase !== 'JURY' && !isRotatingSheet && (
                 <button
                   type="button"
                   onClick={() => handleStepDuration(-30)}
@@ -420,7 +549,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
                 {durationSeconds > 0 ? formatClock(secondsLeft) : formatClock(elapsedSeconds)}
               </div>
 
-              {phase !== 'JURY' && (
+              {phase !== 'JURY' && !isRotatingSheet && (
                 <button
                   type="button"
                   onClick={() => handleStepDuration(30)}
@@ -437,7 +566,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
               <div className="w-full h-2 bg-zinc-100 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-300 ${
-                    isUrgent ? 'bg-red-600' : 'bg-blue-700'
+                    isUrgent || isRotatingSheet ? 'bg-red-600' : 'bg-blue-700'
                   }`}
                   style={{ width: `${progressPct}%` }}
                 />
@@ -447,29 +576,76 @@ export const ContestView: React.FC<ContestViewProps> = ({
 
           {/* Presets & Controls */}
           <div className="lg:col-span-7 space-y-4">
-            {/* 30s-step quick presets */}
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-zinc-500 block">
-                Durées rapides (ou ajustez de 30 s en 30 s)
-              </span>
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-100 rounded-lg">
-                {DURATION_PRESETS_SEC.map((preset) => (
+            {/* Rotating Sheet Controls OR Standard 30s-step quick presets */}
+            {isRotatingSheet ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-zinc-900">
+                    Échange toutes les {formatDurationCompact(rotatingIntervalSec)} ({rotatingPasses}{' '}
+                    tours au total)
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    Sens des feuilles :{' '}
+                    <strong className="text-zinc-900">
+                      {passDirection === 'right' ? 'Vers la DROITE →' : '← Vers la GAUCHE'}
+                    </strong>
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
                   <button
-                    key={preset.sec}
+                    type="button"
+                    onClick={() =>
+                      setPassDirection((d) => (d === 'right' ? 'left' : 'right'))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-semibold text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {passDirection === 'right' ? (
+                      <>
+                        <ArrowRight className="w-3.5 h-3.5 text-red-600" />
+                        Sens droite
+                      </>
+                    ) : (
+                      <>
+                        <ArrowLeft className="w-3.5 h-3.5 text-red-600" />
+                        Sens gauche
+                      </>
+                    )}
+                  </button>
+                  <button
                     type="button"
                     disabled={phase === 'RUNNING'}
-                    onClick={() => applyDurationSeconds(preset.sec)}
-                    className={`px-3 py-2 min-h-[40px] sm:min-h-[34px] text-xs font-mono font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                      durationSeconds === preset.sec
-                        ? 'bg-white text-zinc-950 shadow-xs font-semibold'
-                        : 'text-zinc-600 hover:text-zinc-900'
-                    }`}
+                    onClick={() => onUpdateSettings({ gameType: 'classic' })}
+                    className="px-3 py-2 min-h-[40px] text-xs font-medium text-zinc-600 hover:text-zinc-900 disabled:opacity-40 cursor-pointer"
                   >
-                    {preset.label}
+                    Mode normal
                   </button>
-                ))}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-zinc-500 block">
+                  Durées rapides (ou ajustez de 30 s en 30 s)
+                </span>
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-100 rounded-lg">
+                  {DURATION_PRESETS_SEC.map((preset) => (
+                    <button
+                      key={preset.sec}
+                      type="button"
+                      disabled={phase === 'RUNNING'}
+                      onClick={() => applyDurationSeconds(preset.sec)}
+                      className={`px-3 py-2 min-h-[40px] sm:min-h-[34px] text-xs font-mono font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                        durationSeconds === preset.sec
+                          ? 'bg-white text-zinc-950 shadow-xs font-semibold'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Action buttons */}
             <div className="flex flex-wrap items-center gap-2.5">
@@ -560,6 +736,49 @@ export const ContestView: React.FC<ContestViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Rotating Sheet Pass Alert Banner */}
+      {activePassAlert && (
+        <section
+          role="alert"
+          className="animate-card-pop bg-blue-700 text-white rounded-2xl p-6 sm:p-7 flex flex-wrap items-center justify-between gap-5"
+        >
+          <div className="space-y-2 max-w-3xl">
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-100">
+              <Repeat className="w-4 h-4" />
+              <span>
+                Feuille Tournante · Tour {activePassAlert.passNumber} sur {rotatingPasses}
+              </span>
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold flex items-center gap-2.5 flex-wrap">
+              <span>
+                STOP ! Passez votre feuille{' '}
+                {activePassAlert.direction === 'right' ? 'à DROITE →' : '← à GAUCHE'}
+              </span>
+            </h2>
+            <div className="pt-1">
+              <p className="text-sm font-bold text-amber-200">
+                Mission sur la nouvelle feuille : {activePassAlert.twist.title}
+              </p>
+              <p className="text-sm sm:text-base text-blue-50 leading-relaxed">
+                {activePassAlert.twist.instruction}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActivePassAlert(null);
+              setPhase('RUNNING');
+            }}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[48px] text-sm font-bold text-blue-800 bg-white hover:bg-blue-50 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Play className="w-4 h-4" />
+            Feuilles échangées, on continue !
+          </button>
+        </section>
+      )}
 
       {/* Active Mid-Round Surprise Banner */}
       {activeEvent && (
@@ -793,6 +1012,75 @@ export const ContestView: React.FC<ContestViewProps> = ({
                 </div>
               ))}
             </div>
+
+            {/* Bonus Fun Awards Ceremony */}
+            <div className="pt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-display font-bold text-base text-zinc-900 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-blue-700" />
+                    <span>Bonus : Prix Rigolos de la soirée</span>
+                  </h4>
+                  <p className="text-xs text-zinc-500">
+                    Des trophées décalés pour que chacun reparte avec son fou rire !
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = pickRandomFunAwards(
+                      2,
+                      funAwardOptions.map((o) => o.label)
+                    );
+                    setFunAwardOptions(next);
+                    setFunAwardWinners({});
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Autres prix rigolos
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {funAwardOptions.map((opt) => (
+                  <div
+                    key={opt.label}
+                    className="bg-blue-50/40 border border-blue-200/80 rounded-xl p-4 space-y-3"
+                  >
+                    <div>
+                      <h5 className="font-bold text-sm text-zinc-950">{opt.label}</h5>
+                      <p className="text-xs text-zinc-600 mt-0.5">{opt.desc}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {contestArtists.map((artist) => {
+                        const selected = funAwardWinners[opt.label] === artist.id;
+                        return (
+                          <button
+                            key={artist.id}
+                            type="button"
+                            onClick={() =>
+                              setFunAwardWinners((prev) => ({
+                                ...prev,
+                                [opt.label]: selected ? '' : artist.id,
+                              }))
+                            }
+                            className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              selected
+                                ? 'bg-blue-700 text-white border-blue-700'
+                                : 'bg-white text-zinc-700 border-zinc-200 hover:border-blue-400'
+                            }`}
+                          >
+                            {artist.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* Note & Save */}
@@ -891,22 +1179,79 @@ export const ContestView: React.FC<ContestViewProps> = ({
       {/* Tabletop Mission Recap */}
       <section className="space-y-5">
         {draw.sharedPrompt && (
-          <div className="bg-white border border-zinc-200 rounded-2xl p-6">
-            <p className="text-xs font-medium text-blue-700 mb-1.5">
-              {draw.sharedPrompt.twoWords
-                ? 'Duo de mots au hasard'
-                : `Sujet de la manche · ${MODE_LABELS[draw.sharedPrompt.mode].label}`}
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-zinc-950 leading-snug mb-2">
-              {draw.sharedPrompt.title}
-            </h2>
-            <p className="text-sm sm:text-base text-zinc-600">{draw.sharedPrompt.spark}</p>
+          <div className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-4">
+            <div>
+              <p className="text-xs font-medium text-blue-700 mb-1.5">
+                {draw.sharedPrompt.comicPanels
+                  ? 'BD en 3 Cases · Suivez le rythme du chrono case par case'
+                  : draw.sharedPrompt.twoWords
+                    ? `${draw.sharedPrompt.twoWords.length} mots express au hasard`
+                    : `Sujet de la manche · ${MODE_LABELS[draw.sharedPrompt.mode].label}`}
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-zinc-950 leading-snug mb-2">
+                {draw.sharedPrompt.title}
+              </h2>
+              <p className="text-sm sm:text-base text-zinc-600">{draw.sharedPrompt.spark}</p>
+            </div>
+
+            {draw.sharedPrompt.comicPanels && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+                {draw.sharedPrompt.comicPanels.map((panelText, pIdx) => {
+                  const activePanelIdx =
+                    phase === 'RUNNING' && durationSeconds > 0
+                      ? progressPct < 33.4
+                        ? 0
+                        : progressPct < 66.7
+                          ? 1
+                          : 2
+                      : -1;
+                  const isCurrentPanel = activePanelIdx === pIdx;
+
+                  return (
+                    <div
+                      key={pIdx}
+                      className={`rounded-xl border p-4 space-y-1.5 transition-all ${
+                        isCurrentPanel
+                          ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/20'
+                          : 'bg-zinc-50 border-zinc-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                        <span className="inline-flex items-center gap-1.5 text-emerald-700">
+                          <BookOpen className="w-3.5 h-3.5" />
+                          <span>Case {pIdx + 1}</span>
+                        </span>
+                        {isCurrentPanel && (
+                          <span className="text-emerald-700">En cours</span>
+                        )}
+                      </div>
+                      <p className="text-sm text-zinc-800 leading-relaxed">
+                        {panelText.replace(/^Case\s*\d+\s*:\s*/i, '')}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
         {(draw.sharedPrompt?.hasSquiggleStarter ||
           draw.assignments.some((a) => a.prompt.hasSquiggleStarter)) && (
-          <SquiggleStarter seed={draw.squiggleSeed} onRegenerate={onRegenerateSquiggle} />
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowOptionalSquiggle((v) => !v)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-50 rounded-xl transition-colors cursor-pointer"
+            >
+              {showOptionalSquiggle
+                ? 'Masquer la forme de départ'
+                : 'Afficher une forme de départ (optionnel)'}
+            </button>
+            {showOptionalSquiggle && (
+              <SquiggleStarter seed={draw.squiggleSeed} onRegenerate={onRegenerateSquiggle} />
+            )}
+          </div>
         )}
 
         <div

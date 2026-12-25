@@ -1235,7 +1235,9 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
                   )}
 
                   {/* Awards & Events */}
-                  {(round.awards.length > 0 || round.eventsTriggered.length > 0) && (
+                  {(round.awards.length > 0 ||
+                    (round.funAwards && round.funAwards.length > 0) ||
+                    round.eventsTriggered.length > 0) && (
                     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-zinc-700 pt-1">
                       {round.awards.map((award) => (
                         <span
@@ -1246,6 +1248,19 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
                           <span className="text-zinc-500">{AWARD_LABELS[award.type]} :</span>
                           <span className="font-semibold text-zinc-950">
                             {getArtistName(award.artistId, round)}
+                          </span>
+                        </span>
+                      ))}
+
+                      {round.funAwards?.map((fun) => (
+                        <span
+                          key={`${fun.label}-${fun.artistId}`}
+                          className="inline-flex items-center gap-1.5"
+                        >
+                          <Trophy className="w-3.5 h-3.5 text-blue-700" />
+                          <span className="text-zinc-500">{fun.label} :</span>
+                          <span className="font-semibold text-zinc-950">
+                            {getArtistName(fun.artistId, round)}
                           </span>
                         </span>
                       ))}
