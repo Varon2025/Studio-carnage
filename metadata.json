@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Carnage",
+  "description": "Générateur d'idées de dessins et de défis créatifs décalés adaptés à l'âge de chaque enfant pour des concours de dessin en famille, dans l'esprit libre et joueur de Ty Carnage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

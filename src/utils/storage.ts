@@ -1,0 +1,204 @@
+import {
+  Artist,
+  ContestRound,
+  FamilyProfileSession,
+  FamilySecurityConfig,
+  GeneratorSettings,
+} from '../types';
+
+const KEYS = {
+  artists: 'atelier_carnage_artists_v1',
+  archives: 'atelier_carnage_archives_v1',
+  settings: 'atelier_carnage_settings_v1',
+  security: 'atelier_carnage_security_v1',
+  activeProfile: 'atelier_carnage_active_profile_v1',
+};
+
+export const DEFAULT_SECURITY: FamilySecurityConfig = {
+  parentPin: '0000',
+  parentPinCustomized: false,
+  requireLoginOnStart: true,
+};
+
+export const DEFAULT_ARTISTS: Artist[] = [
+  {
+    id: 'artist-10',
+    name: 'Artiste 1',
+    age: 10,
+    color: 'cobalt',
+    active: true,
+    totalPoints: 0,
+    roundsPlayed: 0,
+    trophies: { creativity: 0, laughter: 0, challenge: 0 },
+  },
+  {
+    id: 'artist-13',
+    name: 'Artiste 2',
+    age: 13,
+    color: 'crimson',
+    active: true,
+    totalPoints: 0,
+    roundsPlayed: 0,
+    trophies: { creativity: 0, laughter: 0, challenge: 0 },
+  },
+];
+
+export const DEFAULT_SETTINGS: GeneratorSettings = {
+  mode: 'all',
+  intensity: 'pimente',
+  challengeCount: 2,
+  choiceCount: 3,
+  distributionMode: 'shared_adapted',
+  allowMashups: true,
+  soundEnabled: true,
+  midRoundAlertsEnabled: true,
+  defaultDurationMinutes: 3,
+  defaultDurationSeconds: 180,
+};
+
+export function loadArtists(): Artist[] {
+  try {
+    const raw = localStorage.getItem(KEYS.artists);
+    if (!raw) return DEFAULT_ARTISTS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_ARTISTS;
+    return parsed;
+  } catch {
+    return DEFAULT_ARTISTS;
+  }
+}
+
+export function saveArtists(artists: Artist[]): void {
+  try {
+    localStorage.setItem(KEYS.artists, JSON.stringify(artists));
+  } catch {
+    // Ignore storage quota issues silently
+  }
+}
+
+export function loadArchives(): ContestRound[] {
+  try {
+    const raw = localStorage.getItem(KEYS.archives);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveArchives(archives: ContestRound[]): void {
+  try {
+    localStorage.setItem(KEYS.archives, JSON.stringify(archives));
+  } catch {
+    // If quota exceeded due to photos, trim oldest photos and retry
+    try {
+      const trimmed = archives.map((item, idx) => (idx > 6 ? { ...item, photos: [] } : item));
+      localStorage.setItem(KEYS.archives, JSON.stringify(trimmed));
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export function loadSettings(): GeneratorSettings {
+  try {
+    const raw = localStorage.getItem(KEYS.settings);
+    if (!raw) return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: GeneratorSettings): void {
+  try {
+    localStorage.setItem(KEYS.settings, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadSecurityConfig(): FamilySecurityConfig {
+  try {
+    const raw = localStorage.getItem(KEYS.security);
+    if (!raw) return DEFAULT_SECURITY;
+    const parsed = JSON.parse(raw);
+    return {
+      parentPin:
+        typeof parsed.parentPin === 'string' && /^\d{4}$/.test(parsed.parentPin)
+          ? parsed.parentPin
+          : DEFAULT_SECURITY.parentPin,
+      parentPinCustomized: Boolean(parsed.parentPinCustomized),
+      requireLoginOnStart:
+        parsed.requireLoginOnStart !== undefined
+          ? Boolean(parsed.requireLoginOnStart)
+          : DEFAULT_SECURITY.requireLoginOnStart,
+    };
+  } catch {
+    return DEFAULT_SECURITY;
+  }
+}
+
+export function saveSecurityConfig(config: FamilySecurityConfig): void {
+  try {
+    localStorage.setItem(KEYS.security, JSON.stringify(config));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadActiveProfileSession(): FamilyProfileSession | null {
+  try {
+    const raw = sessionStorage.getItem(KEYS.activeProfile);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.role === 'parent') return { role: 'parent' };
+    if (parsed?.role === 'child' && typeof parsed.artistId === 'string') {
+      return { role: 'child', artistId: parsed.artistId };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveProfileSession(session: FamilyProfileSession | null): void {
+  try {
+    if (!session) {
+      sessionStorage.removeItem(KEYS.activeProfile);
+    } else {
+      sessionStorage.setItem(KEYS.activeProfile, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export async function compressImageFile(file: File, maxDim = 540): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format image non reconnu.'));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas indisponible.'));
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.72));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}

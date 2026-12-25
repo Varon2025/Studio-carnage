@@ -1,0 +1,732 @@
+import { useCallback, useEffect, useState } from 'react';
+import { User } from 'firebase/auth';
+import { Archive, Dices, ShieldCheck, Timer, Users } from 'lucide-react';
+import {
+  ActiveDraw,
+  AppView,
+  Artist,
+  ArtistColorKey,
+  CarnageMode,
+  ContestRound,
+  DrawingPrompt,
+  FamilyProfileSession,
+  FamilySecurityConfig,
+  GeneratorSettings,
+} from './types';
+import {
+  ARTIST_COLOR_STYLES,
+  createActiveDraw,
+  pickChallengesForAge,
+  pickMultiplePromptsForAges,
+  pickPromptForAges,
+} from './data/carnageData';
+import {
+  loadActiveProfileSession,
+  loadArchives,
+  loadArtists,
+  loadSecurityConfig,
+  loadSettings,
+  saveActiveProfileSession,
+  saveArchives,
+  saveArtists,
+  saveSecurityConfig,
+  saveSettings,
+} from './utils/storage';
+import { playDrawSound, playRerollSound } from './utils/soundFx';
+import {
+  clearAccessToken,
+  googleSignIn,
+  initAuth,
+  logout,
+  UnauthorizedAccountError,
+} from './services/googleAuth';
+import { GeneratorView } from './components/GeneratorView';
+import { ContestView } from './components/ContestView';
+import { ArtistsView } from './components/ArtistsView';
+import { ArchivesView } from './components/ArchivesView';
+import { FamilyLoginScreen } from './components/FamilyLoginScreen';
+
+const NAV_ITEMS: { id: AppView; label: string; icon: typeof Dices }[] = [
+  { id: 'generator', label: 'Générateur', icon: Dices },
+  { id: 'contest', label: 'Concours', icon: Timer },
+  { id: 'artists', label: 'Artistes', icon: Users },
+  { id: 'archives', label: 'Archives', icon: Archive },
+];
+
+export default function App() {
+  const [view, setView] = useState<AppView>('generator');
+  const [artists, setArtists] = useState<Artist[]>(() => loadArtists());
+  const [settings, setSettings] = useState<GeneratorSettings>(() => loadSettings());
+  const [archives, setArchives] = useState<ContestRound[]>(() => loadArchives());
+  const [draw, setDraw] = useState<ActiveDraw>(() =>
+    createActiveDraw(loadArtists(), loadSettings(), null)
+  );
+
+  // Family profile & PIN access state
+  const [security, setSecurity] = useState<FamilySecurityConfig>(() => loadSecurityConfig());
+  const [activeSession, setActiveSession] = useState<FamilyProfileSession | null>(() => {
+    const saved = loadActiveProfileSession();
+    if (saved) return saved;
+    const sec = loadSecurityConfig();
+    return sec.requireLoginOnStart ? null : { role: 'parent' };
+  });
+  const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
+
+  // Google Drive (Firebase Auth) state — access token kept strictly in memory
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    saveSecurityConfig(security);
+  }, [security]);
+
+  useEffect(() => {
+    saveActiveProfileSession(activeSession);
+  }, [activeSession]);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (user, token) => {
+        setDriveUser(user);
+        setDriveToken(token);
+        setIsCheckingAuth(false);
+        setAuthNotice(null);
+      },
+      (reason) => {
+        setDriveUser(null);
+        setDriveToken(null);
+        setIsCheckingAuth(false);
+        if (reason) {
+          setAuthNotice(reason);
+        }
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const handleGoogleLogin = useCallback(async () => {
+    setIsLoggingIn(true);
+    setAuthNotice(null);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setDriveUser(user);
+      setDriveToken(accessToken);
+    } catch (err) {
+      if (err instanceof UnauthorizedAccountError) {
+        setAuthNotice(err.message);
+      } else {
+        setAuthNotice(
+          'Connexion Google Drive annulée ou bloquée par le navigateur. Réessayez en autorisant la fenêtre de connexion.'
+        );
+      }
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, []);
+
+  const handleGoogleLogout = useCallback(async () => {
+    await logout();
+    setDriveUser(null);
+    setDriveToken(null);
+    setAuthNotice(null);
+  }, []);
+
+  const handleDriveAuthExpired = useCallback(() => {
+    clearAccessToken();
+    setDriveToken(null);
+    setAuthNotice('Votre session Google Drive a expiré. Reconnectez-vous pour continuer.');
+  }, []);
+
+  const handleUpdateSecurity = (patch: Partial<FamilySecurityConfig>) => {
+    setSecurity((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleSelectSession = (session: FamilyProfileSession) => {
+    setActiveSession(session);
+    setShowProfileSwitcher(false);
+    playRerollSound(settings.soundEnabled);
+  };
+
+  // Persist changes to localStorage
+  useEffect(() => {
+    saveArtists(artists);
+  }, [artists]);
+
+  useEffect(() => {
+    saveSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    saveArchives(archives);
+  }, [archives]);
+
+  const triggerNewDraw = useCallback(
+    (nextArtists = artists, nextSettings = settings, keepLocks = true) => {
+      setDraw((prev) => createActiveDraw(nextArtists, nextSettings, keepLocks ? prev : null));
+      playDrawSound(nextSettings.soundEnabled);
+    },
+    [artists, settings]
+  );
+
+  const handleUpdateSettings = (patch: Partial<GeneratorSettings>) => {
+    const updated = { ...settings, ...patch };
+    setSettings(updated);
+
+    const affectsDraw =
+      patch.mode !== undefined ||
+      patch.intensity !== undefined ||
+      patch.challengeCount !== undefined ||
+      patch.choiceCount !== undefined ||
+      patch.distributionMode !== undefined;
+
+    if (affectsDraw) {
+      const keepLocks =
+        patch.distributionMode === undefined &&
+        patch.mode === undefined &&
+        patch.choiceCount === undefined;
+      setDraw((prev) => createActiveDraw(artists, updated, keepLocks ? prev : null));
+      playRerollSound(updated.soundEnabled);
+    }
+  };
+
+  const handleToggleArtistActive = (artistId: string) => {
+    const activeCount = artists.filter((a) => a.active).length;
+    const target = artists.find((a) => a.id === artistId);
+    if (!target) return;
+    // Always keep at least one active artist
+    if (target.active && activeCount <= 1) return;
+
+    const updated = artists.map((a) => (a.id === artistId ? { ...a, active: !a.active } : a));
+    setArtists(updated);
+    setDraw((prev) => createActiveDraw(updated, settings, prev));
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleUpdateArtist = (id: string, patch: Partial<Artist>) => {
+    const updated = artists.map((a) => (a.id === id ? { ...a, ...patch } : a));
+    // Ensure at least one artist stays active
+    if (!updated.some((a) => a.active) && updated.length > 0) {
+      updated[0] = { ...updated[0], active: true };
+    }
+    setArtists(updated);
+    if (patch.age !== undefined || patch.active !== undefined) {
+      setDraw((prev) => createActiveDraw(updated, settings, prev));
+    }
+  };
+
+  const handleAddArtist = (name: string, age: number, color: ArtistColorKey) => {
+    const newArtist: Artist = {
+      id: `artist-${Date.now()}`,
+      name,
+      age,
+      color,
+      active: true,
+      totalPoints: 0,
+      roundsPlayed: 0,
+      trophies: { creativity: 0, laughter: 0, challenge: 0 },
+    };
+    const updated = [...artists, newArtist];
+    setArtists(updated);
+    setDraw((prev) => createActiveDraw(updated, settings, prev));
+    playDrawSound(settings.soundEnabled);
+  };
+
+  const handleRemoveArtist = (id: string) => {
+    if (artists.length <= 1) return;
+    let updated = artists.filter((a) => a.id !== id);
+    if (!updated.some((a) => a.active)) {
+      updated = updated.map((a, idx) => (idx === 0 ? { ...a, active: true } : a));
+    }
+    setArtists(updated);
+    setDraw((prev) => createActiveDraw(updated, settings, prev));
+  };
+
+  const handleResetScores = () => {
+    setArtists((prev) =>
+      prev.map((a) => ({
+        ...a,
+        totalPoints: 0,
+        roundsPlayed: 0,
+        trophies: { creativity: 0, laughter: 0, challenge: 0 },
+      }))
+    );
+  };
+
+  // Individual card lock / reroll handlers
+  const handleToggleLockSharedPrompt = () => {
+    setDraw((prev) => ({ ...prev, lockedSharedPrompt: !prev.lockedSharedPrompt }));
+  };
+
+  const handleSelectSharedPrompt = (prompt: DrawingPrompt) => {
+    setDraw((prev) => ({
+      ...prev,
+      sharedPrompt: prompt,
+      assignments: prev.assignments.map((a) => ({ ...a, prompt })),
+    }));
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleApplyWordMashupChoices = (choices: DrawingPrompt[]) => {
+    if (choices.length === 0) return;
+    const primary = choices[0];
+
+    // If user was in custom_per_artist mode, switch smoothly to shared_adapted so the shared word-mashup shines
+    if (settings.distributionMode === 'custom_per_artist') {
+      setSettings((prev) => ({ ...prev, distributionMode: 'shared_adapted' }));
+    }
+
+    setDraw((prev) => ({
+      ...prev,
+      distributionMode:
+        prev.distributionMode === 'custom_per_artist' ? 'shared_adapted' : prev.distributionMode,
+      sharedPrompt: primary,
+      sharedPromptChoices: choices,
+      lockedSharedPrompt: false,
+      assignments: prev.assignments.map((a) => ({ ...a, prompt: primary })),
+    }));
+    playDrawSound(settings.soundEnabled);
+  };
+
+  const handleRerollSharedPrompt = () => {
+    const activeAges = artists.filter((a) => a.active).map((a) => a.age);
+    const excludeIds = [
+      ...(draw.sharedPrompt ? [draw.sharedPrompt.id] : []),
+      ...draw.sharedPromptChoices.map((p) => p.id),
+    ];
+    const nextChoices = pickMultiplePromptsForAges(
+      activeAges,
+      settings.mode,
+      settings.allowMashups,
+      settings.choiceCount ?? 3,
+      excludeIds
+    );
+    const nextPrompt = nextChoices[0] ?? pickPromptForAges(activeAges, settings.mode, settings.allowMashups, excludeIds);
+
+    setDraw((prev) => ({
+      ...prev,
+      sharedPrompt: nextPrompt,
+      sharedPromptChoices: nextChoices,
+      lockedSharedPrompt: false,
+      assignments: prev.assignments.map((a) => ({ ...a, prompt: nextPrompt })),
+    }));
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleToggleLockSharedChallenge = (challengeId: string) => {
+    setDraw((prev) => {
+      const exists = prev.lockedSharedChallengeIds.includes(challengeId);
+      const nextIds = exists
+        ? prev.lockedSharedChallengeIds.filter((id) => id !== challengeId)
+        : [...prev.lockedSharedChallengeIds, challengeId];
+      return { ...prev, lockedSharedChallengeIds: nextIds };
+    });
+  };
+
+  const handleRerollSharedChallenge = (challengeIndex: number) => {
+    const activeAges = artists.filter((a) => a.active).map((a) => a.age);
+    const youngest = activeAges.length > 0 ? Math.min(...activeAges) : 10;
+
+    setDraw((prev) => {
+      const current = prev.sharedChallenges[challengeIndex];
+      const excludeIds = prev.sharedChallenges.map((c) => c.id);
+      const otherCats = prev.sharedChallenges
+        .filter((_, idx) => idx !== challengeIndex)
+        .map((c) => c.category);
+      const [replacement] = pickChallengesForAge(
+        youngest,
+        1,
+        settings.intensity,
+        excludeIds,
+        otherCats
+      );
+      if (!replacement) return prev;
+      const nextShared = prev.sharedChallenges.map((c, idx) =>
+        idx === challengeIndex ? replacement : c
+      );
+      return {
+        ...prev,
+        sharedChallenges: nextShared,
+        lockedSharedChallengeIds: prev.lockedSharedChallengeIds.filter(
+          (id) => id !== current?.id
+        ),
+        assignments: prev.assignments.map((a) => ({ ...a, challenges: nextShared })),
+      };
+    });
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleToggleLockArtistPrompt = (artistId: string) => {
+    setDraw((prev) => ({
+      ...prev,
+      assignments: prev.assignments.map((a) =>
+        a.artistId === artistId ? { ...a, lockedPrompt: !a.lockedPrompt } : a
+      ),
+    }));
+  };
+
+  const handleRerollArtistPrompt = (artistId: string) => {
+    const artist = artists.find((a) => a.id === artistId);
+    if (!artist) return;
+
+    setDraw((prev) => {
+      const excludeIds = prev.assignments.map((a) => a.prompt.id);
+      const nextPrompt = pickPromptForAges(
+        [artist.age],
+        settings.mode,
+        settings.allowMashups,
+        excludeIds
+      );
+      return {
+        ...prev,
+        assignments: prev.assignments.map((a) =>
+          a.artistId === artistId ? { ...a, prompt: nextPrompt, lockedPrompt: false } : a
+        ),
+      };
+    });
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleToggleLockArtistChallenge = (artistId: string, challengeId: string) => {
+    setDraw((prev) => ({
+      ...prev,
+      assignments: prev.assignments.map((a) => {
+        if (a.artistId !== artistId) return a;
+        const exists = a.lockedChallengeIds.includes(challengeId);
+        return {
+          ...a,
+          lockedChallengeIds: exists
+            ? a.lockedChallengeIds.filter((id) => id !== challengeId)
+            : [...a.lockedChallengeIds, challengeId],
+        };
+      }),
+    }));
+  };
+
+  const handleRerollArtistChallenge = (artistId: string, challengeIndex: number) => {
+    const artist = artists.find((a) => a.id === artistId);
+    if (!artist) return;
+
+    setDraw((prev) => ({
+      ...prev,
+      assignments: prev.assignments.map((a) => {
+        if (a.artistId !== artistId) return a;
+        const current = a.challenges[challengeIndex];
+        const excludeIds = a.challenges.map((c) => c.id);
+        const otherCats = a.challenges
+          .filter((_, idx) => idx !== challengeIndex)
+          .map((c) => c.category);
+        const [replacement] = pickChallengesForAge(
+          artist.age,
+          1,
+          settings.intensity,
+          excludeIds,
+          otherCats
+        );
+        if (!replacement) return a;
+        return {
+          ...a,
+          challenges: a.challenges.map((c, idx) => (idx === challengeIndex ? replacement : c)),
+          lockedChallengeIds: a.lockedChallengeIds.filter((id) => id !== current?.id),
+        };
+      }),
+    }));
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleRegenerateSquiggle = () => {
+    setDraw((prev) => ({ ...prev, squiggleSeed: Math.floor(Math.random() * 1000000) }));
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleSelectModeAndDraw = (mode: CarnageMode) => {
+    const updated = { ...settings, mode };
+    setSettings(updated);
+    setDraw(createActiveDraw(artists, updated, null));
+    playDrawSound(updated.soundEnabled);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSaveRound = (round: ContestRound) => {
+    setArchives((prev) => [round, ...prev]);
+
+    // Update participant rounds & trophy scores
+    setArtists((prev) =>
+      prev.map((artist) => {
+        const participated = round.participantSummaries.some((p) => p.artistId === artist.id);
+        if (!participated) return artist;
+
+        const artistAwards = round.awards.filter((a) => a.artistId === artist.id);
+        const addCreativity = artistAwards.filter((a) => a.type === 'creativity').length;
+        const addLaughter = artistAwards.filter((a) => a.type === 'laughter').length;
+        const addChallenge = artistAwards.filter((a) => a.type === 'challenge').length;
+        const addedPoints = artistAwards.length * 2;
+
+        return {
+          ...artist,
+          roundsPlayed: artist.roundsPlayed + 1,
+          totalPoints: artist.totalPoints + addedPoints,
+          trophies: {
+            creativity: artist.trophies.creativity + addCreativity,
+            laughter: artist.trophies.laughter + addLaughter,
+            challenge: artist.trophies.challenge + addChallenge,
+          },
+        };
+      })
+    );
+  };
+
+  const handleSaveFreeDrawing = (round: ContestRound) => {
+    setArchives((prev) => [round, ...prev]);
+    playDrawSound(settings.soundEnabled);
+  };
+
+  const handleDeleteRound = (roundId: string) => {
+    setArchives((prev) => prev.filter((r) => r.id !== roundId));
+  };
+
+  const handleMarkPhotoUploadedToDrive = (
+    roundId: string,
+    photoId: string,
+    driveFileId: string
+  ) => {
+    setArchives((prev) =>
+      prev.map((round) =>
+        round.id === roundId
+          ? {
+              ...round,
+              photos: round.photos.map((photo) =>
+                photo.id === photoId ? { ...photo, driveFileId } : photo
+              ),
+            }
+          : round
+      )
+    );
+  };
+
+  // Show the family profile / PIN lock screen on launch or when switching profile
+  if (!activeSession || showProfileSwitcher) {
+    return (
+      <FamilyLoginScreen
+        artists={artists}
+        security={security}
+        canCancel={Boolean(activeSession)}
+        onCancel={() => setShowProfileSwitcher(false)}
+        onSelectSession={handleSelectSession}
+      />
+    );
+  }
+
+  const isParent = activeSession.role === 'parent';
+  const activeChild =
+    activeSession.role === 'child'
+      ? artists.find((a) => a.id === activeSession.artistId) ?? null
+      : null;
+  const activeChildStyle = activeChild ? ARTIST_COLOR_STYLES[activeChild.color] : null;
+
+  return (
+    <div className="min-h-screen flex flex-col overflow-x-clip">
+      {/* Strict 3-Zone Top Bar Contract */}
+      <header className="bg-white/95 backdrop-blur-xs border-b border-zinc-200">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-8">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => setView('generator')}
+            className="font-display font-extrabold text-lg sm:text-xl tracking-tight text-zinc-950 whitespace-nowrap shrink-0 min-h-[44px] flex items-center cursor-pointer"
+          >
+            Atelier Carnage
+          </button>
+
+          {/* Zone 2: 4 Clean Single-Line Nav Links (Tablet & Desktop) */}
+          <nav aria-label="Navigation principale" className="hidden md:flex items-center gap-7">
+            {NAV_ITEMS.map((item) => {
+              const active = view === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setView(item.id)}
+                  className={`py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'text-zinc-950 border-blue-700'
+                      : 'text-zinc-600 border-transparent hover:text-zinc-950 hover:border-zinc-300'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Active Profile Switcher + Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowProfileSwitcher(true)}
+              title="Changer de profil ou verrouiller"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[40px] md:min-h-[38px] text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isParent ? (
+                <>
+                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+                  <span className="hidden sm:inline">Parent</span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`w-5 h-5 rounded-md ${
+                      activeChildStyle?.swatch ?? 'bg-blue-700'
+                    } text-white text-[11px] font-bold flex items-center justify-center shrink-0`}
+                  >
+                    {(activeChild?.name ?? 'E').slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="hidden sm:inline max-w-[90px] truncate">
+                    {activeChild?.name ?? 'Enfant'}
+                  </span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                triggerNewDraw(artists, settings, true);
+                if (view !== 'generator' && view !== 'contest') {
+                  setView('generator');
+                }
+              }}
+              className="px-3.5 sm:px-4 py-2 min-h-[40px] md:min-h-[38px] text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Nouveau tirage
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Workspace Container */}
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {view === 'generator' && (
+          <GeneratorView
+            artists={artists}
+            settings={settings}
+            draw={draw}
+            onUpdateSettings={handleUpdateSettings}
+            onToggleArtistActive={handleToggleArtistActive}
+            onUpdateArtist={handleUpdateArtist}
+            onNewDraw={() => triggerNewDraw(artists, settings, true)}
+            onSelectSharedPrompt={handleSelectSharedPrompt}
+            onApplyWordMashupChoices={handleApplyWordMashupChoices}
+            onToggleLockSharedPrompt={handleToggleLockSharedPrompt}
+            onRerollSharedPrompt={handleRerollSharedPrompt}
+            onToggleLockSharedChallenge={handleToggleLockSharedChallenge}
+            onRerollSharedChallenge={handleRerollSharedChallenge}
+            onToggleLockArtistPrompt={handleToggleLockArtistPrompt}
+            onRerollArtistPrompt={handleRerollArtistPrompt}
+            onToggleLockArtistChallenge={handleToggleLockArtistChallenge}
+            onRerollArtistChallenge={handleRerollArtistChallenge}
+            onRegenerateSquiggle={handleRegenerateSquiggle}
+            onStartContest={() => setView('contest')}
+            onGoToArtists={() => setView('artists')}
+            onSelectModeAndDraw={handleSelectModeAndDraw}
+          />
+        )}
+
+        {view === 'contest' && (
+          <ContestView
+            artists={artists}
+            draw={draw}
+            settings={settings}
+            driveToken={driveToken}
+            driveUserEmail={driveUser?.email ?? null}
+            isLoggingIn={isLoggingIn}
+            onGoogleLogin={handleGoogleLogin}
+            onDriveAuthExpired={handleDriveAuthExpired}
+            onUpdateSettings={handleUpdateSettings}
+            onRegenerateSquiggle={handleRegenerateSquiggle}
+            onSaveRound={handleSaveRound}
+            onGoToGenerator={() => setView('generator')}
+            onNewDrawAndStay={() => triggerNewDraw(artists, settings, false)}
+          />
+        )}
+
+        {view === 'artists' && (
+          <ArtistsView
+            artists={artists}
+            isParent={isParent}
+            security={security}
+            onUpdateSecurity={handleUpdateSecurity}
+            onOpenProfileSwitcher={() => setShowProfileSwitcher(true)}
+            onUpdateArtist={handleUpdateArtist}
+            onAddArtist={handleAddArtist}
+            onRemoveArtist={handleRemoveArtist}
+            onResetScores={handleResetScores}
+            onGoToGenerator={() => setView('generator')}
+          />
+        )}
+
+        {view === 'archives' && (
+          <ArchivesView
+            archives={archives}
+            artists={artists}
+            activeSession={activeSession}
+            driveToken={driveToken}
+            driveUserEmail={driveUser?.email ?? null}
+            isCheckingAuth={isCheckingAuth}
+            isLoggingIn={isLoggingIn}
+            authNotice={authNotice}
+            onOpenProfileSwitcher={() => setShowProfileSwitcher(true)}
+            onGoogleLogin={handleGoogleLogin}
+            onGoogleLogout={handleGoogleLogout}
+            onDriveAuthExpired={handleDriveAuthExpired}
+            onSaveFreeDrawing={handleSaveFreeDrawing}
+            onDeleteRound={handleDeleteRound}
+            onMarkPhotoUploadedToDrive={handleMarkPhotoUploadedToDrive}
+            onGoToGenerator={() => setView('generator')}
+          />
+        )}
+      </main>
+
+      {/* Quiet Editorial Footer */}
+      <footer className="border-t border-zinc-200/80 bg-white/60 mt-10 pb-20 md:pb-0">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
+          <p>Atelier Carnage · Concours de dessin en famille, zéro gomme et 100 % lâcher-prise.</p>
+          <p>Archives enregistrées localement et synchronisables dans Google Drive (« dessins »).</p>
+        </div>
+      </footer>
+
+      {/* Mobile Thumb-Zone Bottom Tab Bar (< md, strictly under 15% viewport height) */}
+      <nav
+        aria-label="Navigation mobile"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-safe"
+      >
+        <div className="grid grid-cols-4 h-16">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setView(item.id);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors cursor-pointer ${
+                  active ? 'text-blue-700' : 'text-zinc-500 hover:text-zinc-900'
+                }`}
+              >
+                <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                <span className="text-[11px] font-semibold tracking-tight leading-none whitespace-nowrap">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}
