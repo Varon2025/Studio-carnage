@@ -1,0 +1,281 @@
+import React from 'react';
+import { Dices, Lock, RefreshCw, Unlock } from 'lucide-react';
+import { ActiveDraw, Artist, ArtistAssignment, ChallengeCard } from '../types';
+import {
+  ARTIST_COLOR_STYLES,
+  CATEGORY_LABELS,
+  getAgeTierMeta,
+  INTENSITY_LABELS,
+  MODE_LABELS,
+} from '../data/carnageData';
+
+interface VersusChallengesGridProps {
+  artists: Artist[];
+  draw: ActiveDraw;
+  onToggleLockSharedChallenge: (challengeId: string) => void;
+  onRerollSharedChallenge: (challengeIndex: number) => void;
+  onToggleLockArtistPrompt: (artistId: string) => void;
+  onRerollArtistPrompt: (artistId: string) => void;
+  onToggleLockArtistChallenge: (artistId: string, challengeId: string) => void;
+  onRerollArtistChallenge: (artistId: string, challengeIndex: number) => void;
+  onRerollAllChallenges: () => void;
+}
+
+export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
+  artists,
+  draw,
+  onToggleLockSharedChallenge,
+  onRerollSharedChallenge,
+  onToggleLockArtistPrompt,
+  onRerollArtistPrompt,
+  onToggleLockArtistChallenge,
+  onRerollArtistChallenge,
+  onRerollAllChallenges,
+}) => {
+  const isSharedIdentical = draw.distributionMode === 'shared_identical';
+
+  // Resolve assignments paired with their artist object
+  const resolvedEntries: { artist: Artist; assignment: ArtistAssignment }[] = [];
+  for (const assignment of draw.assignments) {
+    const artist = artists.find((a) => a.id === assignment.artistId);
+    if (artist) {
+      resolvedEntries.push({ artist, assignment });
+    }
+  }
+
+  // Group into 2-by-2 pairs: [Owen, Léonie], [Player 3, Player 4], etc.
+  const pairs: { artist: Artist; assignment: ArtistAssignment }[][] = [];
+  for (let i = 0; i < resolvedEntries.length; i += 2) {
+    pairs.push(resolvedEntries.slice(i, i + 2));
+  }
+
+  const renderChallengeCard = (
+    challenge: ChallengeCard,
+    idx: number,
+    artistId: string,
+    isLocked: boolean
+  ) => (
+    <div
+      key={`${artistId}-${challenge.id}-${idx}`}
+      className="animate-card-pop bg-white border border-zinc-200 rounded-xl p-3.5 sm:p-4 space-y-1.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] text-zinc-500 flex items-center gap-1.5 min-w-0 truncate">
+          <span className="truncate">{CATEGORY_LABELS[challenge.category]}</span>
+          <span aria-hidden="true">·</span>
+          <span
+            className={
+              challenge.intensity === 'carnage'
+                ? 'text-red-600 font-semibold shrink-0'
+                : challenge.intensity === 'pimente'
+                  ? 'text-amber-700 font-semibold shrink-0'
+                  : 'text-zinc-600 font-medium shrink-0'
+            }
+          >
+            {INTENSITY_LABELS[challenge.intensity].label}
+          </span>
+        </p>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              isSharedIdentical
+                ? onToggleLockSharedChallenge(challenge.id)
+                : onToggleLockArtistChallenge(artistId, challenge.id)
+            }
+            aria-label={isLocked ? 'Déverrouiller ce défi' : 'Verrouiller ce défi'}
+            title={isLocked ? 'Défi gardé' : 'Garder ce défi'}
+            className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              isLocked
+                ? 'bg-blue-700 text-white'
+                : 'text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100'
+            }`}
+          >
+            {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              isSharedIdentical
+                ? onRerollSharedChallenge(idx)
+                : onRerollArtistChallenge(artistId, idx)
+            }
+            aria-label="Relancer ce défi"
+            title="Changer ce défi"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <h4 className="font-display font-bold text-sm sm:text-base text-zinc-950 leading-snug">
+        {challenge.title}
+      </h4>
+      <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">{challenge.detail}</p>
+    </div>
+  );
+
+  const renderArtistColumn = (artist: Artist, assignment: ArtistAssignment) => {
+    const colorStyle = ARTIST_COLOR_STYLES[artist.color];
+    const tierMeta = getAgeTierMeta(artist.age);
+    const challenges = isSharedIdentical ? draw.sharedChallenges : assignment.challenges;
+    const lockedIds = isSharedIdentical
+      ? draw.lockedSharedChallengeIds
+      : assignment.lockedChallengeIds;
+
+    return (
+      <div
+        key={artist.id}
+        className={`rounded-2xl border ${colorStyle.border} ${colorStyle.softBg} p-4 sm:p-5 flex flex-col gap-3.5`}
+      >
+        {/* Artist Header */}
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-200/70">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-xl ${colorStyle.swatch} text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0`}
+            >
+              {artist.name.slice(0, 1).toUpperCase() || '?'}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2">
+                <h3 className="font-display font-extrabold text-lg sm:text-xl text-zinc-950 truncate">
+                  {artist.name}
+                </h3>
+                <span className="font-mono text-xs font-bold text-zinc-600 tabular-nums shrink-0">
+                  {artist.age} ans
+                </span>
+              </div>
+              <p className="text-xs text-zinc-600 truncate">
+                {tierMeta.label} · {tierMeta.rangeLabel}
+              </p>
+            </div>
+          </div>
+
+          {isSharedIdentical && (
+            <span className="text-[11px] font-semibold text-zinc-500 shrink-0">Même défi</span>
+          )}
+        </div>
+
+        {/* Individual Prompt if custom_per_artist */}
+        {draw.distributionMode === 'custom_per_artist' && (
+          <div
+            key={assignment.prompt.id}
+            className="animate-card-pop bg-white border border-zinc-200 rounded-xl p-3.5 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className={`text-[11px] font-bold ${colorStyle.text}`}>
+                Sujet perso · {MODE_LABELS[assignment.prompt.mode].short}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onToggleLockArtistPrompt(artist.id)}
+                  aria-label="Verrouiller le sujet"
+                  className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    assignment.lockedPrompt
+                      ? 'bg-blue-700 text-white'
+                      : 'text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100'
+                  }`}
+                >
+                  {assignment.lockedPrompt ? (
+                    <Lock className="w-3.5 h-3.5" />
+                  ) : (
+                    <Unlock className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRerollArtistPrompt(artist.id)}
+                  aria-label="Changer le sujet"
+                  className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <p className="font-display font-bold text-base sm:text-lg text-zinc-950 leading-snug">
+              {assignment.prompt.title}
+            </p>
+            <p className="text-xs text-zinc-600 leading-relaxed">{assignment.prompt.spark}</p>
+          </div>
+        )}
+
+        {/* Challenges list */}
+        {challenges.length > 0 ? (
+          <div className="space-y-2.5 flex-1">
+            {challenges.map((challenge, idx) =>
+              renderChallengeCard(
+                challenge,
+                idx,
+                artist.id,
+                lockedIds.includes(challenge.id)
+              )
+            )}
+          </div>
+        ) : (
+          <div className="bg-white/80 border border-dashed border-zinc-300 rounded-xl p-4 text-center flex-1 flex items-center justify-center">
+            <p className="text-xs sm:text-sm text-zinc-500">
+              Aucun défi activé — dessin libre ! Activez +1 à +3 défis dans Réglages.
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {pairs.map((pair, pairIdx) => {
+        if (pair.length === 2) {
+          const [left, right] = pair;
+          return (
+            <div key={`pair-${pairIdx}`} className="space-y-2">
+              {pairs.length > 1 && (
+                <p className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+                  Duel {pairIdx + 1} · {left.artist.name} VS {right.artist.name}
+                </p>
+              )}
+
+              {/* Side-by-side 2-column VS arena from sm (tablets/landscape) upwards */}
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 sm:gap-4 items-stretch">
+                {renderArtistColumn(left.artist, left.assignment)}
+
+                <div className="flex sm:flex-col items-center justify-center py-0.5 sm:py-0">
+                  <span className="h-px flex-1 sm:h-auto sm:w-px bg-zinc-200" aria-hidden="true" />
+                  <span className="mx-3 sm:mx-0 sm:my-3 w-10 h-10 rounded-full bg-zinc-950 text-white font-display font-extrabold text-xs tracking-wider flex items-center justify-center shrink-0">
+                    VS
+                  </span>
+                  <span className="h-px flex-1 sm:h-auto sm:w-px bg-zinc-200" aria-hidden="true" />
+                </div>
+
+                {renderArtistColumn(right.artist, right.assignment)}
+              </div>
+            </div>
+          );
+        }
+
+        const [solo] = pair;
+        return (
+          <div key={`solo-${pairIdx}`} className="max-w-xl mx-auto">
+            {renderArtistColumn(solo.artist, solo.assignment)}
+          </div>
+        );
+      })}
+
+      {/* Reroll all unlocked challenges button directly underneath */}
+      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+        <button
+          type="button"
+          onClick={onRerollAllChallenges}
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-sm font-semibold text-zinc-900 bg-white hover:bg-zinc-100 border border-zinc-300 rounded-xl transition-colors cursor-pointer"
+        >
+          <Dices className="w-4 h-4 text-blue-700" />
+          Nouveau tirage des défis (sans changer l’idée)
+        </button>
+      </div>
+    </div>
+  );
+};

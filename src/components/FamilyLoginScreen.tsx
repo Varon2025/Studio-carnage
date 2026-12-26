@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Delete, Lock, ShieldCheck, Unlock } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Delete, Lock, ShieldCheck, Unlock } from 'lucide-react';
 import { Artist, FamilyProfileSession, FamilySecurityConfig } from '../types';
 import { ARTIST_COLOR_STYLES } from '../data/carnageData';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface FamilyLoginScreenProps {
   artists: Artist[];
@@ -9,6 +10,11 @@ interface FamilyLoginScreenProps {
   canCancel?: boolean;
   onCancel?: () => void;
   onSelectSession: (session: FamilyProfileSession) => void;
+  driveConnected?: boolean;
+  driveUserEmail?: string | null;
+  isLoggingInGoogle?: boolean;
+  authNotice?: string | null;
+  onGoogleLogin?: () => Promise<boolean>;
 }
 
 type PendingProfile =
@@ -23,6 +29,11 @@ export const FamilyLoginScreen: React.FC<FamilyLoginScreenProps> = ({
   canCancel = false,
   onCancel,
   onSelectSession,
+  driveConnected = false,
+  driveUserEmail = null,
+  isLoggingInGoogle = false,
+  authNotice = null,
+  onGoogleLogin,
 }) => {
   const [pending, setPending] = useState<PendingProfile | null>(null);
   const [enteredPin, setEnteredPin] = useState('');
@@ -47,6 +58,14 @@ export const FamilyLoginScreen: React.FC<FamilyLoginScreenProps> = ({
     });
     setEnteredPin('');
     setErrorMsg('');
+  };
+
+  const handleGoogleParentLogin = async () => {
+    if (!onGoogleLogin) return;
+    const ok = await onGoogleLogin();
+    if (ok) {
+      onSelectSession({ role: 'parent' });
+    }
   };
 
   const handleDigit = (digit: string) => {
@@ -114,14 +133,14 @@ export const FamilyLoginScreen: React.FC<FamilyLoginScreenProps> = ({
           <p className="text-sm text-zinc-600 max-w-md mx-auto">
             {pending
               ? 'Entrez votre code à 4 chiffres pour ouvrir l’atelier.'
-              : 'Choisissez votre profil enfant ou ouvrez l’espace Parent pour gérer les réglages et Google Drive.'}
+              : 'Choisissez Owen, Léonie ou connectez l’espace Parent directement avec Google.'}
           </p>
         </div>
 
         {/* Either Profile Picker OR Big Tactile 4-Digit PIN Keypad */}
         {!pending ? (
           <div className="space-y-6">
-            {/* Child Artist Profiles */}
+            {/* Child Artist Profiles (Owen, Léonie, etc.) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {artists.map((artist) => {
                 const colorStyle = ARTIST_COLOR_STYLES[artist.color];
@@ -155,7 +174,7 @@ export const FamilyLoginScreen: React.FC<FamilyLoginScreenProps> = ({
                           ) : (
                             <>
                               <Unlock className="w-3.5 h-3.5 text-emerald-600" />
-                              Accès direct
+                              Connexion directe
                             </>
                           )}
                         </span>
@@ -166,39 +185,82 @@ export const FamilyLoginScreen: React.FC<FamilyLoginScreenProps> = ({
               })}
             </div>
 
-            {/* Parent Admin Card */}
-            <div className="pt-2 border-t border-zinc-200/80">
-              <button
-                type="button"
-                onClick={handleChooseParent}
-                className="w-full bg-zinc-900 hover:bg-zinc-800 text-white rounded-2xl p-5 flex items-center justify-between gap-4 transition-colors active:scale-[0.99] cursor-pointer min-h-[76px]"
-              >
-                <div className="flex items-center gap-4 text-left">
-                  <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-6 h-6 text-white" />
+            {/* Parent Login: Direct Google Sign-In */}
+            <div className="pt-2 border-t border-zinc-200/80 space-y-3">
+              {onGoogleLogin && (
+                <div className="bg-zinc-900 text-white rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-12 h-12 rounded-xl bg-white/10 text-white flex items-center justify-center shrink-0">
+                      {driveConnected ? (
+                        <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+                      ) : (
+                        <ShieldCheck className="w-6 h-6" />
+                      )}
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="font-display font-bold text-lg text-white">
+                        {driveConnected
+                          ? 'Parent (Google Drive connecté)'
+                          : 'Parent — Connexion Google directe'}
+                      </p>
+                      <p className="text-xs text-zinc-300">
+                        {driveConnected
+                          ? `${driveUserEmail || 'Compte propriétaire'} · Dossiers dessins / Owen et Léonie prêts.`
+                          : 'Un clic pour ouvrir l’espace Parent et activer la sauvegarde Google Drive par enfant.'}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="font-display font-bold text-lg">Espace Parent (Admin)</p>
-                    <p className="text-xs text-zinc-300 mt-0.5">
-                      Google Drive privé, codes PIN enfants, prénoms et suppressions
-                    </p>
+
+                  <div className="shrink-0">
+                    {driveConnected ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSession({ role: 'parent' })}
+                        className="px-4 py-2.5 min-h-[44px] text-xs font-semibold text-zinc-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        Entrer (Parent)
+                      </button>
+                    ) : (
+                      <GoogleSignInButton
+                        onClick={handleGoogleParentLogin}
+                        disabled={isLoggingInGoogle}
+                        label={isLoggingInGoogle ? 'Connexion...' : 'Connexion Google'}
+                      />
+                    )}
                   </div>
                 </div>
-                <Lock className="w-5 h-5 text-zinc-400 shrink-0" />
-              </button>
-            </div>
+              )}
 
-            {canCancel && onCancel && (
-              <div className="text-center">
+              {authNotice && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 leading-relaxed whitespace-pre-line">
+                  {authNotice}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-4 pt-1">
                 <button
                   type="button"
-                  onClick={onCancel}
-                  className="px-4 py-2.5 min-h-[44px] text-xs font-semibold text-zinc-600 hover:text-zinc-950 cursor-pointer"
+                  onClick={handleChooseParent}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-zinc-500 hover:text-zinc-900 transition-colors cursor-pointer"
                 >
-                  Revenir à la session en cours
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>
+                    Accès Parent hors ligne par code PIN
+                    {!security.parentPinCustomized ? ' (0000)' : ''}
+                  </span>
                 </button>
+
+                {canCancel && onCancel && (
+                  <button
+                    type="button"
+                    onClick={onCancel}
+                    className="px-3 py-2 min-h-[40px] text-xs font-semibold text-blue-700 hover:text-blue-900 cursor-pointer"
+                  >
+                    Revenir à la session en cours
+                  </button>
+                )}
               </div>
-            )}
+            </div>
           </div>
         ) : (
           <div className="max-w-xs mx-auto bg-white border border-zinc-200 rounded-2xl p-6 space-y-6 shadow-xs">

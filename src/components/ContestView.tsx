@@ -52,7 +52,11 @@ import {
   playTimerTickSound,
 } from '../utils/soundFx';
 import { compressImageFile } from '../utils/storage';
-import { DriveAuthError, uploadDrawingToDrive } from '../services/googleDrive';
+import {
+  buildDatedDrawingFilename,
+  DriveAuthError,
+  uploadDrawingToDrive,
+} from '../services/googleDrive';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { SquiggleStarter } from './SquiggleStarter';
 
@@ -365,6 +369,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
         id: `ph-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         artistId: artist?.id,
         caption: artist ? `Dessin de ${artist.name}` : file.name.replace(/\.[^/.]+$/, ''),
+        originalFileName: file.name,
         dataUrl,
       };
 
@@ -387,6 +392,10 @@ export const ContestView: React.FC<ContestViewProps> = ({
     setIsSavingRound(true);
     setDriveUploadError('');
 
+    const roundId = `round-${Date.now()}`;
+    const dateIso = new Date().toISOString();
+    const activeGameType = settings.gameType ?? 'classic';
+
     const roundAwards: RoundAward[] = (['creativity', 'laughter', 'challenge'] as const)
       .filter((type) => Boolean(awards[type]))
       .map((type) => ({ type, artistId: awards[type] }));
@@ -408,11 +417,20 @@ export const ContestView: React.FC<ContestViewProps> = ({
           const uploaded = await uploadDrawingToDrive(driveToken, {
             dataUrl: photo.dataUrl,
             title: promptSummary,
+            originalFileName: photo.originalFileName,
             artistName: owner?.name ?? 'Famille',
             entryType: 'contest',
+            gameType: activeGameType,
+            roundId,
+            dateIso,
             note: note.trim(),
           });
-          updatedPhotos.push({ ...photo, driveFileId: uploaded.id });
+          updatedPhotos.push({
+            ...photo,
+            driveFileId: uploaded.id,
+            driveFileName: uploaded.name,
+            driveFolderName: uploaded.childFolderName,
+          });
           uploadedCount += 1;
         }
         finalPhotos = updatedPhotos;
@@ -439,10 +457,10 @@ export const ContestView: React.FC<ContestViewProps> = ({
       }));
 
     const round: ContestRound = {
-      id: `round-${Date.now()}`,
+      id: roundId,
       entryType: 'contest',
-      gameType: settings.gameType ?? 'classic',
-      dateIso: new Date().toISOString(),
+      gameType: activeGameType,
+      dateIso,
       durationMinutes: Math.max(1, Math.round(finalDurationSec / 60)),
       durationSeconds: finalDurationSec,
       distributionMode: draw.distributionMode,
@@ -467,7 +485,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
     onSaveRound(round);
     setSavedNotice(
       uploadedCount > 0
-        ? `Manche archivée + ${uploadedCount} dessin${uploadedCount > 1 ? 's' : ''} enregistré${uploadedCount > 1 ? 's' : ''} dans Google Drive « dessins » !`
+        ? `Manche archivée + ${uploadedCount} dessin${uploadedCount > 1 ? 's' : ''} classé${uploadedCount > 1 ? 's' : ''} par enfant dans Google Drive « dessins/ » !`
         : 'Manche et dessins enregistrés dans les archives !'
     );
     setIsSavingRound(false);
@@ -698,7 +716,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-zinc-900 bg-amber-100 hover:bg-amber-200 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Flag className="w-3.5 h-3.5" />
-                    Proposer les dessins & Jury
+                    Charger les dessins & Jury
                   </button>
                 </>
               )}
@@ -848,21 +866,34 @@ export const ContestView: React.FC<ContestViewProps> = ({
               {contestArtists.map((artist) => {
                 const colorStyle = ARTIST_COLOR_STYLES[artist.color];
                 const artistPhoto = photos.find((p) => p.artistId === artist.id);
+                const roundSubject = draw.sharedPrompt
+                  ? draw.sharedPrompt.title
+                  : draw.assignments.find((a) => a.artistId === artist.id)?.prompt.title ||
+                    'dessin';
+                const targetFilePreview = buildDatedDrawingFilename(roundSubject);
 
                 return (
                   <div
                     key={artist.id}
                     className="bg-zinc-50 border border-zinc-200 rounded-xl p-4 space-y-3"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className={`w-3 h-3 rounded-sm ${colorStyle.swatch}`} aria-hidden="true" />
-                        <span className="font-display font-bold text-base text-zinc-950">
-                          Dessin de {artist.name}
-                        </span>
-                        <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                          {artist.age} ans
-                        </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className={`w-3 h-3 rounded-sm ${colorStyle.swatch} shrink-0`} aria-hidden="true" />
+                          <span className="font-display font-bold text-base text-zinc-950 truncate">
+                            Dessin de {artist.name}
+                          </span>
+                          <span className="font-mono text-xs text-zinc-500 tabular-nums shrink-0">
+                            {artist.age} ans
+                          </span>
+                        </div>
+                        <p
+                          className="text-[11px] font-mono text-zinc-400 truncate"
+                          title={`dessins / ${artist.name} / ${targetFilePreview}`}
+                        >
+                          dessins / {artist.name} / {targetFilePreview}
+                        </p>
                       </div>
 
                       {artistPhoto && (
@@ -872,7 +903,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
                             setPhotos((prev) => prev.filter((p) => p.id !== artistPhoto.id))
                           }
                           aria-label={`Retirer le dessin de ${artist.name}`}
-                          className="p-1.5 text-zinc-400 hover:text-red-600 rounded-md transition-colors cursor-pointer"
+                          className="p-1.5 text-zinc-400 hover:text-red-600 rounded-md transition-colors cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -888,33 +919,59 @@ export const ContestView: React.FC<ContestViewProps> = ({
                             className="w-full h-full object-contain bg-white"
                           />
                         </div>
-                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 hover:text-blue-800 cursor-pointer">
-                          <Camera className="w-3.5 h-3.5" />
-                          Remplacer la photo
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => handleArtistPhotoUpload(artist, e)}
-                            className="sr-only"
-                          />
-                        </label>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 hover:text-blue-800 cursor-pointer">
+                            <Camera className="w-3.5 h-3.5" />
+                            Reprendre en photo
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              onChange={(e) => handleArtistPhotoUpload(artist, e)}
+                              className="sr-only"
+                            />
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            Autre image
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleArtistPhotoUpload(artist, e)}
+                              className="sr-only"
+                            />
+                          </label>
+                        </div>
                       </div>
                     ) : (
-                      <label className="flex flex-col items-center justify-center gap-2 py-8 px-4 rounded-lg border border-dashed border-zinc-300 bg-white hover:border-blue-700 hover:bg-blue-50/30 transition-colors cursor-pointer text-center">
-                        <Camera className="w-6 h-6 text-blue-700" />
-                        <span className="text-sm font-semibold text-zinc-900">
-                          Charger ou photographier le dessin de {artist.name}
-                        </span>
-                        <span className="text-xs text-zinc-500">
-                          JPG, PNG ou appareil photo du téléphone
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => handleArtistPhotoUpload(artist, e)}
-                          className="sr-only"
-                        />
-                      </label>
+                      <div className="rounded-lg border border-dashed border-zinc-300 bg-white p-4 space-y-3 text-center">
+                        <p className="text-xs font-medium text-zinc-600">
+                          Charger le dessin de <strong className="text-zinc-900">{artist.name}</strong>
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <label className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] text-xs font-semibold text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer">
+                            <Camera className="w-4 h-4" />
+                            Prendre en photo
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              onChange={(e) => handleArtistPhotoUpload(artist, e)}
+                              className="sr-only"
+                            />
+                          </label>
+                          <label className="inline-flex items-center justify-center gap-2 px-3 py-2.5 min-h-[44px] text-xs font-semibold text-zinc-900 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors cursor-pointer">
+                            <Upload className="w-4 h-4 text-blue-700" />
+                            Depuis la galerie
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleArtistPhotoUpload(artist, e)}
+                              className="sr-only"
+                            />
+                          </label>
+                        </div>
+                      </div>
                     )}
                   </div>
                 );
@@ -1110,7 +1167,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
                 />
                 <span>
                   <strong className="font-semibold text-zinc-950">
-                    Sauvegarder aussi les dessins dans Google Drive (dossier « dessins »)
+                    Classer chaque dessin par enfant dans Google Drive (« dessins / Prénom / AAAA-MM-JJ - sujet.jpg »)
                   </strong>
                   <span className="block text-xs text-zinc-500 mt-0.5">
                     Connecté en tant que {driveUserEmail || 'compte Google'}

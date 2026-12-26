@@ -23,7 +23,7 @@ export const DEFAULT_SECURITY: FamilySecurityConfig = {
 export const DEFAULT_ARTISTS: Artist[] = [
   {
     id: 'artist-10',
-    name: 'Artiste 1',
+    name: 'Owen',
     age: 10,
     color: 'cobalt',
     active: true,
@@ -33,7 +33,7 @@ export const DEFAULT_ARTISTS: Artist[] = [
   },
   {
     id: 'artist-13',
-    name: 'Artiste 2',
+    name: 'Léonie',
     age: 13,
     color: 'crimson',
     active: true,
@@ -62,7 +62,16 @@ export function loadArtists(): Artist[] {
     if (!raw) return DEFAULT_ARTISTS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_ARTISTS;
-    return parsed;
+    // Migrate untouched starter placeholders to Owen & Léonie
+    return parsed.map((artist: Artist) => {
+      if (artist.id === 'artist-10' && artist.name === 'Artiste 1') {
+        return { ...artist, name: 'Owen' };
+      }
+      if (artist.id === 'artist-13' && artist.name === 'Artiste 2') {
+        return { ...artist, name: 'Léonie' };
+      }
+      return artist;
+    });
   } catch {
     return DEFAULT_ARTISTS;
   }

@@ -18,6 +18,11 @@ import heroDeskImg from '../assets/images/hero_carnage_desk_1798220984468.jpg';
 import modeDelireImg from '../assets/images/mode_sujet_libre_1798220985595.jpg';
 import modeGribouillisImg from '../assets/images/mode_gribouillis_1798220985465.jpg';
 import modeBonusImg from '../assets/images/mode_carnage_bonus_1798220988556.jpg';
+import hubPlayBattleImg from '../assets/images/hub_play_battle_1798277143480.jpg';
+import hubSaveDrawingImg from '../assets/images/hub_save_drawing_1798277144853.jpg';
+import gameRotatingSheetImg from '../assets/images/game_rotating_sheet_1798277145595.jpg';
+import gameWordClashImg from '../assets/images/game_word_clash_1798277147375.jpg';
+import gameComicStripImg from '../assets/images/game_comic_strip_1798277148103.jpg';
 import {
   CATEGORY_COUNT,
   DUO_CATEGORY_PRESETS,
@@ -46,6 +51,11 @@ export const STUDIO_ASSETS = {
   modeDelire: modeDelireImg,
   modeGribouillis: modeGribouillisImg,
   modeBonus: modeBonusImg,
+  hubPlayBattle: hubPlayBattleImg,
+  hubSaveDrawing: hubSaveDrawingImg,
+  gameRotatingSheet: gameRotatingSheetImg,
+  gameWordClash: gameWordClashImg,
+  gameComicStrip: gameComicStripImg,
 } as const;
 
 export interface AgeTierMeta {

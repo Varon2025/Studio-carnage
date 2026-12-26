@@ -124,12 +124,17 @@ export interface FunAward {
   artistId: string;
 }
 
+export type DrawingOriginKey = GameModeType | 'free_drawing';
+
 export interface SavedDrawingPhoto {
   id: string;
   artistId?: string;
   caption: string;
+  originalFileName?: string;
   dataUrl: string;
   driveFileId?: string;
+  driveFileName?: string;
+  driveFolderName?: string;
 }
 
 export interface ContestRound {

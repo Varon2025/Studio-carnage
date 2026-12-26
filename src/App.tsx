@@ -72,6 +72,7 @@ export default function App() {
     return sec.requireLoginOnStart ? null : { role: 'parent' };
   });
   const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
+  const [autoOpenUploader, setAutoOpenUploader] = useState(false);
 
   // Google Drive (Firebase Auth) state — access token kept strictly in memory
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -108,21 +109,45 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  const handleGoogleLogin = useCallback(async () => {
+  const handleGoogleLogin = useCallback(async (): Promise<boolean> => {
     setIsLoggingIn(true);
     setAuthNotice(null);
     try {
       const { user, accessToken } = await googleSignIn();
       setDriveUser(user);
       setDriveToken(accessToken);
-    } catch (err) {
+      return true;
+    } catch (err: unknown) {
       if (err instanceof UnauthorizedAccountError) {
         setAuthNotice(err.message);
       } else {
-        setAuthNotice(
-          'Connexion Google Drive annulée ou bloquée par le navigateur. Réessayez en autorisant la fenêtre de connexion.'
-        );
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+        if (code === 'auth/unauthorized-domain') {
+          setAuthNotice(
+            `Ce domaine (${host}) n’est pas encore autorisé pour la connexion Google.\nAjoutez « ${host} » dans Firebase Console → Authentication → Settings → Authorized domains (projet gen-lang-client-0741962874), puis réessayez.`
+          );
+        } else if (code === 'auth/popup-blocked') {
+          setAuthNotice(
+            'La fenêtre de connexion Google a été bloquée par votre navigateur. Autorisez les fenêtres pop-up pour ce site puis réessayez.'
+          );
+        } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setAuthNotice('Fenêtre de connexion Google fermée avant la fin. Cliquez à nouveau pour réessayer.');
+        } else if (code) {
+          setAuthNotice(
+            `Erreur de connexion Google (${code}). Vérifiez que « ${host} » est bien autorisé dans Firebase Authentication et dans les origines JavaScript OAuth.`
+          );
+        } else {
+          setAuthNotice(
+            'Connexion Google Drive annulée ou bloquée par le navigateur. Réessayez en autorisant la fenêtre de connexion.'
+          );
+        }
       }
+      return false;
     } finally {
       setIsLoggingIn(false);
     }
@@ -437,6 +462,66 @@ export default function App() {
     playRerollSound(settings.soundEnabled);
   };
 
+  const handleRerollAllChallenges = () => {
+    const activeArtists = artists.filter((a) => a.active);
+    const workingArtists = activeArtists.length > 0 ? activeArtists : artists.slice(0, 1);
+    const youngest = Math.min(...workingArtists.map((a) => a.age));
+
+    setDraw((prev) => {
+      if (prev.distributionMode === 'shared_identical') {
+        const keptLocked = prev.sharedChallenges.filter((c) =>
+          prev.lockedSharedChallengeIds.includes(c.id)
+        );
+        const trimmedLocked = keptLocked.slice(0, settings.challengeCount);
+        const needed = Math.max(0, settings.challengeCount - trimmedLocked.length);
+        const extra = pickChallengesForAge(
+          youngest,
+          needed,
+          settings.intensity,
+          [...trimmedLocked.map((c) => c.id), ...prev.sharedChallenges.map((c) => c.id)],
+          trimmedLocked.map((c) => c.category)
+        );
+        const nextShared = [...trimmedLocked, ...extra];
+        return {
+          ...prev,
+          sharedChallenges: nextShared,
+          lockedSharedChallengeIds: trimmedLocked.map((c) => c.id),
+          assignments: prev.assignments.map((a) => ({
+            ...a,
+            challenges: nextShared,
+            lockedChallengeIds: trimmedLocked.map((c) => c.id),
+          })),
+        };
+      }
+
+      return {
+        ...prev,
+        assignments: prev.assignments.map((assignment) => {
+          const artist = artists.find((a) => a.id === assignment.artistId);
+          const age = artist?.age ?? 10;
+          const keptLocked = assignment.challenges.filter((c) =>
+            assignment.lockedChallengeIds.includes(c.id)
+          );
+          const trimmedLocked = keptLocked.slice(0, settings.challengeCount);
+          const needed = Math.max(0, settings.challengeCount - trimmedLocked.length);
+          const extra = pickChallengesForAge(
+            age,
+            needed,
+            settings.intensity,
+            [...trimmedLocked.map((c) => c.id), ...assignment.challenges.map((c) => c.id)],
+            trimmedLocked.map((c) => c.category)
+          );
+          return {
+            ...assignment,
+            challenges: [...trimmedLocked, ...extra],
+            lockedChallengeIds: trimmedLocked.map((c) => c.id),
+          };
+        }),
+      };
+    });
+    playDrawSound(settings.soundEnabled);
+  };
+
   const handleRegenerateSquiggle = () => {
     setDraw((prev) => ({ ...prev, squiggleSeed: Math.floor(Math.random() * 1000000) }));
     playRerollSound(settings.soundEnabled);
@@ -447,7 +532,6 @@ export default function App() {
     setSettings(updated);
     setDraw(createActiveDraw(artists, updated, null));
     playDrawSound(updated.soundEnabled);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSaveRound = (round: ContestRound) => {
@@ -491,7 +575,9 @@ export default function App() {
   const handleMarkPhotoUploadedToDrive = (
     roundId: string,
     photoId: string,
-    driveFileId: string
+    driveFileId: string,
+    driveFileName?: string,
+    driveFolderName?: string
   ) => {
     setArchives((prev) =>
       prev.map((round) =>
@@ -499,7 +585,9 @@ export default function App() {
           ? {
               ...round,
               photos: round.photos.map((photo) =>
-                photo.id === photoId ? { ...photo, driveFileId } : photo
+                photo.id === photoId
+                  ? { ...photo, driveFileId, driveFileName, driveFolderName }
+                  : photo
               ),
             }
           : round
@@ -516,6 +604,11 @@ export default function App() {
         canCancel={Boolean(activeSession)}
         onCancel={() => setShowProfileSwitcher(false)}
         onSelectSession={handleSelectSession}
+        driveConnected={Boolean(driveToken)}
+        driveUserEmail={driveUser?.email ?? null}
+        isLoggingInGoogle={isLoggingIn}
+        authNotice={authNotice}
+        onGoogleLogin={handleGoogleLogin}
       />
     );
   }
@@ -614,6 +707,7 @@ export default function App() {
             artists={artists}
             settings={settings}
             draw={draw}
+            activeChildName={activeChild?.name ?? null}
             onUpdateSettings={handleUpdateSettings}
             onToggleArtistActive={handleToggleArtistActive}
             onUpdateArtist={handleUpdateArtist}
@@ -628,10 +722,16 @@ export default function App() {
             onRerollArtistPrompt={handleRerollArtistPrompt}
             onToggleLockArtistChallenge={handleToggleLockArtistChallenge}
             onRerollArtistChallenge={handleRerollArtistChallenge}
+            onRerollAllChallenges={handleRerollAllChallenges}
             onRegenerateSquiggle={handleRegenerateSquiggle}
             onStartContest={() => setView('contest')}
             onGoToArtists={() => setView('artists')}
             onSelectModeAndDraw={handleSelectModeAndDraw}
+            onQuickSaveDrawing={() => {
+              setAutoOpenUploader(true);
+              setView('archives');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
@@ -678,6 +778,8 @@ export default function App() {
             isCheckingAuth={isCheckingAuth}
             isLoggingIn={isLoggingIn}
             authNotice={authNotice}
+            autoOpenUploader={autoOpenUploader}
+            onAutoOpenUploaderConsumed={() => setAutoOpenUploader(false)}
             onOpenProfileSwitcher={() => setShowProfileSwitcher(true)}
             onGoogleLogin={handleGoogleLogin}
             onGoogleLogout={handleGoogleLogout}

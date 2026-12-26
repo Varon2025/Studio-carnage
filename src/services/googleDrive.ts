@@ -1,3 +1,13 @@
+import { DrawingOriginKey, GameModeType } from '../types';
+
+export const GAME_ORIGIN_LABELS: Record<DrawingOriginKey, string> = {
+  classic: 'Concours Classique',
+  rotating_sheet: 'Feuille Tournante',
+  word_clash: 'Mots Express & Mashup',
+  comic_3_panels: 'BD en 3 Cases',
+  free_drawing: 'Dessin libre',
+};
+
 export interface DriveDrawingFile {
   id: string;
   name: string;
@@ -6,12 +16,23 @@ export interface DriveDrawingFile {
   webViewLink?: string;
   thumbnailLink?: string;
   description?: string;
+  childFolderName?: string;
   appProperties?: {
     artistName?: string;
     title?: string;
     entryType?: string;
+    gameMode?: string;
+    gameModeLabel?: string;
+    roundId?: string;
+    dateIso?: string;
     note?: string;
   };
+}
+
+export interface DriveChildFolder {
+  id: string;
+  name: string;
+  webViewLink: string;
 }
 
 export class DriveAuthError extends Error {
@@ -23,14 +44,65 @@ export class DriveAuthError extends Error {
 
 const DRIVE_FOLDER_NAME = 'dessins';
 
-function sanitizeFileSegment(raw: string): string {
-  return raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 42);
+function sanitizeReadableName(raw: string, fallback = 'dessin', maxLength = 60): string {
+  const cleaned = raw
+    .replace(/\.[^/.]+$/, '') // strip extension if any
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength)
+    .trim();
+  return cleaned || fallback;
+}
+
+function sanitizeFolderName(raw: string): string {
+  const cleaned = raw
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 48)
+    .trim();
+  return cleaned || 'Famille';
+}
+
+function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+/**
+ * Formats every saved drawing file as: "AAAA-MM-JJ - nom-du-fichier.jpg"
+ */
+export function buildDatedDrawingFilename(
+  rawName: string,
+  dateIso?: string,
+  extension = 'jpg'
+): string {
+  const dateObj = dateIso ? new Date(dateIso) : new Date();
+  const safeDate = Number.isNaN(dateObj.getTime()) ? new Date() : dateObj;
+  const yyyy = safeDate.getFullYear();
+  const mm = String(safeDate.getMonth() + 1).padStart(2, '0');
+  const dd = String(safeDate.getDate()).padStart(2, '0');
+  const dateStamp = `${yyyy}-${mm}-${dd}`;
+  const cleanName = sanitizeReadableName(rawName, 'dessin');
+  return `${dateStamp} - ${cleanName}.${extension}`;
+}
+
+export function resolveDrawingOriginKey(
+  entryType?: string,
+  gameMode?: string
+): DrawingOriginKey {
+  if (entryType === 'free_drawing' || gameMode === 'free_drawing') {
+    return 'free_drawing';
+  }
+  if (
+    gameMode === 'classic' ||
+    gameMode === 'rotating_sheet' ||
+    gameMode === 'word_clash' ||
+    gameMode === 'comic_3_panels'
+  ) {
+    return gameMode;
+  }
+  return 'classic';
 }
 
 function dataUrlToBlob(dataUrl: string): Blob {
@@ -61,7 +133,7 @@ export async function findOrCreateDessinsFolder(
   accessToken: string
 ): Promise<{ id: string; webViewLink: string }> {
   const query = encodeURIComponent(
-    `name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+    `name='${escapeDriveQueryValue(DRIVE_FOLDER_NAME)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
   );
   const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,webViewLink)&spaces=drive`;
 
@@ -81,7 +153,6 @@ export async function findOrCreateDessinsFolder(
     };
   }
 
-  // Create the "dessins" folder in Google Drive
   const createRes = await fetch(
     'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink',
     {
@@ -106,34 +177,113 @@ export async function findOrCreateDessinsFolder(
   };
 }
 
+/**
+ * Finds or creates a dedicated child folder inside "dessins/<PrénomEnfant>"
+ */
+export async function findOrCreateChildFolder(
+  accessToken: string,
+  rootFolderId: string,
+  artistName: string
+): Promise<DriveChildFolder> {
+  const folderName = sanitizeFolderName(artistName);
+  const query = encodeURIComponent(
+    `'${rootFolderId}' in parents and name='${escapeDriveQueryValue(folderName)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+  );
+  const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,webViewLink)&spaces=drive`;
+
+  const searchRes = await fetch(searchUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const searchData = (await handleDriveResponse(searchRes)) as {
+    files?: { id: string; name: string; webViewLink?: string }[];
+  };
+
+  if (searchData.files && searchData.files.length > 0) {
+    const existing = searchData.files[0];
+    return {
+      id: existing.id,
+      name: existing.name,
+      webViewLink:
+        existing.webViewLink || `https://drive.google.com/drive/folders/${existing.id}`,
+    };
+  }
+
+  const createRes = await fetch(
+    'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [rootFolderId],
+      }),
+    }
+  );
+  const created = (await handleDriveResponse(createRes)) as {
+    id: string;
+    name: string;
+    webViewLink?: string;
+  };
+  return {
+    id: created.id,
+    name: created.name || folderName,
+    webViewLink: created.webViewLink || `https://drive.google.com/drive/folders/${created.id}`,
+  };
+}
+
 export async function uploadDrawingToDrive(
   accessToken: string,
   params: {
     dataUrl: string;
     title: string;
+    originalFileName?: string;
     artistName: string;
     entryType: 'contest' | 'free_drawing';
+    gameType?: GameModeType;
+    roundId?: string;
+    dateIso?: string;
     note?: string;
     folderId?: string;
   }
 ): Promise<DriveDrawingFile> {
-  const folderId = params.folderId ?? (await findOrCreateDessinsFolder(accessToken)).id;
+  const rootFolderId = params.folderId ?? (await findOrCreateDessinsFolder(accessToken)).id;
+  const childFolder = await findOrCreateChildFolder(accessToken, rootFolderId, params.artistName);
 
-  const dateStamp = new Date().toISOString().slice(0, 10);
-  const safeArtist = sanitizeFileSegment(params.artistName || 'artiste');
-  const safeTitle = sanitizeFileSegment(params.title || 'dessin-libre');
-  const fileName = `${dateStamp}_${safeArtist}_${safeTitle}.jpg`;
+  const originKey: DrawingOriginKey =
+    params.entryType === 'free_drawing' ? 'free_drawing' : params.gameType ?? 'classic';
+  const originLabel = GAME_ORIGIN_LABELS[originKey];
+  const dateIso = params.dateIso ?? new Date().toISOString();
+
+  // Prefer explicit title, else original filename, else "dessin"
+  const rawBaseName =
+    params.title && params.title.trim() && params.title.trim().toLowerCase() !== 'dessin libre'
+      ? params.title.trim()
+      : params.originalFileName?.trim() || params.title || 'dessin';
+
+  const fileName = buildDatedDrawingFilename(rawBaseName, dateIso, 'jpg');
+
+  const descriptionParts = [
+    `${childFolder.name} — ${params.title || rawBaseName}`,
+    `Origine : ${originLabel}`,
+    params.note ? `Note : ${params.note}` : '',
+  ].filter(Boolean);
 
   const metadata = {
     name: fileName,
-    parents: [folderId],
-    description: params.note
-      ? `${params.artistName} — ${params.title} (${params.note})`
-      : `${params.artistName} — ${params.title}`,
+    parents: [childFolder.id],
+    description: descriptionParts.join(' · '),
     appProperties: {
-      artistName: params.artistName.slice(0, 80),
-      title: params.title.slice(0, 90),
+      artistName: childFolder.name.slice(0, 80),
+      title: (params.title || rawBaseName).slice(0, 90),
       entryType: params.entryType,
+      gameMode: originKey,
+      gameModeLabel: originLabel,
+      roundId: (params.roundId || '').slice(0, 60),
+      dateIso: dateIso.slice(0, 30),
       note: (params.note || '').slice(0, 90),
     },
   };
@@ -155,27 +305,77 @@ export async function uploadDrawingToDrive(
     }
   );
 
-  return (await handleDriveResponse(uploadRes)) as DriveDrawingFile;
+  const uploaded = (await handleDriveResponse(uploadRes)) as DriveDrawingFile;
+  return {
+    ...uploaded,
+    childFolderName: childFolder.name,
+  };
 }
 
 export async function listDriveDrawings(
   accessToken: string
-): Promise<{ folderId: string; folderUrl: string; files: DriveDrawingFile[] }> {
-  const folder = await findOrCreateDessinsFolder(accessToken);
-  const query = encodeURIComponent(
-    `'${folder.id}' in parents and mimeType contains 'image/' and trashed=false`
-  );
-  const url = `https://www.googleapis.com/drive/v3/files?q=${query}&orderBy=createdTime%20desc&pageSize=60&fields=files(id,name,mimeType,createdTime,webViewLink,thumbnailLink,description,appProperties)`;
+): Promise<{
+  folderId: string;
+  folderUrl: string;
+  childFolders: DriveChildFolder[];
+  files: DriveDrawingFile[];
+}> {
+  const rootFolder = await findOrCreateDessinsFolder(accessToken);
 
-  const res = await fetch(url, {
+  // 1. Find all child subfolders inside "dessins"
+  const foldersQuery = encodeURIComponent(
+    `'${rootFolder.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`
+  );
+  const foldersUrl = `https://www.googleapis.com/drive/v3/files?q=${foldersQuery}&orderBy=name&pageSize=50&fields=files(id,name,webViewLink)`;
+  const foldersRes = await fetch(foldersUrl, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  const data = (await handleDriveResponse(res)) as { files?: DriveDrawingFile[] };
+  const foldersData = (await handleDriveResponse(foldersRes)) as {
+    files?: { id: string; name: string; webViewLink?: string }[];
+  };
+
+  const childFolders: DriveChildFolder[] = (foldersData.files ?? []).map((f) => ({
+    id: f.id,
+    name: f.name,
+    webViewLink: f.webViewLink || `https://drive.google.com/drive/folders/${f.id}`,
+  }));
+
+  // Helper to list image files inside a specific folder
+  const listImagesInFolder = async (
+    folderId: string,
+    childFolderName?: string
+  ): Promise<DriveDrawingFile[]> => {
+    const query = encodeURIComponent(
+      `'${folderId}' in parents and mimeType contains 'image/' and trashed=false`
+    );
+    const url = `https://www.googleapis.com/drive/v3/files?q=${query}&orderBy=createdTime%20desc&pageSize=60&fields=files(id,name,mimeType,createdTime,webViewLink,thumbnailLink,description,appProperties)`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const data = (await handleDriveResponse(res)) as { files?: DriveDrawingFile[] };
+    return (data.files ?? []).map((file) => ({
+      ...file,
+      childFolderName: childFolderName || file.appProperties?.artistName || undefined,
+    }));
+  };
+
+  // 2. Fetch root "dessins/" images (backward compatibility) + all child subfolder images in parallel
+  const allBatches = await Promise.all([
+    listImagesInFolder(rootFolder.id, undefined),
+    ...childFolders.map((folder) => listImagesInFolder(folder.id, folder.name)),
+  ]);
+
+  const merged = allBatches.flat().sort((a, b) => {
+    const ta = a.createdTime ? new Date(a.createdTime).getTime() : 0;
+    const tb = b.createdTime ? new Date(b.createdTime).getTime() : 0;
+    return tb - ta;
+  });
 
   return {
-    folderId: folder.id,
-    folderUrl: folder.webViewLink,
-    files: data.files ?? [],
+    folderId: rootFolder.id,
+    folderUrl: rootFolder.webViewLink,
+    childFolders,
+    files: merged,
   };
 }
 
