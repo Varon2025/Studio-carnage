@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { User } from 'firebase/auth';
 import { Archive, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'lucide-react';
 import {
   ActiveDraw,
@@ -45,6 +44,7 @@ import {
 import { playDrawSound, playRerollSound } from './utils/soundFx';
 import {
   clearAccessToken,
+  DriveAuthUser,
   googleSignIn,
   initAuth,
   logout,
@@ -88,9 +88,9 @@ export default function App() {
   const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
   const [autoOpenUploader, setAutoOpenUploader] = useState(false);
 
-  // Google Drive (Firebase Auth) state — access token kept strictly in memory
+  // Google Drive auth state — access token kept strictly in memory
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveUser, setDriveUser] = useState<DriveAuthUser | null>(null);
   const [driveToken, setDriveToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -151,9 +151,13 @@ export default function App() {
           );
         } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
           setAuthNotice('Fenêtre de connexion Google fermée avant la fin. Cliquez à nouveau pour réessayer.');
+        } else if (code === 'auth/network-request-failed') {
+          setAuthNotice(
+            'Votre navigateur ou un bloqueur de pub/pisteur (Safari, Brave, extension) a bloqué la fenêtre Firebase. Désactivez temporairement le bouclier pour ce site ou rechargez la page pour utiliser la connexion Google directe.'
+          );
         } else if (code) {
           setAuthNotice(
-            `Erreur de connexion Google (${code}). Vérifiez que « ${host} » est bien autorisé dans Firebase Authentication et dans les origines JavaScript OAuth.`
+            `Erreur de connexion Google (${code}). Vérifiez que « https://${host} » est bien dans les Origines JavaScript autorisées de Google Cloud.`
           );
         } else {
           setAuthNotice(
