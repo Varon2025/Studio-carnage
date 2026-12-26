@@ -3,6 +3,7 @@
   "appId": "1:16477174347:web:d7672e3b08b1df1840ebce",
   "apiKey": "AIzaSyBAJwan_s-TFxx37BTgSWDSW8ryjFsLe4s",
   "authDomain": "gen-lang-client-0741962874.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-ateliercarnage-a2da3106-d6a1-451c-affa-c44846db6222",
   "storageBucket": "gen-lang-client-0741962874.firebasestorage.app",
   "messagingSenderId": "16477174347",
   "measurementId": "",

@@ -5,8 +5,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
+  generateAiChallengesWithGemini,
   generateAiIdeasWithGemini,
   generateDrawingTipsWithGemini,
+  generateMashupScenariosWithGemini,
+  generatePhotoAwardsWithGemini,
 } from './server/geminiService.ts';
 import { attachTraitRapideServer } from './server/traitRapideServer.ts';
 
@@ -21,7 +24,7 @@ async function startServer() {
   // Real-time WebSocket multiplayer server for Trait Rapide (/ws/trait-rapide)
   attachTraitRapideServer(httpServer);
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   // Server-side Gemini API route (GEMINI_API_KEY stays strictly on the server)
   app.post('/api/gemini/ideas', async (req, res) => {
@@ -60,6 +63,66 @@ async function startServer() {
         err instanceof Error && err.message
           ? err.message
           : 'Erreur lors de la génération des conseils dessin.';
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/gemini/challenges', async (req, res) => {
+    try {
+      const challenges = await generateAiChallengesWithGemini(req.body ?? {});
+      res.json({ challenges });
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'statusCode' in err &&
+        typeof (err as { statusCode?: unknown }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 500;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Erreur lors de la proposition de défis avec Gemini.';
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/gemini/mashup', async (req, res) => {
+    try {
+      const scenarios = await generateMashupScenariosWithGemini(req.body ?? {});
+      res.json({ scenarios });
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'statusCode' in err &&
+        typeof (err as { statusCode?: unknown }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 500;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Erreur lors de la création des scénarios mashup avec Gemini.';
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/gemini/awards', async (req, res) => {
+    try {
+      const awards = await generatePhotoAwardsWithGemini(req.body ?? {});
+      res.json({ awards });
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'statusCode' in err &&
+        typeof (err as { statusCode?: unknown }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 500;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Erreur lors de la remise des prix rigolos avec Gemini.';
       res.status(status).json({ error: message });
     }
   });

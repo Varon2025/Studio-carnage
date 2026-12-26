@@ -9,9 +9,12 @@ import {
   ChallengeCategory,
   DrawingPrompt,
   GeneratorSettings,
+  GraphicStyleCard,
   IntensityLevel,
   MidRoundEvent,
+  WordBankCategory,
   WordCategory,
+  WordEntryWithCategory,
 } from '../types';
 
 import heroDeskImg from '../assets/images/hero_carnage_desk_1798220984468.jpg';
@@ -36,7 +39,7 @@ import {
   WORD_BANKS_BY_CATEGORY,
   WORD_CATEGORY_LABELS,
 } from './wordBanks';
-import { loadCustomPrompts, loadCustomWords } from '../utils/storage';
+import { loadCustomChallenges, loadCustomPrompts, loadCustomWords } from '../utils/storage';
 import {
   EXTRA_DRAWING_PROMPTS,
   EXTRA_MASHUP_ACTIONS,
@@ -1377,7 +1380,131 @@ export const MID_ROUND_EVENTS: MidRoundEvent[] = [
     durationLabel: 'Immédiat',
     minAge: 6,
   },
+  {
+    id: 'ev-11',
+    title: 'Changez de couleur !',
+    instruction: 'Posez immédiatement votre crayon actuel et prenez une toute autre couleur (ou un stylo différent) pour les 45 prochaines secondes !',
+    durationLabel: '45 secondes',
+    minAge: 6,
+  },
+  {
+    id: 'ev-12',
+    title: 'Chapeau ridicule obligatoire !',
+    instruction: 'Ajoutez un chapeau complètement absurde (sombrero, couronne géante, casserole, chapeau-gâteau…) sur le personnage ou l’objet principal !',
+    durationLabel: 'Immédiat',
+    minAge: 6,
+  },
+  {
+    id: 'ev-13',
+    title: 'Feuille à l’envers !',
+    instruction: 'Retournez votre feuille tête en bas ! Pendant 20 secondes, continuez votre dessin la feuille à l’envers sans la remettre droite.',
+    durationLabel: '20 secondes',
+    minAge: 7,
+  },
+  {
+    id: 'ev-14',
+    title: 'Moustache géante !',
+    instruction: 'Offrez une magnifique moustache (ou des lunettes de star) à un personnage, un animal… ou même à un objet du décor !',
+    durationLabel: 'Immédiat',
+    minAge: 6,
+  },
+  {
+    id: 'ev-15',
+    title: 'Effet turbo / éclairs !',
+    instruction: 'Ajoutez des traits de vitesse, des éclairs ou une onomatopée géante (« ZOOOM ! », « BAM ! », « SPLASH ! ») pour dynamiser la scène !',
+    durationLabel: 'Immédiat',
+    minAge: 6,
+  },
+  {
+    id: 'ev-16',
+    title: 'Un mini invité surprise',
+    instruction: 'Cachez un tout petit personnage miniature (escargot, alien, chaton, fantôme) en train d’observer la scène dans un recoin.',
+    durationLabel: 'Immédiat',
+    minAge: 6,
+  },
 ];
+
+export const GRAPHIC_STYLES: GraphicStyleCard[] = [
+  {
+    id: 'style-pokemon-card',
+    title: 'Carte Pokémon / Collection',
+    badge: 'Carte à collectionner',
+    instruction: 'Dessinez un cadre de carte avec le nom en haut, des PV, une illustration centrale et 2 attaques rigolotes en bas !',
+  },
+  {
+    id: 'style-manga-cover',
+    title: 'Couverture de Manga',
+    badge: 'Manga',
+    instruction: 'Titre géant en haut, numéro de tome (#1), personnage en pose héroïque avec lignes de vitesse et grands yeux expressifs !',
+  },
+  {
+    id: 'style-pixel-art',
+    title: 'Pixel Art rétro',
+    badge: 'Jeu vidéo 8-bit',
+    instruction: 'Tracez tout avec des petits carrés, des angles droits et des escaliers façon vieux jeu vidéo d’arcade !',
+  },
+  {
+    id: 'style-movie-poster',
+    title: 'Affiche de film au cinéma',
+    badge: 'Blockbuster',
+    instruction: 'Gros titre dramatique, phrase d’accroche (« Cet été, rien ne va plus… ») et noms des acteurs inventés tout en bas !',
+  },
+  {
+    id: 'style-creature-sheet',
+    title: 'Fiche d’animal imaginaire annotée',
+    badge: 'Carnet d’explorateur',
+    instruction: 'Dessinez votre sujet comme une découverte scientifique avec des flèches qui expliquent ses pouvoirs, sa taille et ce qu’il mange !',
+  },
+  {
+    id: 'style-retro-cartoon',
+    title: 'Cartoon rétro années 30',
+    badge: 'Cartoon vintage',
+    instruction: 'Bras souples en « tuyaux », grands gants blancs, yeux en camembert et gros sourires exagérés !',
+  },
+  {
+    id: 'style-silent-comic',
+    title: 'BD muette (zéro texte)',
+    badge: 'Bande dessinée',
+    instruction: 'Racontez toute l’action uniquement avec des mimiques, des flèches, des petits cœurs, des éclairs ou des points d’exclamation !',
+  },
+  {
+    id: 'style-street-art',
+    title: 'Graffiti / Street Art',
+    badge: 'Mur urbain',
+    instruction: 'Contours bien épais, lettres gonflées en bulles, coulures de peinture, étoiles et briques en arrière-plan !',
+  },
+  {
+    id: 'style-invention-blueprint',
+    title: 'Plan d’invention de savant fou',
+    badge: 'Schéma technique',
+    instruction: 'Ajoutez des boutons, des engrenages, des tuyaux et des petites légendes fléchées (« Bouton turbo », « NE PAS TOUCHER ») !',
+  },
+  {
+    id: 'style-kawaii-stickers',
+    title: 'Planche de stickers kawaii',
+    badge: 'Tout mignon',
+    instruction: 'Formes toutes rondes, joues roses, petits yeux brillants et un gros contour blanc autour comme un vrai autocollant !',
+  },
+  {
+    id: 'style-stained-glass',
+    title: 'Vitrail géométrique',
+    badge: 'Mosaïque',
+    instruction: 'Découpez votre dessin et le fond en plein de triangles, losanges et formes géométriques aux contours bien marqués !',
+  },
+  {
+    id: 'style-giant-stamp',
+    title: 'Timbre-poste géant',
+    badge: 'Courrier royal',
+    instruction: 'Dessinez les bords dentelés d’un timbre, le prix (ex. « 1000 € »), le pays imaginaire et le tampon de la poste !',
+  },
+];
+
+export function pickGraphicStyle(excludeId?: string): GraphicStyleCard {
+  const candidates = excludeId
+    ? GRAPHIC_STYLES.filter((s) => s.id !== excludeId)
+    : GRAPHIC_STYLES;
+  return randomItem(candidates.length > 0 ? candidates : GRAPHIC_STYLES);
+}
 
 function randomItem<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)];
@@ -1487,6 +1614,21 @@ function getAllowedIntensities(intensity: IntensityLevel, age: number): Intensit
   return ['pimente', 'carnage'];
 }
 
+export function getAllChallenges(customChallenges?: ChallengeCard[]): ChallengeCard[] {
+  const custom = customChallenges ?? loadCustomChallenges();
+  if (custom.length === 0) return CHALLENGE_CARDS;
+  return [...custom, ...CHALLENGE_CARDS];
+}
+
+export function isChallengeTitleInBase(
+  title: string,
+  customChallenges?: ChallengeCard[]
+): boolean {
+  const key = normalizeWordKey(title);
+  if (!key) return false;
+  return getAllChallenges(customChallenges).some((c) => normalizeWordKey(c.title) === key);
+}
+
 export function pickChallengesForAge(
   age: number,
   count: number,
@@ -1496,8 +1638,9 @@ export function pickChallengesForAge(
 ): ChallengeCard[] {
   if (count <= 0) return [];
 
+  const allChallenges = getAllChallenges();
   const allowedIntensities = getAllowedIntensities(intensity, age);
-  let pool = CHALLENGE_CARDS.filter(
+  let pool = allChallenges.filter(
     (c) =>
       c.minAge <= age &&
       c.maxAge >= age &&
@@ -1506,11 +1649,11 @@ export function pickChallengesForAge(
   );
 
   if (pool.length < count) {
-    pool = CHALLENGE_CARDS.filter((c) => c.minAge <= age && !excludeIds.includes(c.id));
+    pool = allChallenges.filter((c) => c.minAge <= age && !excludeIds.includes(c.id));
   }
 
   if (pool.length < count) {
-    pool = CHALLENGE_CARDS.filter((c) => c.minAge <= age);
+    pool = allChallenges.filter((c) => c.minAge <= age);
   }
 
   const shuffled = shuffle(pool);
@@ -1600,25 +1743,60 @@ export function pickRandomSeedWord(exclude: string[] = []): string {
   return randomItem(pool.length > 0 ? pool : combined);
 }
 
+export function pickWordWithCategory(
+  category: WordCategory,
+  exclude: string[] = [],
+  customWords = loadCustomWords()
+): { word: string; category: WordBankCategory } {
+  const lowerExcluded = exclude.map((w) => normalizeWordKey(w));
+  if (category !== 'all') {
+    const source = getMergedCategoryWords(category, customWords);
+    const pool = source.filter((w) => !lowerExcluded.includes(normalizeWordKey(w)));
+    const picked = randomItem(pool.length > 0 ? pool : source);
+    return { word: picked, category };
+  }
+
+  const taggedSource = WORD_BANK_CATEGORY_KEYS.flatMap((cat) =>
+    getMergedCategoryWords(cat, customWords).map((word) => ({ word, category: cat }))
+  );
+  const pool = taggedSource.filter((item) => !lowerExcluded.includes(normalizeWordKey(item.word)));
+  return randomItem(pool.length > 0 ? pool : taggedSource);
+}
+
+export function resolveWordCategory(
+  word: string,
+  preferredCategory?: WordCategory,
+  customWords = loadCustomWords()
+): WordBankCategory | undefined {
+  if (preferredCategory && preferredCategory !== 'all') {
+    return preferredCategory;
+  }
+  const trimmed = word.trim();
+  if (!trimmed) return undefined;
+  const { exactMatches } = findWordMatchesAcrossBank(trimmed, customWords);
+  if (exactMatches.length === 1) {
+    return exactMatches[0].category;
+  }
+  return undefined;
+}
+
 export function pickWordByCategory(
   category: WordCategory,
   exclude: string[] = [],
   customWords = loadCustomWords()
 ): string {
-  const lowerExcluded = exclude.map((w) => normalizeWordKey(w));
-  const source =
-    category === 'all'
-      ? WORD_BANK_CATEGORY_KEYS.flatMap((cat) => getMergedCategoryWords(cat, customWords))
-      : getMergedCategoryWords(category, customWords);
-  const pool = source.filter((w) => !lowerExcluded.includes(normalizeWordKey(w)));
-  return randomItem(pool.length > 0 ? pool : source);
+  return pickWordWithCategory(category, exclude, customWords).word;
 }
 
 export function pickSimpleWord(exclude: string[] = []): string {
   return pickWordByCategory('all', exclude);
 }
 
-export function createMultiWordPrompt(rawWords: string[], ages: number[]): DrawingPrompt {
+export function createMultiWordPrompt(
+  rawWords: string[],
+  ages: number[],
+  wordEntries?: WordEntryWithCategory[]
+): DrawingPrompt {
   const words = rawWords.map((w) => w.trim()).filter(Boolean);
   const safeWords = words.length >= 2 ? words.slice(0, 4) : ['Ange', 'Pizza'];
   const youngest = ages.length > 0 ? Math.min(...ages) : 10;
@@ -1637,6 +1815,7 @@ export function createMultiWordPrompt(rawWords: string[], ages: number[]): Drawi
     tiers,
     isMashup: true,
     twoWords: safeWords,
+    wordEntries: wordEntries && wordEntries.length > 0 ? wordEntries.slice(0, 4) : undefined,
   };
 }
 

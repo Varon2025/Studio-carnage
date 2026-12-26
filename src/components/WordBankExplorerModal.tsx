@@ -30,6 +30,8 @@ interface WordBankExplorerModalProps {
   onAddCustomWord: (category: WordBankCategory, word: string) => void;
   onRemoveCustomWord: (category: WordBankCategory, word: string) => void;
   onRemoveCustomPrompt?: (promptId: string) => void;
+  selectionLabel?: string;
+  onSelectWord?: (word: string, category: WordBankCategory) => void;
 }
 
 interface DisplayWordItem {
@@ -47,6 +49,8 @@ export const WordBankExplorerModal: React.FC<WordBankExplorerModalProps> = ({
   onAddCustomWord,
   onRemoveCustomWord,
   onRemoveCustomPrompt,
+  selectionLabel,
+  onSelectWord,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<WordCategory | 'saved_ideas'>(
     initialCategory
@@ -166,6 +170,12 @@ export const WordBankExplorerModal: React.FC<WordBankExplorerModalProps> = ({
     const formatted =
       trimmedQuery.charAt(0).toUpperCase() + trimmedQuery.slice(1);
     onAddCustomWord(effectiveTargetCategory, formatted);
+    if (onSelectWord) {
+      onSelectWord(formatted, effectiveTargetCategory);
+      setQuery('');
+      onClose();
+      return;
+    }
     setAddedBanner(
       `« ${formatted} » ajouté dans « ${WORD_CATEGORY_LABELS[effectiveTargetCategory]} » !`
     );
@@ -194,12 +204,18 @@ export const WordBankExplorerModal: React.FC<WordBankExplorerModalProps> = ({
             </span>
             <div className="min-w-0">
               <h2 className="font-display font-extrabold text-lg sm:text-xl text-zinc-950 truncate">
-                Base de mots & catégories
+                {onSelectWord && selectionLabel
+                  ? `Choisir un mot · ${selectionLabel}`
+                  : 'Base de mots & catégories'}
               </h2>
               <p className="text-xs text-zinc-500 tabular-nums">
-                {totalWordCount.toLocaleString('fr-FR')} mots répartis en{' '}
-                {WORD_BANK_CATEGORY_KEYS.length} catégories
-                {totalCustomCount > 0 ? ` · ${totalCustomCount} ajouté${totalCustomCount > 1 ? 's' : ''} par la famille` : ''}
+                {onSelectWord
+                  ? `Touchez un mot existant pour le choisir, ou ajoutez-en un nouveau (${totalWordCount.toLocaleString('fr-FR')} mots)`
+                  : `${totalWordCount.toLocaleString('fr-FR')} mots répartis en ${WORD_BANK_CATEGORY_KEYS.length} catégories${
+                      totalCustomCount > 0
+                        ? ` · ${totalCustomCount} ajouté${totalCustomCount > 1 ? 's' : ''} par la famille`
+                        : ''
+                    }`}
               </p>
             </div>
           </div>
@@ -376,7 +392,7 @@ export const WordBankExplorerModal: React.FC<WordBankExplorerModalProps> = ({
                   className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[46px] text-xs sm:text-sm font-bold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-zinc-200 disabled:text-zinc-500 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Ajouter</span>
+                  <span>{onSelectWord ? 'Ajouter & choisir' : 'Ajouter'}</span>
                 </button>
               </div>
 
@@ -557,37 +573,68 @@ export const WordBankExplorerModal: React.FC<WordBankExplorerModalProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-                  {displayedItems.map((item) => (
-                    <div
-                      key={`${item.category}-${item.word}`}
-                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition-colors ${
-                        item.isCustom
-                          ? 'bg-blue-50/70 border-blue-200 text-zinc-950'
-                          : 'bg-zinc-50/70 border-zinc-200/80 text-zinc-800'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="font-semibold leading-snug break-words">{item.word}</p>
-                        {selectedCategory === 'all' && (
-                          <p className="text-[10px] text-zinc-500 truncate mt-0.5">
-                            {WORD_CATEGORY_LABELS[item.category]}
-                          </p>
+                  {displayedItems.map((item) => {
+                    const selectable = Boolean(onSelectWord);
+                    return (
+                      <div
+                        key={`${item.category}-${item.word}`}
+                        role={selectable ? 'button' : undefined}
+                        tabIndex={selectable ? 0 : undefined}
+                        onClick={
+                          selectable
+                            ? () => {
+                                onSelectWord?.(item.word, item.category);
+                                onClose();
+                              }
+                            : undefined
+                        }
+                        onKeyDown={
+                          selectable
+                            ? (e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  onSelectWord?.(item.word, item.category);
+                                  onClose();
+                                }
+                              }
+                            : undefined
+                        }
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition-colors ${
+                          item.isCustom
+                            ? 'bg-blue-50/70 border-blue-200 text-zinc-950'
+                            : 'bg-zinc-50/70 border-zinc-200/80 text-zinc-800'
+                        } ${
+                          selectable
+                            ? 'hover:border-blue-700 hover:bg-blue-50 cursor-pointer active:scale-[0.98]'
+                            : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold leading-snug break-words">{item.word}</p>
+                          {selectedCategory === 'all' && (
+                            <p className="text-[10px] text-zinc-500 truncate mt-0.5">
+                              {WORD_CATEGORY_LABELS[item.category]}
+                            </p>
+                          )}
+                        </div>
+
+                        {item.isCustom && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveCustomWord(item.category, item.word);
+                            }}
+                            aria-label={`Supprimer ${item.word}`}
+                            title="Retirer ce mot ajouté"
+                            className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         )}
                       </div>
-
-                      {item.isCustom && (
-                        <button
-                          type="button"
-                          onClick={() => onRemoveCustomWord(item.category, item.word)}
-                          aria-label={`Supprimer ${item.word}`}
-                          title="Retirer ce mot ajouté"
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

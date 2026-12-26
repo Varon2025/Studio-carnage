@@ -1,0 +1,271 @@
+{
+  "entities": {
+    "TraitRapideRoom": {
+      "title": "TraitRapideRoom",
+      "description": "Real-time multiplayer room state for Trait Rapide across phones/tablets.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[A-Z2-9]{4}$",
+          "description": "4-character uppercase room code."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Immutable Firebase Auth UID of the room creator."
+        },
+        "hostPlayerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Player document ID of the current host."
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "lobby",
+            "word_select",
+            "drawing",
+            "stop_freeze",
+            "reveal",
+            "round_result",
+            "game_over"
+          ],
+          "description": "Current phase of the Trait Rapide match."
+        },
+        "roundNumber": {
+          "type": "integer",
+          "description": "Current round number (0 in lobby, 1..100 during match)."
+        },
+        "guesserCursor": {
+          "type": "integer",
+          "description": "Cursor tracking the rotating Devineur turn order."
+        },
+        "guesserId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Active Devineur playerId (or empty string when in lobby)."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["", "easy", "hard"],
+          "description": "Selected word difficulty for the current round."
+        },
+        "secretWord": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Current round secret word (empty in lobby or word_select)."
+        },
+        "manualFinisherIds": {
+          "type": "array",
+          "description": "Bounded list (max 6) of playerIds who locked their drawing with J'AI FINI."
+        },
+        "stopTriggeredAt": {
+          "type": "integer",
+          "description": "Epoch ms when the 2nd player triggered STOP (0 if not triggered)."
+        },
+        "stopTriggeredByName": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Display name of the player who triggered STOP."
+        },
+        "revealIndex": {
+          "type": "integer",
+          "description": "Current drawing index being shown to the Devineur (0..6)."
+        },
+        "attemptsUsed": {
+          "type": "integer",
+          "description": "Number of guesses used this round (0..6)."
+        },
+        "lastOutcome": {
+          "type": "object",
+          "description": "Optional summary map of the completed round outcome."
+        },
+        "gameOverReason": {
+          "type": "string",
+          "enum": ["", "score_20", "three_guesser_turns"],
+          "description": "Reason the game ended."
+        },
+        "playerCount": {
+          "type": "integer",
+          "description": "Current number of players in the room (1..6)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of room creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest room mutation."
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "hostPlayerId",
+        "phase",
+        "roundNumber",
+        "guesserCursor",
+        "guesserId",
+        "difficulty",
+        "secretWord",
+        "manualFinisherIds",
+        "stopTriggeredAt",
+        "stopTriggeredByName",
+        "revealIndex",
+        "attemptsUsed",
+        "gameOverReason",
+        "playerCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TraitRapidePlayer": {
+      "title": "TraitRapidePlayer",
+      "description": "Participant joined in a Trait Rapide room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique player ID matching the document ID."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the device/user controlling this player."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Player display name."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Accumulated game score (0..100)."
+        },
+        "guesserCount": {
+          "type": "integer",
+          "description": "Number of rounds played as Devineur (0..20)."
+        },
+        "isHost": {
+          "type": "boolean",
+          "description": "Whether this player is the room host."
+        },
+        "colorIndex": {
+          "type": "integer",
+          "description": "Palette color index (0..10)."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last player update."
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "name",
+        "score",
+        "guesserCount",
+        "isHost",
+        "colorIndex",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "TraitRapideSubmission": {
+      "title": "TraitRapideSubmission",
+      "description": "Vector stroke drawing submitted by a drawer for a specific round.",
+      "type": "object",
+      "properties": {
+        "roundNumber": {
+          "type": "integer",
+          "description": "Round number this drawing belongs to (1..100)."
+        },
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Player ID of the drawer."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the drawer."
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Drawer display name."
+        },
+        "tokenNumber": {
+          "type": "integer",
+          "description": "Token grab rank (1 or 2, or 0 if auto-submitted on STOP)."
+        },
+        "finishedManually": {
+          "type": "boolean",
+          "description": "True if submitted via J'AI FINI button before STOP."
+        },
+        "strokes": {
+          "type": "array",
+          "description": "Bounded native list (max 160) of stroke maps containing flat normalized points, size, and eraser flag."
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the drawing was submitted."
+        }
+      },
+      "required": [
+        "roundNumber",
+        "playerId",
+        "uid",
+        "playerName",
+        "tokenNumber",
+        "finishedManually",
+        "strokes",
+        "submittedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/traitRapideRooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/TraitRapideRoom"
+      },
+      "description": "Active Trait Rapide multiplayer game rooms keyed by 4-character room code."
+    },
+    "/traitRapideRooms/{roomCode}/players/{playerId}": {
+      "schema": {
+        "$ref": "#/entities/TraitRapidePlayer"
+      },
+      "description": "Players participating in a specific Trait Rapide room (max 6)."
+    },
+    "/traitRapideRooms/{roomCode}/submissions/{submissionId}": {
+      "schema": {
+        "$ref": "#/entities/TraitRapideSubmission"
+      },
+      "description": "Per-round submitted drawings for a specific Trait Rapide room."
+    }
+  }
+}

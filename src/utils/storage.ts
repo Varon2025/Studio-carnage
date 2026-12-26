@@ -2,6 +2,7 @@ import {
   AcceptedMission,
   ActiveDraw,
   Artist,
+  ChallengeCard,
   ContestRound,
   CustomWordBank,
   DrawingPrompt,
@@ -18,6 +19,7 @@ const KEYS = {
   activeProfile: 'atelier_carnage_active_profile_v1',
   customWords: 'atelier_carnage_custom_words_v1',
   customPrompts: 'atelier_carnage_custom_prompts_v1',
+  customChallenges: 'atelier_carnage_custom_challenges_v1',
   acceptedMissions: 'atelier_carnage_accepted_missions_v1',
   activeDraw: 'atelier_carnage_active_draw_v1',
   parentsMigrated: 'atelier_carnage_parents_migrated_v1',
@@ -305,6 +307,33 @@ export function loadCustomPrompts(): DrawingPrompt[] {
 export function saveCustomPrompts(prompts: DrawingPrompt[]): void {
   try {
     localStorage.setItem(KEYS.customPrompts, JSON.stringify(prompts));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadCustomChallenges(): ChallengeCard[] {
+  try {
+    const raw = localStorage.getItem(KEYS.customChallenges);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ChallengeCard =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as ChallengeCard).id === 'string' &&
+        typeof (item as ChallengeCard).title === 'string' &&
+        typeof (item as ChallengeCard).detail === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomChallenges(challenges: ChallengeCard[]): void {
+  try {
+    localStorage.setItem(KEYS.customChallenges, JSON.stringify(challenges));
   } catch {
     // Ignore storage quota issues
   }

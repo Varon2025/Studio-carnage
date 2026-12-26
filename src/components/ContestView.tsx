@@ -11,6 +11,7 @@ import {
   Flag,
   Loader2,
   Minus,
+  Palette,
   Pause,
   Play,
   Plus,
@@ -21,10 +22,12 @@ import {
   Trash2,
   Trophy,
   Upload,
+  X,
   Zap,
 } from 'lucide-react';
 import {
   ActiveDraw,
+  AiPhotoAward,
   Artist,
   ContestRound,
   FunAward,
@@ -59,11 +62,14 @@ import {
 } from '../services/googleDrive';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { SquiggleStarter } from './SquiggleStarter';
+import { GeminiPhotoAwardsPanel } from './GeminiPhotoAwardsPanel';
 
 interface ContestViewProps {
   artists: Artist[];
   draw: ActiveDraw;
   settings: GeneratorSettings;
+  autoStartNonce?: number;
+  onConsumeAutoStart?: () => void;
   driveToken: string | null;
   driveUserEmail: string | null;
   isLoggingIn: boolean;
@@ -71,6 +77,8 @@ interface ContestViewProps {
   onDriveAuthExpired: () => void;
   onUpdateSettings: (patch: Partial<GeneratorSettings>) => void;
   onRegenerateSquiggle: () => void;
+  onRollGraphicStyle?: () => void;
+  onClearGraphicStyle?: () => void;
   onSaveRound: (round: ContestRound) => void;
   onGoToGenerator: () => void;
   onNewDrawAndStay: () => void;
@@ -111,6 +119,8 @@ export const ContestView: React.FC<ContestViewProps> = ({
   artists,
   draw,
   settings,
+  autoStartNonce = 0,
+  onConsumeAutoStart,
   driveToken,
   driveUserEmail,
   isLoggingIn,
@@ -118,6 +128,8 @@ export const ContestView: React.FC<ContestViewProps> = ({
   onDriveAuthExpired,
   onUpdateSettings,
   onRegenerateSquiggle,
+  onRollGraphicStyle,
+  onClearGraphicStyle,
   onSaveRound,
   onGoToGenerator,
   onNewDrawAndStay,
@@ -162,6 +174,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
     pickRandomFunAwards(2)
   );
   const [funAwardWinners, setFunAwardWinners] = useState<Record<string, string>>({});
+  const [aiPhotoAwards, setAiPhotoAwards] = useState<AiPhotoAward[]>([]);
   const [photos, setPhotos] = useState<SavedDrawingPhoto[]>([]);
   const [photoError, setPhotoError] = useState<string>('');
   const [note, setNote] = useState<string>('');
@@ -170,6 +183,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
   const [isSavingRound, setIsSavingRound] = useState<boolean>(false);
   const [driveUploadError, setDriveUploadError] = useState<string>('');
   const [showOptionalSquiggle, setShowOptionalSquiggle] = useState<boolean>(false);
+  const lastConsumedAutoStartRef = useRef<number>(0);
 
   const contestArtists = draw.assignments
     .map((a) => artists.find((art) => art.id === a.artistId))
@@ -204,11 +218,17 @@ export const ContestView: React.FC<ContestViewProps> = ({
     setAwards({ creativity: '', laughter: '', challenge: '' });
     setFunAwardOptions(pickRandomFunAwards(2));
     setFunAwardWinners({});
+    setAiPhotoAwards([]);
     setPhotos([]);
     setNote('');
     setSavedNotice('');
     setDriveUploadError('');
-  }, [draw.id]);
+    if (autoStartNonce > 0 && autoStartNonce !== lastConsumedAutoStartRef.current) {
+      lastConsumedAutoStartRef.current = autoStartNonce;
+      setPhase('RUNNING');
+      onConsumeAutoStart?.();
+    }
+  }, [draw.id, autoStartNonce, onConsumeAutoStart]);
 
   // Timer loop
   useEffect(() => {
@@ -478,6 +498,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
       eventsTriggered: triggeredEvents.map((e) => e.title),
       awards: roundAwards,
       funAwards: roundFunAwards,
+      aiPhotoAwards: aiPhotoAwards.length > 0 ? aiPhotoAwards : undefined,
       photos: finalPhotos,
       note: note.trim(),
     };
@@ -701,10 +722,13 @@ export const ContestView: React.FC<ContestViewProps> = ({
                   <button
                     type="button"
                     onClick={handleTriggerEvent}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[42px] text-xs font-extrabold text-white bg-red-600 hover:bg-red-700 active:scale-[0.98] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
                   >
-                    <Zap className="w-3.5 h-3.5" />
-                    Imprévu
+                    <Zap className="w-3.5 h-3.5 text-amber-300" />
+                    <span>
+                      Coup de théâtre !
+                      {triggeredEvents.length > 0 ? ` (${triggeredEvents.length})` : ''}
+                    </span>
                   </button>
 
                   <button
@@ -1002,6 +1026,23 @@ export const ContestView: React.FC<ContestViewProps> = ({
                 ))}
               </div>
             )}
+
+            {photos.length > 0 && (
+              <div className="pt-2">
+                <GeminiPhotoAwardsPanel
+                  subjectTitle={
+                    draw.sharedPrompt?.title ||
+                    draw.assignments.map((a) => a.prompt.title).join(' / ') ||
+                    'Concours Atelier Carnage'
+                  }
+                  graphicStyleTitle={draw.graphicStyle?.title}
+                  photos={photos}
+                  artists={artists}
+                  existingAwards={aiPhotoAwards}
+                  onAwardsGenerated={setAiPhotoAwards}
+                />
+              </div>
+            )}
           </div>
 
           {/* 3 Family Trophies */}
@@ -1289,6 +1330,55 @@ export const ContestView: React.FC<ContestViewProps> = ({
                   );
                 })}
               </div>
+            )}
+            {draw.graphicStyle ? (
+              <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-4 flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-0.5 min-w-0 flex-1">
+                  <p className="text-xs font-bold text-violet-800 flex items-center gap-1.5">
+                    <Palette className="w-4 h-4 shrink-0" />
+                    <span>
+                      Style graphique · {draw.graphicStyle.badge} :{' '}
+                      <strong className="text-zinc-950">{draw.graphicStyle.title}</strong>
+                    </span>
+                  </p>
+                  <p className="text-xs sm:text-sm text-zinc-700 leading-relaxed">
+                    {draw.graphicStyle.instruction}
+                  </p>
+                </div>
+                {onRollGraphicStyle && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={onRollGraphicStyle}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-violet-800 bg-white border border-violet-200 hover:bg-violet-50 rounded-lg cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Autre style
+                    </button>
+                    {onClearGraphicStyle && (
+                      <button
+                        type="button"
+                        onClick={onClearGraphicStyle}
+                        aria-label="Retirer le style graphique"
+                        className="p-1.5 text-zinc-400 hover:text-zinc-800 bg-white border border-zinc-200 rounded-lg cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              onRollGraphicStyle && (
+                <button
+                  type="button"
+                  onClick={onRollGraphicStyle}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-violet-800 bg-violet-50 hover:bg-violet-100 border border-violet-200 rounded-xl transition-colors cursor-pointer"
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Ajouter une carte Style graphique (1 clic)</span>
+                </button>
+              )
             )}
           </div>
         )}

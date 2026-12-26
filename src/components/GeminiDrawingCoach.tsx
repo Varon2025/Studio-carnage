@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Lightbulb, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
 
+import { WordEntryWithCategory } from '../types';
+
 export interface DrawingTipsData {
   sceneIdea: string;
   steps: [string, string, string];
@@ -10,6 +12,7 @@ export interface DrawingTipsData {
 
 interface GeminiDrawingCoachProps {
   words?: string[];
+  wordEntries?: WordEntryWithCategory[];
   subjectTitle?: string;
   ages: number[];
   artistName?: string;
@@ -19,6 +22,7 @@ interface GeminiDrawingCoachProps {
 
 export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
   words,
+  wordEntries,
   subjectTitle,
   ages,
   artistName,
@@ -29,8 +33,12 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Clear previous tips whenever the words or subject change
-  const contextKey = `${(words ?? []).join('|')}::${subjectTitle ?? ''}`;
+  const normalizedEntries = (wordEntries ?? []).filter((e) => e.word.trim().length > 0);
+
+  // Clear previous tips whenever the words, categories or subject change
+  const contextKey = `${normalizedEntries
+    .map((e) => `${e.word}:${e.categoryLabel ?? ''}`)
+    .join('|')}::${(words ?? []).join('|')}::${subjectTitle ?? ''}`;
   useEffect(() => {
     setTips(null);
     setError('');
@@ -47,6 +55,13 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           words: words && words.length > 0 ? words : undefined,
+          wordEntries:
+            normalizedEntries.length > 0
+              ? normalizedEntries.map((e) => ({
+                  word: e.word,
+                  categoryLabel: e.categoryLabel,
+                }))
+              : undefined,
           subjectTitle: subjectTitle || undefined,
           ages,
           artistName: artistName || undefined,
@@ -76,6 +91,15 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
     }
   };
 
+  const subtitleLabel =
+    normalizedEntries.length > 0
+      ? normalizedEntries
+          .map((e) => (e.categoryLabel ? `${e.word} (${e.categoryLabel})` : e.word))
+          .join(' + ')
+      : words && words.length > 0
+        ? words.join(' + ')
+        : subjectTitle;
+
   if (!tips && !loading && !error) {
     return (
       <button
@@ -102,9 +126,7 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
             <p className="font-display font-bold text-sm text-zinc-950">
               Coup de pouce dessin · Gemini
             </p>
-            <p className="text-[11px] text-zinc-600 truncate">
-              {words && words.length > 0 ? words.join(' + ') : subjectTitle}
-            </p>
+            <p className="text-[11px] text-zinc-600 truncate">{subtitleLabel}</p>
           </div>
         </div>
 

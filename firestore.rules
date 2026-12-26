@@ -1,0 +1,395 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 4 && code.matches('^[A-Z2-9]{4}$');
+    }
+
+    function isValidPhase(phase) {
+      return phase in ['lobby', 'word_select', 'drawing', 'stop_freeze', 'reveal', 'round_result', 'game_over'];
+    }
+
+    function isValidDifficulty(diff) {
+      return diff in ['', 'easy', 'hard'];
+    }
+
+    function isValidGameOverReason(reason) {
+      return reason in ['', 'score_20', 'three_guesser_turns'];
+    }
+
+    function isValidManualFinisherIds(listVal) {
+      return listVal is list
+        && listVal.size() <= 6
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 64));
+    }
+
+    function isValidLastOutcome(data) {
+      return !('lastOutcome' in data)
+        || data.lastOutcome == null
+        || (
+          data.lastOutcome is map
+          && data.lastOutcome.keys().hasAll([
+            'found', 'word', 'difficulty', 'guesserId', 'guesserName',
+            'winningDrawerId', 'winningDrawerName', 'winningToken', 'pointsAwarded'
+          ])
+          && data.lastOutcome.keys().hasOnly([
+            'found', 'word', 'difficulty', 'guesserId', 'guesserName',
+            'winningDrawerId', 'winningDrawerName', 'winningToken', 'pointsAwarded'
+          ])
+          && data.lastOutcome.found is bool
+          && data.lastOutcome.word is string && data.lastOutcome.word.size() <= 80
+          && data.lastOutcome.difficulty in ['easy', 'hard']
+          && data.lastOutcome.guesserId is string && data.lastOutcome.guesserId.size() <= 64
+          && data.lastOutcome.guesserName is string && data.lastOutcome.guesserName.size() <= 24
+          && (data.lastOutcome.winningDrawerId == null || (data.lastOutcome.winningDrawerId is string && data.lastOutcome.winningDrawerId.size() <= 64))
+          && (data.lastOutcome.winningDrawerName == null || (data.lastOutcome.winningDrawerName is string && data.lastOutcome.winningDrawerName.size() <= 24))
+          && (data.lastOutcome.winningToken == null || (data.lastOutcome.winningToken is int && data.lastOutcome.winningToken >= 1 && data.lastOutcome.winningToken <= 6))
+          && data.lastOutcome.pointsAwarded is int && data.lastOutcome.pointsAwarded >= 0 && data.lastOutcome.pointsAwarded <= 10
+        );
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'code', 'hostUid', 'hostPlayerId', 'phase', 'roundNumber', 'guesserCursor',
+          'guesserId', 'difficulty', 'secretWord', 'manualFinisherIds', 'stopTriggeredAt',
+          'stopTriggeredByName', 'revealIndex', 'attemptsUsed', 'gameOverReason',
+          'playerCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'hostUid', 'hostPlayerId', 'phase', 'roundNumber', 'guesserCursor',
+          'guesserId', 'difficulty', 'secretWord', 'manualFinisherIds', 'stopTriggeredAt',
+          'stopTriggeredByName', 'revealIndex', 'attemptsUsed', 'lastOutcome',
+          'gameOverReason', 'playerCount', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code == roomCode && isValidRoomCode(data.code)
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && isValidId(data.hostPlayerId)
+        && data.phase is string && isValidPhase(data.phase)
+        && data.roundNumber is int && data.roundNumber >= 0 && data.roundNumber <= 100
+        && data.guesserCursor is int && data.guesserCursor >= 0 && data.guesserCursor <= 100
+        && data.guesserId is string && data.guesserId.size() <= 64
+        && data.difficulty is string && isValidDifficulty(data.difficulty)
+        && data.secretWord is string && data.secretWord.size() <= 80
+        && isValidManualFinisherIds(data.manualFinisherIds)
+        && data.stopTriggeredAt is int && data.stopTriggeredAt >= 0
+        && data.stopTriggeredByName is string && data.stopTriggeredByName.size() <= 24
+        && data.revealIndex is int && data.revealIndex >= 0 && data.revealIndex <= 6
+        && data.attemptsUsed is int && data.attemptsUsed >= 0 && data.attemptsUsed <= 6
+        && isValidLastOutcome(data)
+        && data.gameOverReason is string && isValidGameOverReason(data.gameOverReason)
+        && data.playerCount is int && data.playerCount >= 1 && data.playerCount <= 6
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayer(data, playerId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'name', 'score', 'guesserCount', 'isHost', 'colorIndex', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'name', 'score', 'guesserCount', 'isHost', 'colorIndex', 'joinedAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == playerId && isValidId(data.id)
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
+        && data.score is int && data.score >= 0 && data.score <= 100
+        && data.guesserCount is int && data.guesserCount >= 0 && data.guesserCount <= 20
+        && data.isHost is bool
+        && data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 10
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStrokeList(strokes) {
+      return strokes is list
+        && strokes.size() <= 160
+        && (
+          strokes.size() == 0
+          || (
+            strokes[0] is map
+            && strokes[0].keys().hasAll(['points', 'size', 'eraser'])
+            && strokes[0].keys().hasOnly(['points', 'size', 'eraser'])
+            && strokes[0].points is list
+            && strokes[0].points.size() <= 600
+            && strokes[0].size is number && strokes[0].size > 0 && strokes[0].size <= 1
+            && strokes[0].eraser is bool
+          )
+        );
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+          'roundNumber', 'playerId', 'uid', 'playerName', 'tokenNumber', 'finishedManually', 'strokes', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'roundNumber', 'playerId', 'uid', 'playerName', 'tokenNumber', 'finishedManually', 'strokes', 'submittedAt'
+        ])
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 100
+        && isValidId(data.playerId)
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 24
+        && data.tokenNumber is int && data.tokenNumber >= 0 && data.tokenNumber <= 6
+        && data.finishedManually is bool
+        && isValidStrokeList(data.strokes)
+        && data.submittedAt is timestamp;
+    }
+
+    function roomPath(roomCode) {
+      return /databases/$(database)/documents/traitRapideRooms/$(roomCode);
+    }
+
+    function playerPath(roomCode, playerId) {
+      return /databases/$(database)/documents/traitRapideRooms/$(roomCode)/players/$(playerId);
+    }
+
+    function isActiveGuesser(roomCode, guesserId) {
+      return isValidId(guesserId)
+        && exists(playerPath(roomCode, guesserId))
+        && get(playerPath(roomCode, guesserId)).data.uid == request.auth.uid;
+    }
+
+    // --- Collection: /traitRapideRooms/{roomCode} ---
+    match /traitRapideRooms/{roomCode} {
+      // Never allow listing/scraping rooms
+      allow list: if false;
+
+      // Only verified users who know the exact 4-letter roomCode can read/listen
+      allow get: if isVerified() && isValidRoomCode(roomCode);
+
+      // Room creation: must start cleanly in lobby with creator as hostUid
+      allow create: if isVerified()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().hostUid == request.auth.uid
+        && incoming().phase == 'lobby'
+        && incoming().roundNumber == 0
+        && incoming().playerCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Action-Based Updates with strict validation blueprint & terminal state protection
+      allow update: if isVerified()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().code == existing().code
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Host resets game from game_over (or any phase) back to lobby
+          (
+            existing().hostUid == request.auth.uid
+            && incoming().phase == 'lobby'
+            && incoming().roundNumber == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'phase', 'roundNumber', 'guesserCursor', 'guesserId', 'difficulty',
+              'secretWord', 'manualFinisherIds', 'stopTriggeredAt', 'stopTriggeredByName',
+              'revealIndex', 'attemptsUsed', 'lastOutcome', 'gameOverReason', 'updatedAt'
+            ])
+          )
+          ||
+          // Terminal State Lock: Non-restart updates forbidden once game_over is reached
+          (
+            existing().phase != 'game_over'
+            && (
+              // Action 2: Host transitions game phases (start, difficulty, reveal, outcome, next round)
+              (
+                existing().hostUid == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'hostPlayerId', 'phase', 'roundNumber', 'guesserCursor', 'guesserId',
+                  'difficulty', 'secretWord', 'manualFinisherIds', 'stopTriggeredAt',
+                  'stopTriggeredByName', 'revealIndex', 'attemptsUsed', 'lastOutcome',
+                  'gameOverReason', 'playerCount', 'updatedAt'
+                ])
+              )
+              ||
+              // Action 3: Verified player joins/leaves in lobby (updates playerCount by +/- 1 only)
+              (
+                existing().phase == 'lobby'
+                && (incoming().playerCount == existing().playerCount + 1 || incoming().playerCount == existing().playerCount - 1)
+                && incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt'])
+              )
+              ||
+              // Action 4: Drawer locks drawing ("J'AI FINI !") and optionally triggers STOP (monotonic finisher list)
+              (
+                (existing().phase == 'drawing' || existing().phase == 'stop_freeze')
+                && (incoming().phase == 'drawing' || incoming().phase == 'stop_freeze')
+                && incoming().manualFinisherIds.size() >= existing().manualFinisherIds.size()
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'phase', 'manualFinisherIds', 'stopTriggeredAt', 'stopTriggeredByName', 'updatedAt'
+                ])
+              )
+              ||
+              // Action 5: Active Devineur chooses difficulty in word_select phase
+              (
+                existing().phase == 'word_select'
+                && incoming().phase == 'drawing'
+                && isActiveGuesser(roomCode, existing().guesserId)
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'phase', 'difficulty', 'secretWord', 'manualFinisherIds',
+                  'stopTriggeredAt', 'stopTriggeredByName', 'revealIndex', 'attemptsUsed', 'updatedAt'
+                ])
+              )
+              ||
+              // Action 6: Active Devineur submits a guess verdict / advances reveal in reveal phase
+              (
+                existing().phase == 'reveal'
+                && (incoming().phase == 'reveal' || incoming().phase == 'round_result' || incoming().phase == 'game_over')
+                && isActiveGuesser(roomCode, existing().guesserId)
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'phase', 'revealIndex', 'attemptsUsed', 'lastOutcome', 'gameOverReason', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidRoomCode(roomCode)
+        && existing().hostUid == request.auth.uid;
+
+      // --- Subcollection: /traitRapideRooms/{roomCode}/players/{playerId} ---
+      match /players/{playerId} {
+        // Master Gate: parent room must exist
+        allow get: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && exists(roomPath(roomCode));
+
+        allow list: if isVerified()
+          && isValidRoomCode(roomCode)
+          && exists(roomPath(roomCode));
+
+        // Join room: only while room is in lobby and below max 6 players
+        allow create: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && isValidPlayer(incoming(), playerId)
+          && incoming().uid == request.auth.uid
+          && incoming().score == 0
+          && incoming().guesserCount == 0
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(roomPath(roomCode))
+          && get(roomPath(roomCode)).data.phase == 'lobby'
+          && (
+            (incoming().isHost == true && get(roomPath(roomCode)).data.hostUid == request.auth.uid)
+            || (incoming().isHost == false && get(roomPath(roomCode)).data.playerCount < 6)
+          );
+
+        // Action-Based Updates on players
+        allow update: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && isValidPlayer(incoming(), playerId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && exists(roomPath(roomCode))
+          && (
+            // Action 1: Room host updates scores / guesserCount / host role
+            (
+              get(roomPath(roomCode)).data.hostUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'guesserCount', 'isHost', 'updatedAt'])
+            )
+            ||
+            // Action 2: Player updates their own display name
+            (
+              existing().uid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+            )
+            ||
+            // Action 3: Verified active Devineur awards round points (+1..+4) during reveal phase
+            (
+              get(roomPath(roomCode)).data.phase == 'reveal'
+              && isActiveGuesser(roomCode, get(roomPath(roomCode)).data.guesserId)
+              && incoming().score >= existing().score
+              && incoming().score <= existing().score + 4
+              && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && exists(roomPath(roomCode))
+          && (
+            existing().uid == request.auth.uid
+            || get(roomPath(roomCode)).data.hostUid == request.auth.uid
+          );
+      }
+
+      // --- Subcollection: /traitRapideRooms/{roomCode}/submissions/{submissionId} ---
+      match /submissions/{submissionId} {
+        allow get: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(submissionId)
+          && exists(roomPath(roomCode));
+
+        allow list: if isVerified()
+          && isValidRoomCode(roomCode)
+          && exists(roomPath(roomCode));
+
+        allow create: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(submissionId)
+          && isValidSubmission(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().submittedAt == request.time
+          && exists(roomPath(roomCode))
+          && get(roomPath(roomCode)).data.roundNumber == incoming().roundNumber
+          && (get(roomPath(roomCode)).data.phase == 'drawing' || get(roomPath(roomCode)).data.phase == 'stop_freeze');
+
+        allow update: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(submissionId)
+          && isValidSubmission(incoming())
+          && existing().uid == request.auth.uid
+          && incoming().uid == existing().uid
+          && incoming().roundNumber == existing().roundNumber
+          && incoming().playerId == existing().playerId
+          && incoming().playerName == existing().playerName
+          && incoming().submittedAt == existing().submittedAt
+          && exists(roomPath(roomCode))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['strokes', 'tokenNumber', 'finishedManually']);
+
+        allow delete: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(submissionId)
+          && exists(roomPath(roomCode))
+          && (
+            existing().uid == request.auth.uid
+            || get(roomPath(roomCode)).data.hostUid == request.auth.uid
+          );
+      }
+    }
+  }
+}

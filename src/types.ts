@@ -50,6 +50,12 @@ export interface SuggestedWordItem {
   category: WordBankCategory;
 }
 
+export interface WordEntryWithCategory {
+  word: string;
+  category?: WordBankCategory;
+  categoryLabel?: string;
+}
+
 export interface Artist {
   id: string;
   name: string;
@@ -91,6 +97,7 @@ export interface DrawingPrompt {
   isMashup?: boolean;
   isAiGenerated?: boolean;
   twoWords?: string[];
+  wordEntries?: WordEntryWithCategory[];
   comicPanels?: [string, string, string];
   suggestedWords?: SuggestedWordItem[];
 }
@@ -114,6 +121,13 @@ export interface MidRoundEvent {
   minAge: number;
 }
 
+export interface GraphicStyleCard {
+  id: string;
+  title: string;
+  badge: string;
+  instruction: string;
+}
+
 export interface ArtistAssignment {
   artistId: string;
   prompt: DrawingPrompt;
@@ -130,6 +144,7 @@ export interface ActiveDraw {
   lockedSharedPrompt: boolean;
   sharedChallenges: ChallengeCard[];
   lockedSharedChallengeIds: string[];
+  graphicStyle?: GraphicStyleCard | null;
   assignments: ArtistAssignment[];
   squiggleSeed: number;
   createdAt: number;
@@ -158,6 +173,14 @@ export interface SavedDrawingPhoto {
   driveFolderName?: string;
 }
 
+export interface AiPhotoAward {
+  photoId: string;
+  artistName: string;
+  trophyTitle: string;
+  compliment: string;
+  spottedDetail: string;
+}
+
 export interface ContestRound {
   id: string;
   entryType?: 'contest' | 'free_drawing';
@@ -177,6 +200,7 @@ export interface ContestRound {
   eventsTriggered: string[];
   awards: RoundAward[];
   funAwards?: FunAward[];
+  aiPhotoAwards?: AiPhotoAward[];
   photos: SavedDrawingPhoto[];
   note: string;
 }

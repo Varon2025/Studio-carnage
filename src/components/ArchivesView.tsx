@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AiPhotoAward,
   Artist,
   ContestRound,
   DrawingOriginKey,
@@ -45,6 +46,7 @@ import {
 } from '../services/googleDrive';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { formatDurationCompact } from './ContestView';
+import { GeminiPhotoAwardsPanel } from './GeminiPhotoAwardsPanel';
 
 interface ArchivesViewProps {
   archives: ContestRound[];
@@ -73,6 +75,7 @@ interface ArchivesViewProps {
     driveFileName?: string,
     driveFolderName?: string
   ) => void;
+  onUpdateRoundAiAwards?: (roundId: string, awards: AiPhotoAward[]) => void;
   onGoToGenerator: () => void;
 }
 
@@ -121,6 +124,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
   onSaveFreeDrawing,
   onDeleteRound,
   onMarkPhotoUploadedToDrive,
+  onUpdateRoundAiAwards,
   onGoToGenerator,
 }) => {
   const isParent = activeSession.role === 'parent';
@@ -1601,6 +1605,19 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
                         );
                       })}
                     </div>
+                  )}
+
+                  {round.photos.length > 0 && onUpdateRoundAiAwards && (
+                    <GeminiPhotoAwardsPanel
+                      subjectTitle={round.promptSummary || 'Dessin en famille'}
+                      photos={round.photos}
+                      artists={artists}
+                      existingAwards={round.aiPhotoAwards ?? []}
+                      onAwardsGenerated={(nextAwards) =>
+                        onUpdateRoundAiAwards(round.id, nextAwards)
+                      }
+                      compact
+                    />
                   )}
 
                   {/* Participant challenges for contests */}

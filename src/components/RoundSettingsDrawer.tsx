@@ -170,16 +170,27 @@ export const RoundSettingsDrawer: React.FC<RoundSettingsDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          onUpdateArtist(artist.id, { age: Math.max(5, artist.age - 1) })
+                          onUpdateArtist(artist.id, { age: Math.max(4, artist.age - 1) })
                         }
                         aria-label={`Diminuer l'âge de ${artist.name}`}
                         className="w-8 h-8 rounded-lg bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center text-zinc-700 cursor-pointer"
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </button>
-                      <span className="font-mono text-xs font-bold text-zinc-900 w-12 text-center tabular-nums">
-                        {artist.age} ans
-                      </span>
+                      <input
+                        type="number"
+                        min={4}
+                        max={99}
+                        value={artist.age}
+                        aria-label={`Âge de ${artist.name}`}
+                        onChange={(e) => {
+                          const raw = parseInt(e.target.value, 10);
+                          if (Number.isFinite(raw)) {
+                            onUpdateArtist(artist.id, { age: Math.min(99, Math.max(4, raw)) });
+                          }
+                        }}
+                        className="w-11 py-1 font-mono text-xs font-bold text-zinc-900 text-center tabular-nums bg-zinc-50 border border-zinc-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+                      />
                       <button
                         type="button"
                         onClick={() =>

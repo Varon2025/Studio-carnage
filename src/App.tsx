@@ -3,6 +3,7 @@ import { Archive, Cloud, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'luci
 import {
   AcceptedMission,
   ActiveDraw,
+  AiPhotoAward,
   AppView,
   Artist,
   ArtistColorKey,
@@ -22,9 +23,11 @@ import {
 import {
   ARTIST_COLOR_STYLES,
   createActiveDraw,
+  isChallengeTitleInBase,
   isPromptTitleInBase,
   normalizeWordKey,
   pickChallengesForAge,
+  pickGraphicStyle,
   pickMultiplePromptsForAges,
   pickPromptForAges,
 } from './data/carnageData';
@@ -34,6 +37,7 @@ import {
   loadActiveProfileSession,
   loadArchives,
   loadArtists,
+  loadCustomChallenges,
   loadCustomPrompts,
   loadCustomWords,
   loadSavedActiveDraw,
@@ -44,6 +48,7 @@ import {
   saveActiveProfileSession,
   saveArchives,
   saveArtists,
+  saveCustomChallenges,
   saveCustomPrompts,
   saveCustomWords,
   saveSecurityConfig,
@@ -82,6 +87,9 @@ export default function App() {
   const [archives, setArchives] = useState<ContestRound[]>(() => loadArchives());
   const [customWords, setCustomWords] = useState<CustomWordBank>(() => loadCustomWords());
   const [customPrompts, setCustomPrompts] = useState<DrawingPrompt[]>(() => loadCustomPrompts());
+  const [customChallenges, setCustomChallenges] = useState<ChallengeCard[]>(() =>
+    loadCustomChallenges()
+  );
   const [acceptedMissions, setAcceptedMissions] = useState<AcceptedMission[]>(() =>
     loadAcceptedMissions()
   );
@@ -99,6 +107,7 @@ export default function App() {
   });
   const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
   const [autoOpenUploader, setAutoOpenUploader] = useState(false);
+  const [expressAutoStartNonce, setExpressAutoStartNonce] = useState(0);
   const [missionUploadPrefill, setMissionUploadPrefill] = useState<MissionUploadPrefill | null>(
     null
   );
@@ -308,6 +317,10 @@ export default function App() {
   }, [customPrompts]);
 
   useEffect(() => {
+    saveCustomChallenges(customChallenges);
+  }, [customChallenges]);
+
+  useEffect(() => {
     saveAcceptedMissions(acceptedMissions);
   }, [acceptedMissions]);
 
@@ -489,6 +502,47 @@ export default function App() {
 
   const handleRemoveCustomPrompt = (promptId: string) => {
     setCustomPrompts((prev) => prev.filter((p) => p.id !== promptId));
+  };
+
+  const handleAddCustomChallenge = (challenge: ChallengeCard) => {
+    setCustomChallenges((prev) => {
+      if (isChallengeTitleInBase(challenge.title, prev)) return prev;
+      const savedCopy: ChallengeCard = {
+        ...challenge,
+        id: challenge.id.startsWith('custom-ch-')
+          ? challenge.id
+          : `custom-ch-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      };
+      return [savedCopy, ...prev];
+    });
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleAddMultipleCustomChallenges = (challenges: ChallengeCard[]) => {
+    if (challenges.length === 0) return;
+    setCustomChallenges((prev) => {
+      let next = [...prev];
+      let changed = false;
+      const stamp = Date.now();
+      challenges.forEach((ch, idx) => {
+        if (!isChallengeTitleInBase(ch.title, next)) {
+          next = [
+            {
+              ...ch,
+              id: ch.id.startsWith('custom-ch-') ? ch.id : `custom-ch-${stamp}-${idx}`,
+            },
+            ...next,
+          ];
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+    playDrawSound(settings.soundEnabled);
+  };
+
+  const handleRemoveCustomChallenge = (challengeId: string) => {
+    setCustomChallenges((prev) => prev.filter((c) => c.id !== challengeId));
   };
 
   const triggerNewDraw = useCallback(
@@ -847,6 +901,48 @@ export default function App() {
     playDrawSound(updated.soundEnabled);
   };
 
+  const handleRollGraphicStyle = () => {
+    setDraw((prev) => ({
+      ...prev,
+      graphicStyle: pickGraphicStyle(prev.graphicStyle?.id),
+    }));
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleClearGraphicStyle = () => {
+    setDraw((prev) => ({
+      ...prev,
+      graphicStyle: null,
+    }));
+  };
+
+  const handleQuickExpressPlay = () => {
+    const expressSettings: GeneratorSettings = {
+      ...settings,
+      gameType: 'classic',
+      challengeCount: settings.challengeCount === 0 ? 1 : settings.challengeCount,
+      distributionMode:
+        settings.distributionMode === 'custom_per_artist'
+          ? 'shared_adapted'
+          : settings.distributionMode,
+    };
+    setSettings(expressSettings);
+    const freshDraw = createActiveDraw(artists, expressSettings, null);
+    setDraw(freshDraw);
+    setExpressAutoStartNonce((n) => n + 1);
+    setView('contest');
+    playDrawSound(expressSettings.soundEnabled);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleUpdateRoundAiAwards = (roundId: string, aiPhotoAwards: AiPhotoAward[]) => {
+    setArchives((prev) =>
+      prev.map((round) =>
+        round.id === roundId ? { ...round, aiPhotoAwards } : round
+      )
+    );
+  };
+
   const handleSaveRound = (round: ContestRound) => {
     setArchives((prev) => [round, ...prev]);
 
@@ -1036,6 +1132,7 @@ export default function App() {
             draw={draw}
             customWords={customWords}
             customPrompts={customPrompts}
+            customChallenges={customChallenges}
             acceptedMissions={acceptedMissions}
             activeChildId={activeChild?.id ?? null}
             activeChildName={activeChild?.name ?? null}
@@ -1049,6 +1146,9 @@ export default function App() {
             onRemoveCustomWord={handleRemoveCustomWord}
             onSaveCustomPrompt={handleSaveCustomPrompt}
             onRemoveCustomPrompt={handleRemoveCustomPrompt}
+            onAddCustomChallenge={handleAddCustomChallenge}
+            onAddMultipleCustomChallenges={handleAddMultipleCustomChallenges}
+            onRemoveCustomChallenge={handleRemoveCustomChallenge}
             onUpdateSettings={handleUpdateSettings}
             onToggleArtistActive={handleToggleArtistActive}
             onUpdateArtist={handleUpdateArtist}
@@ -1065,6 +1165,9 @@ export default function App() {
             onRerollArtistChallenge={handleRerollArtistChallenge}
             onRerollAllChallenges={handleRerollAllChallenges}
             onRegenerateSquiggle={handleRegenerateSquiggle}
+            onRollGraphicStyle={handleRollGraphicStyle}
+            onClearGraphicStyle={handleClearGraphicStyle}
+            onQuickExpressPlay={handleQuickExpressPlay}
             onStartContest={() => setView('contest')}
             onGoToArtists={() => setView('artists')}
             onSelectModeAndDraw={handleSelectModeAndDraw}
@@ -1085,11 +1188,18 @@ export default function App() {
             defaultPlayerName={activePlayerLabel}
             familyArtists={artists}
             soundEnabled={settings.soundEnabled}
+            isLoggingIn={isLoggingIn}
+            onGoogleLogin={handleGoogleLogin}
             onToggleSound={() =>
               handleUpdateSettings({ soundEnabled: !settings.soundEnabled })
             }
             onBackHome={() => {
               setView('generator');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onQuickSaveDrawing={() => {
+              setAutoOpenUploader(true);
+              setView('archives');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
@@ -1100,6 +1210,8 @@ export default function App() {
             artists={artists}
             draw={draw}
             settings={settings}
+            autoStartNonce={expressAutoStartNonce}
+            onConsumeAutoStart={() => setExpressAutoStartNonce(0)}
             driveToken={driveToken}
             driveUserEmail={driveUser?.email ?? null}
             isLoggingIn={isLoggingIn}
@@ -1107,6 +1219,8 @@ export default function App() {
             onDriveAuthExpired={handleDriveAuthExpired}
             onUpdateSettings={handleUpdateSettings}
             onRegenerateSquiggle={handleRegenerateSquiggle}
+            onRollGraphicStyle={handleRollGraphicStyle}
+            onClearGraphicStyle={handleClearGraphicStyle}
             onSaveRound={handleSaveRound}
             onGoToGenerator={() => setView('generator')}
             onNewDrawAndStay={() => triggerNewDraw(artists, settings, false)}
@@ -1150,6 +1264,7 @@ export default function App() {
             onSaveFreeDrawing={handleSaveFreeDrawing}
             onDeleteRound={handleDeleteRound}
             onMarkPhotoUploadedToDrive={handleMarkPhotoUploadedToDrive}
+            onUpdateRoundAiAwards={handleUpdateRoundAiAwards}
             onGoToGenerator={() => setView('generator')}
           />
         )}

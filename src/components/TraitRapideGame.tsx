@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,6 +10,8 @@ import {
   Crown,
   Eye,
   Flag,
+  Loader2,
+  LogIn,
   LogOut,
   Play,
   Plus,
@@ -27,13 +30,11 @@ import {
 } from 'lucide-react';
 import type { Artist } from '../types';
 import type {
-  TraitClientMessage,
   TraitRapideDifficulty,
   TraitRapidePlayerView,
   TraitRapideRoomState,
   TraitRapideRoundOutcome,
   TraitRapideSubmissionView,
-  TraitServerMessage,
   TraitStroke,
 } from '../types/traitRapide';
 import {
@@ -52,12 +53,29 @@ import {
   triggerHapticStop,
   triggerHapticTap,
 } from '../utils/soundFx';
+import { auth } from '../services/firebaseClient';
+import {
+  advanceStopFreezeToReveal,
+  autoSubmitTraitDrawing,
+  createTraitRoom,
+  finishTraitDrawing,
+  joinTraitRoom,
+  leaveTraitRoom,
+  pickTraitDifficulty,
+  restartTraitGame,
+  startNextTraitRound,
+  startTraitGame,
+  submitTraitGuessVerdict,
+  subscribeTraitRapideRoom,
+} from '../services/traitRapideFirestore';
 import { TraitRapideCanvas } from './TraitRapideCanvas';
 
 interface TraitRapideGameProps {
   defaultPlayerName: string;
   familyArtists: Artist[];
   soundEnabled: boolean;
+  isLoggingIn?: boolean;
+  onGoogleLogin?: () => Promise<boolean>;
   onToggleSound: () => void;
   onBackToFamilyHub: () => void;
 }
@@ -208,19 +226,21 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
   defaultPlayerName,
   familyArtists,
   soundEnabled,
+  isLoggingIn,
+  onGoogleLogin,
   onToggleSound,
   onBackToFamilyHub,
 }) => {
   const [playMode, setPlayMode] = useState<PlayMode>('multi');
 
-  // --- Multiplayer WebSocket State ---
+  // --- Multiplayer Firebase Firestore State ---
   const sessionIdRef = useRef<string>(getOrCreateSessionId());
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const activeRoomCodeRef = useRef<string | null>(null);
+  const usedWordsMultiRef = useRef<Set<string>>(new Set());
 
-  const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'unavailable'>('connecting');
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<boolean>(false);
   const [playerName, setPlayerName] = useState<string>(defaultPlayerName || 'Joueur');
   const [joinCode, setJoinCode] = useState<string>('');
   const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
@@ -232,12 +252,22 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
   // Drawing canvas state (shared across active drawing turn)
   const [myStrokes, setMyStrokes] = useState<TraitStroke[]>([]);
   const myStrokesRef = useRef<TraitStroke[]>([]);
+  const roomRef = useRef<TraitRapideRoomState | null>(null);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
   const prevPhaseRef = useRef<string | null>(null);
   const prevRoundRef = useRef<number>(0);
 
   useEffect(() => {
     myStrokesRef.current = myStrokes;
   }, [myStrokes]);
+
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   // --- Local 1-Screen State ---
   const [localState, setLocalState] = useState<LocalGameState>(() => ({
@@ -262,130 +292,81 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
   const [newLocalPlayerName, setNewLocalPlayerName] = useState('');
   const [localTimerSec, setLocalTimerSec] = useState(0);
 
-  // Helper to send a message over WebSocket
-  const sendWs = useCallback((msg: TraitClientMessage): boolean => {
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      setErrorMsg(
-        'Connexion temps réel indisponible sur cet hébergement. Passez en mode « 1 écran / Tablette » ou vérifiez votre connexion.'
-      );
-      return false;
-    }
-    ws.send(JSON.stringify(msg));
-    return true;
+  // Track Firebase Auth readiness so Firestore listeners only attach when verified
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+    });
+    return () => unsub();
   }, []);
 
-  // Connect WebSocket when in multiplayer mode
+  const multiReady = authReady && Boolean(firebaseUser && firebaseUser.emailVerified);
+
+  // Subscribe to the active Firestore Trait Rapide room in real time
   useEffect(() => {
-    if (playMode !== 'multi') return;
-    let cancelled = false;
+    if (playMode !== 'multi' || !multiReady || !activeRoomCode || !myPlayerId) return;
 
-    const connect = () => {
-      if (cancelled) return;
-      setWsStatus('connecting');
+    const unsubscribe = subscribeTraitRapideRoom(activeRoomCode, myPlayerId, {
+      onState: (nextRoom) => {
+        setRoom(nextRoom);
+      },
+      onStopSignal: (triggeredByName, roundNumber) => {
+        setStopFlashBy(triggeredByName);
+        playStopBuzzer(soundEnabledRef.current);
+        triggerHapticStop();
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws/trait-rapide`;
-      let ws: WebSocket;
-      try {
-        ws = new WebSocket(wsUrl);
-      } catch {
-        setWsStatus('unavailable');
-        return;
-      }
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (cancelled) {
-          ws.close();
-          return;
+        const currentRoom = roomRef.current;
+        const amGuesser = Boolean(currentRoom && currentRoom.guesserId === myPlayerId);
+        const alreadyManual = Boolean(
+          currentRoom && currentRoom.manualFinisherIds.includes(myPlayerId)
+        );
+        if (!amGuesser && !alreadyManual) {
+          const myCurrentName =
+            currentRoom?.players.find((p) => p.id === myPlayerId)?.name ||
+            playerName.trim() ||
+            'Joueur';
+          void autoSubmitTraitDrawing(
+            activeRoomCode,
+            roundNumber,
+            myPlayerId,
+            myCurrentName,
+            myStrokesRef.current
+          ).catch(() => {
+            // Non-blocking fallback
+          });
         }
-        setWsStatus('connected');
-        setErrorMsg('');
+      },
+      onDeleted: () => {
+        setActiveRoomCode(null);
+        setRoom(null);
+        setMyPlayerId(null);
+        setMyStrokes([]);
+        setStopFlashBy(null);
+        setErrorMsg('Le salon a été fermé par l’hôte.');
+      },
+      onError: (msg) => {
+        setErrorMsg(msg);
+      },
+    });
 
-        // Auto-reconnect into previous room if socket dropped mid-game
-        if (activeRoomCodeRef.current) {
-          ws.send(
-            JSON.stringify({
-              type: 'reconnect_room',
-              code: activeRoomCodeRef.current,
-              sessionId: sessionIdRef.current,
-            } satisfies TraitClientMessage)
-          );
-        }
+    return () => unsubscribe();
+  }, [playMode, multiReady, activeRoomCode, myPlayerId, playerName]);
 
-        if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
-        pingIntervalRef.current = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'ping' }));
-          }
-        }, 25000);
-      };
+  // Host automatically transitions STOP! freeze -> Reveal after brief pause for all auto-submissions
+  useEffect(() => {
+    if (playMode !== 'multi' || !room || room.phase !== 'stop_freeze' || !myPlayerId) return;
+    const myPlayer = room.players.find((p) => p.id === myPlayerId);
+    if (!myPlayer?.isHost) return;
 
-      ws.onmessage = (event) => {
-        if (cancelled) return;
-        try {
-          const msg = JSON.parse(String(event.data)) as TraitServerMessage;
-          if (msg.type === 'welcome') {
-            setMyPlayerId(msg.playerId);
-            activeRoomCodeRef.current = msg.room.code;
-            setRoom(msg.room);
-            setErrorMsg('');
-          } else if (msg.type === 'room_state') {
-            setRoom(msg.room);
-          } else if (msg.type === 'stop_signal') {
-            setStopFlashBy(msg.triggeredByName);
-            playStopBuzzer(soundEnabled);
-            triggerHapticStop();
-            // Immediately flush current canvas strokes to server!
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: 'auto_submit_drawing',
-                  strokes: myStrokesRef.current,
-                } satisfies TraitClientMessage)
-              );
-            }
-          } else if (msg.type === 'error') {
-            setErrorMsg(msg.message);
-          }
-        } catch {
-          // ignore malformed frames
-        }
-      };
+    const timerId = window.setTimeout(() => {
+      void advanceStopFreezeToReveal(room.code).catch(() => {
+        // Ignore transient errors
+      });
+    }, 2200);
 
-      ws.onerror = () => {
-        if (!cancelled) {
-          setWsStatus('unavailable');
-        }
-      };
-
-      ws.onclose = () => {
-        if (pingIntervalRef.current) {
-          clearInterval(pingIntervalRef.current);
-          pingIntervalRef.current = null;
-        }
-        if (cancelled) return;
-        setWsStatus('unavailable');
-        // Retry cleanly if inside an active room
-        if (activeRoomCodeRef.current) {
-          reconnectTimerRef.current = setTimeout(connect, 2500);
-        }
-      };
-    };
-
-    connect();
-
-    return () => {
-      cancelled = true;
-      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-    };
-  }, [playMode, soundEnabled]);
+    return () => window.clearTimeout(timerId);
+  }, [playMode, room, myPlayerId]);
 
   // Reset local canvas whenever a new multiplayer round or drawing phase starts, and play phase cues
   useEffect(() => {
@@ -429,14 +410,34 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
   }, [playMode, localState.phase, localState.drawerStartMs]);
 
   // ============================================================================
-  // MULTIPLAYER ACTIONS
+  // MULTIPLAYER FIREBASE ACTIONS
   // ============================================================================
-  const handleCreateRoom = () => {
+  const runMultiAction = async (action: () => Promise<void>) => {
+    if (busyAction) return;
+    setBusyAction(true);
     setErrorMsg('');
-    sendWs({
-      type: 'create_room',
-      name: playerName.trim() || 'Joueur',
-      sessionId: sessionIdRef.current,
+    try {
+      await action();
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message && !err.message.startsWith('{')
+          ? err.message
+          : 'Action impossible pour le moment. Vérifiez votre connexion et réessayez.';
+      setErrorMsg(msg);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCreateRoom = () => {
+    void runMultiAction(async () => {
+      const { code, playerId } = await createTraitRoom(
+        playerName.trim() || 'Joueur',
+        sessionIdRef.current
+      );
+      usedWordsMultiRef.current.clear();
+      setMyPlayerId(playerId);
+      setActiveRoomCode(code);
     });
   };
 
@@ -447,23 +448,29 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
       setErrorMsg('Entrez un code de salon à 4 lettres.');
       return;
     }
-    setErrorMsg('');
-    sendWs({
-      type: 'join_room',
-      code: cleaned,
-      name: playerName.trim() || 'Joueur',
-      sessionId: sessionIdRef.current,
+    void runMultiAction(async () => {
+      const { code, playerId } = await joinTraitRoom(
+        cleaned,
+        playerName.trim() || 'Joueur',
+        sessionIdRef.current
+      );
+      setMyPlayerId(playerId);
+      setActiveRoomCode(code);
     });
   };
 
   const handleLeaveRoom = () => {
-    sendWs({ type: 'leave_room' });
-    activeRoomCodeRef.current = null;
+    const codeToLeave = activeRoomCode || room?.code;
+    const idToLeave = myPlayerId;
+    setActiveRoomCode(null);
     setRoom(null);
     setMyPlayerId(null);
     setMyStrokes([]);
     setStopFlashBy(null);
     setErrorMsg('');
+    if (codeToLeave && idToLeave) {
+      void leaveTraitRoom(codeToLeave, idToLeave);
+    }
   };
 
   const handleCopyCode = async (code: string) => {
@@ -476,13 +483,62 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
     }
   };
 
+  const handleStartGameMulti = () => {
+    if (!room) return;
+    void runMultiAction(async () => {
+      usedWordsMultiRef.current.clear();
+      await startTraitGame(room.code, room.players);
+    });
+  };
+
+  const handlePickDifficultyMulti = (difficulty: TraitRapideDifficulty) => {
+    if (!room) return;
+    void runMultiAction(async () => {
+      await pickTraitDifficulty(room.code, difficulty, usedWordsMultiRef.current);
+    });
+  };
+
   const handleFinishDrawingMulti = () => {
     if (!room || !myPlayerId) return;
     if (room.manualFinisherIds.includes(myPlayerId)) return;
     const expectedToken = room.manualFinisherIds.length + 1;
     playTokenLockSound(soundEnabled, expectedToken);
     triggerHapticTap();
-    sendWs({ type: 'finish_drawing', strokes: myStrokesRef.current });
+    const myCurrentName =
+      room.players.find((p) => p.id === myPlayerId)?.name || playerName.trim() || 'Joueur';
+    const totalDrawersCount = Math.max(1, room.players.length - 1);
+    void runMultiAction(async () => {
+      await finishTraitDrawing(
+        room.code,
+        room.roundNumber,
+        myPlayerId,
+        myCurrentName,
+        myStrokesRef.current,
+        totalDrawersCount
+      );
+    });
+  };
+
+  const handleGuessVerdictMulti = (found: boolean) => {
+    if (!room) return;
+    void runMultiAction(async () => {
+      await submitTraitGuessVerdict(room.code, found, room);
+    });
+  };
+
+  const handleNextRoundMulti = () => {
+    if (!room) return;
+    void runMultiAction(async () => {
+      await startNextTraitRound(room.code, room);
+    });
+  };
+
+  const handleRestartGameMulti = () => {
+    if (!room) return;
+    void runMultiAction(async () => {
+      usedWordsMultiRef.current.clear();
+      await restartTraitGame(room.code, room.players);
+    });
   };
 
   // ============================================================================
@@ -949,7 +1005,7 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* MODE A: MULTI-TELEPHONES TEMPS REEL (WEBSOCKETS + CODE 4 LETTRES)     */}
+      {/* MODE A: MULTI-TELEPHONES TEMPS REEL (FIREBASE FIRESTORE + CODE)       */}
       {/* ===================================================================== */}
       {playMode === 'multi' && (
         <>
@@ -966,8 +1022,19 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
             </div>
           )}
 
+          {/* A0. CONNECTING TO SALON */}
+          {activeRoomCode && !room && (
+            <div className="bg-white border-2 border-zinc-200 rounded-3xl p-8 text-center space-y-3">
+              <Loader2 className="w-7 h-7 text-blue-700 animate-spin mx-auto" />
+              <p className="font-display font-extrabold text-xl text-zinc-950">
+                Ouverture du salon {activeRoomCode}…
+              </p>
+              <p className="text-xs text-zinc-500">Synchronisation en direct avec les autres écrans</p>
+            </div>
+          )}
+
           {/* A1. CREATE OR JOIN SALON */}
-          {!room && (
+          {!activeRoomCode && !room && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* Left Card: Identity + Create Room */}
               <div className="bg-white border-2 border-zinc-200 rounded-3xl p-5 sm:p-6 space-y-5 flex flex-col justify-between">
@@ -997,29 +1064,50 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                   </label>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <button
                     type="button"
-                    disabled={wsStatus !== 'connected'}
+                    disabled={!multiReady || busyAction}
                     onClick={handleCreateRoom}
                     className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 min-h-[52px] rounded-2xl bg-blue-700 hover:bg-blue-800 disabled:bg-zinc-300 text-white font-bold text-sm transition-colors cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" />
+                    {busyAction ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Plus className="w-4 h-4" />
+                    )}
                     <span>Créer un salon (3 à 6 joueurs)</span>
                   </button>
 
-                  {wsStatus === 'unavailable' && (
-                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 space-y-2">
+                  {authReady && !multiReady && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-950 space-y-2.5">
                       <p className="font-semibold">
-                        Le mode multi-téléphones nécessite le serveur temps réel actif.
+                        Connectez votre compte Google pour activer les salons multi-téléphones synchronisés en direct (fonctionne sur tous vos écrans).
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => setPlayMode('local')}
-                        className="inline-flex items-center gap-1.5 font-bold text-amber-950 underline cursor-pointer"
-                      >
-                        Jouer tout de suite en mode 1 écran / Tablette →
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onGoogleLogin && (
+                          <button
+                            type="button"
+                            disabled={isLoggingIn}
+                            onClick={() => void onGoogleLogin()}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-zinc-950 font-bold text-xs transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            {isLoggingIn ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <LogIn className="w-3.5 h-3.5" />
+                            )}
+                            <span>Se connecter avec Google</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPlayMode('local')}
+                          className="inline-flex items-center gap-1 font-bold text-amber-950 underline cursor-pointer"
+                        >
+                          Ou jouer sur 1 écran / Tablette →
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1049,7 +1137,7 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                       type="text"
                       value={joinCode}
                       onChange={(e) =>
-                        setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4))
+                        setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 4))
                       }
                       maxLength={4}
                       placeholder="ABCD"
@@ -1060,10 +1148,14 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
 
                 <button
                   type="submit"
-                  disabled={wsStatus !== 'connected' || joinCode.length !== 4}
+                  disabled={!multiReady || busyAction || joinCode.length !== 4}
                   className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 min-h-[52px] rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-zinc-300 text-white font-bold text-sm transition-colors cursor-pointer"
                 >
-                  <ArrowRight className="w-4 h-4" />
+                  {busyAction ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ArrowRight className="w-4 h-4" />
+                  )}
                   <span>Rejoindre la partie</span>
                 </button>
               </form>
@@ -1174,8 +1266,8 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                 {me?.isHost ? (
                   <button
                     type="button"
-                    disabled={room.players.length < 3}
-                    onClick={() => sendWs({ type: 'start_game' })}
+                    disabled={room.players.length < 3 || busyAction}
+                    onClick={handleStartGameMulti}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-7 py-3.5 min-h-[52px] rounded-2xl bg-blue-700 hover:bg-blue-800 disabled:bg-zinc-300 text-white font-bold text-sm transition-colors cursor-pointer"
                   >
                     <Play className="w-4 h-4" />
@@ -1227,8 +1319,9 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                     <button
                       type="button"
-                      onClick={() => sendWs({ type: 'pick_difficulty', difficulty: 'easy' })}
-                      className="py-4 px-4 min-h-[60px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-display font-extrabold text-lg transition-transform active:scale-[0.98] cursor-pointer"
+                      disabled={busyAction}
+                      onClick={() => handlePickDifficultyMulti('easy')}
+                      className="py-4 px-4 min-h-[60px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-emerald-950 font-display font-extrabold text-lg transition-transform active:scale-[0.98] cursor-pointer"
                     >
                       Facile
                       <span className="block text-[11px] font-bold opacity-80">
@@ -1237,8 +1330,9 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => sendWs({ type: 'pick_difficulty', difficulty: 'hard' })}
-                      className="py-4 px-4 min-h-[60px] rounded-2xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-display font-extrabold text-lg transition-transform active:scale-[0.98] cursor-pointer"
+                      disabled={busyAction}
+                      onClick={() => handlePickDifficultyMulti('hard')}
+                      className="py-4 px-4 min-h-[60px] rounded-2xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-amber-950 font-display font-extrabold text-lg transition-transform active:scale-[0.98] cursor-pointer"
                     >
                       Difficile
                       <span className="block text-[11px] font-bold opacity-80">
@@ -1442,8 +1536,9 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <button
                             type="button"
-                            onClick={() => sendWs({ type: 'guess_verdict', found: true })}
-                            className="py-4 px-5 min-h-[58px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-display font-extrabold text-lg flex items-center justify-center gap-2 transition-all cursor-pointer"
+                            disabled={busyAction}
+                            onClick={() => handleGuessVerdictMulti(true)}
+                            className="py-4 px-5 min-h-[58px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 active:scale-[0.98] text-white font-display font-extrabold text-lg flex items-center justify-center gap-2 transition-all cursor-pointer"
                           >
                             <CheckCircle2 className="w-5 h-5" />
                             <span>Trouvé ! ({tokStyle.ptsLabel})</span>
@@ -1451,8 +1546,9 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => sendWs({ type: 'guess_verdict', found: false })}
-                            className="py-4 px-5 min-h-[58px] rounded-2xl bg-amber-100 hover:bg-amber-200 border-2 border-amber-300 text-amber-950 font-display font-extrabold text-base flex items-center justify-center gap-2 transition-all cursor-pointer"
+                            disabled={busyAction}
+                            onClick={() => handleGuessVerdictMulti(false)}
+                            className="py-4 px-5 min-h-[58px] rounded-2xl bg-amber-100 hover:bg-amber-200 disabled:opacity-60 border-2 border-amber-300 text-amber-950 font-display font-extrabold text-base flex items-center justify-center gap-2 transition-all cursor-pointer"
                           >
                             <XCircle className="w-5 h-5" />
                             <span>
@@ -1513,18 +1609,19 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                   </p>
                 )}
 
-                {me?.isHost || isGuesser ? (
+                {me?.isHost ? (
                   <button
                     type="button"
-                    onClick={() => sendWs({ type: 'next_round' })}
-                    className="inline-flex items-center justify-center gap-2 px-7 py-3.5 min-h-[52px] rounded-2xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm transition-colors cursor-pointer"
+                    disabled={busyAction}
+                    onClick={handleNextRoundMulti}
+                    className="inline-flex items-center justify-center gap-2 px-7 py-3.5 min-h-[52px] rounded-2xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white font-bold text-sm transition-colors cursor-pointer"
                   >
                     <span>Manche suivante</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 ) : (
                   <p className="text-xs font-semibold text-zinc-500">
-                    En attente de l’hôte ou du Devineur pour lancer la manche suivante…
+                    En attente de l’hôte pour lancer la manche suivante…
                   </p>
                 )}
               </div>
@@ -1539,7 +1636,7 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
             renderPodium(
               room.players,
               room.gameOverReason,
-              () => sendWs({ type: 'restart_game' }),
+              handleRestartGameMulti,
               Boolean(me?.isHost)
             )}
         </>

@@ -5,6 +5,7 @@ import {
   KeyRound,
   Lock,
   Minus,
+  Pencil,
   Plus,
   RotateCcw,
   ShieldCheck,
@@ -29,7 +30,8 @@ interface ArtistsViewProps {
     name: string,
     age: number,
     color: ArtistColorKey,
-    access?: { pin?: string; password?: string }
+    access?: { pin?: string; password?: string },
+    role?: 'child' | 'parent'
   ) => void;
   onRemoveArtist: (id: string) => void;
   onResetScores: () => void;
@@ -61,6 +63,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   // New player form state
   const [newName, setNewName] = useState('');
   const [newAge, setNewAge] = useState(11);
+  const [newRole, setNewRole] = useState<'child' | 'parent'>('child');
   const [newColor, setNewColor] = useState<ArtistColorKey>('amber');
   const [newAccessMode, setNewAccessMode] = useState<ChildAccessMode>('free');
   const [newAccessSecret, setNewAccessSecret] = useState('');
@@ -145,9 +148,10 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
       access = { password: cleanPwd };
     }
 
-    onAddArtist(cleaned, Math.min(99, Math.max(5, newAge)), newColor, access);
+    onAddArtist(cleaned, Math.min(99, Math.max(4, Math.round(newAge) || 10)), newColor, access, newRole);
     setNewName('');
     setNewAge(10);
+    setNewRole('child');
     setNewAccessMode('free');
     setNewAccessSecret('');
     const nextColor = COLOR_KEYS[(artists.length + 1) % COLOR_KEYS.length];
@@ -381,14 +385,14 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           </div>
         </section>
       ) : (
-        <section className="bg-zinc-50 border border-zinc-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+        <section className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <Lock className="w-5 h-5 text-zinc-500 mt-0.5 shrink-0" />
+            <Lock className="w-5 h-5 text-amber-700 mt-0.5 shrink-0" />
             <div className="space-y-0.5">
-              <p className="text-sm font-bold text-zinc-900">Mode enfant actif</p>
-              <p className="text-xs text-zinc-600">
-                La modification des profils, des codes PIN/mots de passe et l’ajout de joueurs sont
-                réservés à l’espace Parent.
+              <p className="text-sm font-bold text-zinc-950">Mode enfant actif — édition verrouillée</p>
+              <p className="text-xs text-zinc-700">
+                Passez sur le profil <strong>Papa</strong> ou <strong>Maman</strong> pour modifier les
+                prénoms, âges, rôles, codes d’accès ou ajouter un joueur.
               </p>
             </div>
           </div>
@@ -398,7 +402,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
             className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-white bg-zinc-900 hover:bg-zinc-800 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ShieldCheck className="w-4 h-4" />
-            Passer en mode Parent
+            Passer sur Papa / Maman
           </button>
         </section>
       )}
@@ -434,26 +438,33 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                   </div>
                   <div className="flex-1 min-w-0">
                     {isParent ? (
-                      <>
+                      <div className="space-y-1">
                         <label htmlFor={`name-${artist.id}`} className="sr-only">
                           Prénom de l’artiste
                         </label>
-                        <input
-                          id={`name-${artist.id}`}
-                          type="text"
-                          value={artist.name}
-                          onChange={(e) => onUpdateArtist(artist.id, { name: e.target.value })}
-                          className="w-full font-display font-bold text-xl text-zinc-950 bg-transparent border-b border-transparent hover:border-zinc-300 focus:border-blue-700 focus:outline-none pb-0.5"
-                          placeholder="Prénom"
-                        />
-                      </>
+                        <div className="relative flex items-center">
+                          <input
+                            id={`name-${artist.id}`}
+                            type="text"
+                            value={artist.name}
+                            onChange={(e) => onUpdateArtist(artist.id, { name: e.target.value })}
+                            className="w-full font-display font-bold text-lg sm:text-xl text-zinc-950 bg-zinc-50 border border-zinc-300 hover:border-zinc-400 focus:bg-white focus:border-blue-700 focus:ring-2 focus:ring-blue-700/20 focus:outline-none rounded-lg pl-2.5 pr-8 py-1"
+                            placeholder="Prénom"
+                          />
+                          <Pencil
+                            className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 pointer-events-none"
+                            aria-hidden="true"
+                          />
+                        </div>
+                      </div>
                     ) : (
                       <p className="font-display font-bold text-xl text-zinc-950 truncate">
                         {artist.name}
                       </p>
                     )}
-                    <p className="text-xs text-zinc-500 mt-0.5">
-                      {artist.age} ans · {tierMeta.label} ({tierMeta.rangeLabel})
+                    <p className="text-xs text-zinc-500 mt-1">
+                      {artist.age} ans · {artist.role === 'parent' ? 'Parent' : 'Enfant / Joueur'} ·{' '}
+                      {tierMeta.label} ({tierMeta.rangeLabel})
                     </p>
                   </div>
                 </div>
@@ -486,25 +497,43 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                 )}
               </div>
 
-              {/* Exact Age Stepper + Slider (Parent only) */}
+              {/* Exact Age Input + Stepper + Full 4-99 Slider + Role Toggle (Parent only) */}
               {isParent && (
-                <div className="space-y-2.5 pt-3 border-t border-zinc-100">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-zinc-700">Âge exact</span>
-                    <div className="flex items-center gap-2">
+                <div className="space-y-3 pt-3 border-t border-zinc-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor={`age-${artist.id}`} className="text-xs font-semibold text-zinc-700">
+                      Âge exact
+                    </label>
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() =>
-                          onUpdateArtist(artist.id, { age: Math.max(5, artist.age - 1) })
+                          onUpdateArtist(artist.id, { age: Math.max(4, artist.age - 1) })
                         }
                         aria-label="Diminuer l'âge"
                         className="w-10 h-10 sm:w-8 sm:h-8 rounded-lg bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center text-zinc-800 cursor-pointer"
                       >
                         <Minus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                       </button>
-                      <span className="font-mono font-bold text-lg text-zinc-950 w-16 text-center tabular-nums">
-                        {artist.age} ans
-                      </span>
+                      <div className="inline-flex items-center gap-1 bg-zinc-50 border border-zinc-300 rounded-lg px-2 py-1 focus-within:ring-2 focus-within:ring-blue-700 focus-within:bg-white">
+                        <input
+                          id={`age-${artist.id}`}
+                          type="number"
+                          min={4}
+                          max={99}
+                          value={artist.age}
+                          onChange={(e) => {
+                            const raw = parseInt(e.target.value, 10);
+                            if (Number.isFinite(raw)) {
+                              onUpdateArtist(artist.id, {
+                                age: Math.min(99, Math.max(4, raw)),
+                              });
+                            }
+                          }}
+                          className="w-11 font-mono font-bold text-base text-zinc-950 text-center tabular-nums bg-transparent focus:outline-none"
+                        />
+                        <span className="text-xs font-medium text-zinc-500">ans</span>
+                      </div>
                       <button
                         type="button"
                         onClick={() =>
@@ -520,13 +549,41 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
 
                   <input
                     type="range"
-                    min={5}
-                    max={25}
-                    value={Math.min(25, artist.age)}
+                    min={4}
+                    max={99}
+                    value={Math.min(99, Math.max(4, artist.age))}
                     onChange={(e) => onUpdateArtist(artist.id, { age: Number(e.target.value) })}
                     aria-label={`Curseur d'âge pour ${artist.name}`}
                     className="w-full accent-blue-700 cursor-pointer"
                   />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="text-xs font-semibold text-zinc-700">Rôle du profil</span>
+                    <div className="inline-flex bg-zinc-100 rounded-lg p-0.5 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateArtist(artist.id, { role: 'child' })}
+                        className={`px-2.5 py-1.5 min-h-[34px] rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                          (artist.role ?? 'child') === 'child'
+                            ? 'bg-white text-zinc-950 shadow-xs'
+                            : 'text-zinc-600 hover:text-zinc-950'
+                        }`}
+                      >
+                        Enfant / Joueur
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateArtist(artist.id, { role: 'parent' })}
+                        className={`px-2.5 py-1.5 min-h-[34px] rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                          artist.role === 'parent'
+                            ? 'bg-zinc-900 text-white shadow-xs'
+                            : 'text-zinc-600 hover:text-zinc-950'
+                        }`}
+                      >
+                        Parent
+                      </button>
+                    </div>
+                  </div>
 
                   <p className="text-xs text-zinc-600 leading-relaxed">{tierMeta.summary}</p>
                 </div>
@@ -711,12 +768,46 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                   <input
                     id="new-artist-age"
                     type="number"
-                    min={5}
+                    min={4}
                     max={99}
                     value={newAge}
                     onChange={(e) => setNewAge(Number(e.target.value))}
                     className="w-full px-3 py-2.5 text-base sm:text-sm font-mono tabular-nums bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700"
                   />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-zinc-600">Type de profil</span>
+                <div className="inline-flex bg-white border border-zinc-200 rounded-lg p-0.5 gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewRole('child');
+                      if (newAge >= 18) setNewAge(10);
+                    }}
+                    className={`px-2.5 py-1.5 min-h-[34px] rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                      newRole === 'child'
+                        ? 'bg-zinc-900 text-white'
+                        : 'text-zinc-600 hover:text-zinc-950'
+                    }`}
+                  >
+                    Enfant / Joueur
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewRole('parent');
+                      if (newAge < 18) setNewAge(38);
+                    }}
+                    className={`px-2.5 py-1.5 min-h-[34px] rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                      newRole === 'parent'
+                        ? 'bg-zinc-900 text-white'
+                        : 'text-zinc-600 hover:text-zinc-950'
+                    }`}
+                  >
+                    Parent
+                  </button>
                 </div>
               </div>
 

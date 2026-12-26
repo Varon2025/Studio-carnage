@@ -337,8 +337,14 @@ export async function generateAiIdeasWithGemini(
   });
 }
 
+export interface WordEntryInput {
+  word?: unknown;
+  categoryLabel?: unknown;
+}
+
 export interface DrawingTipsRequestInput {
   words?: unknown;
+  wordEntries?: unknown;
   subjectTitle?: unknown;
   ages?: unknown;
   artistName?: unknown;
@@ -349,6 +355,42 @@ export interface DrawingTipsPayload {
   steps: [string, string, string];
   funnyDetails: string[];
   carnageBoost: string;
+}
+
+function normalizeWordEntries(
+  rawEntries: unknown,
+  rawWords: unknown
+): { word: string; categoryLabel?: string }[] {
+  if (Array.isArray(rawEntries)) {
+    const fromEntries: { word: string; categoryLabel?: string }[] = [];
+    for (const entry of rawEntries) {
+      if (!entry || typeof entry !== 'object') continue;
+      const obj = entry as WordEntryInput;
+      const word = typeof obj.word === 'string' ? obj.word.trim().slice(0, 60) : '';
+      if (!word) continue;
+      const categoryLabel =
+        typeof obj.categoryLabel === 'string' && obj.categoryLabel.trim().length > 0
+          ? obj.categoryLabel.trim().slice(0, 60)
+          : undefined;
+      fromEntries.push(categoryLabel ? { word, categoryLabel } : { word });
+      if (fromEntries.length >= 6) break;
+    }
+    if (fromEntries.length > 0) return fromEntries;
+  }
+
+  if (!Array.isArray(rawWords)) return [];
+  const fallback: { word: string; categoryLabel?: string }[] = [];
+  for (const w of rawWords) {
+    const word = typeof w === 'string' ? w.trim().slice(0, 60) : '';
+    if (!word) continue;
+    fallback.push({ word });
+    if (fallback.length >= 6) break;
+  }
+  return fallback;
+}
+
+function formatWordEntryForPrompt(entry: { word: string; categoryLabel?: string }): string {
+  return entry.categoryLabel ? `« ${entry.word} » (catégorie : ${entry.categoryLabel})` : `« ${entry.word} »`;
 }
 
 export async function generateDrawingTipsWithGemini(
@@ -368,20 +410,15 @@ export async function generateDrawingTipsWithGemini(
   const youngest = Math.min(...ages);
   const oldest = Math.max(...ages);
 
-  const cleanWords = Array.isArray(input.words)
-    ? input.words
-        .map((w) => (typeof w === 'string' ? w.trim().slice(0, 60) : ''))
-        .filter((w) => w.length > 0)
-        .slice(0, 6)
-    : [];
+  const wordEntries = normalizeWordEntries(input.wordEntries, input.words);
 
   const cleanTitle =
-    typeof input.subjectTitle === 'string' ? input.subjectTitle.trim().slice(0, 160) : '';
+    typeof input.subjectTitle === 'string' ? input.subjectTitle.trim().slice(0, 180) : '';
 
   const artistName =
     typeof input.artistName === 'string' ? input.artistName.trim().slice(0, 40) : '';
 
-  if (cleanWords.length === 0 && !cleanTitle) {
+  if (wordEntries.length === 0 && !cleanTitle) {
     throw Object.assign(new Error('Aucun mot ou sujet fourni pour les conseils dessin.'), {
       statusCode: 400,
     });
@@ -392,30 +429,40 @@ export async function generateDrawingTipsWithGemini(
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 
+  const hasCategories = wordEntries.some((e) => Boolean(e.categoryLabel));
   const subjectDesc =
-    cleanWords.length > 0
-      ? `Mots tirés à combiner dans un seul dessin : ${cleanWords.join(' + ')}`
-      : `Sujet de dessin choisi : « ${cleanTitle} »`;
+    wordEntries.length > 0 && cleanTitle
+      ? `Sujet choisi : « ${cleanTitle} »\nMots utilisés avec leurs catégories exactes : ${wordEntries.map(formatWordEntryForPrompt).join(' + ')}`
+      : wordEntries.length > 0
+        ? `Mots tirés à combiner dans un seul dessin : ${wordEntries.map(formatWordEntryForPrompt).join(' + ')}`
+        : `Sujet de dessin choisi : « ${cleanTitle} »`;
+
+  const disambiguationRule = hasCategories
+    ? `RÈGLE ESSENTIELLE DE SENS : respecte impérativement le sens correspondant à la catégorie indiquée entre parenthèses pour chaque mot (par exemple « Avocat » dans Personnages & Métiers = l’avocat au tribunal en robe noire, PAS le fruit/légume ; « Souris » dans Maison / Objets = la souris d’ordinateur, PAS l’animal), sauf si tu glisses en bonus un petit jeu de mots visuel assumé en plus du vrai sens.`
+    : '';
 
   const userPrompt = [
     artistName
       ? `L’enfant (${artistName}, ${ages.join(' / ')} ans) demande un petit coup de pouce pour démarrer son dessin.`
       : `Un jeune dessinateur (${youngest === oldest ? `${youngest} ans` : `${youngest} à ${oldest} ans`}) demande un petit coup de pouce pour démarrer son dessin.`,
     subjectDesc,
+    disambiguationRule,
     `Propose en français simple, vivant et encourageant :`,
-    `- sceneIdea : 1 idée de mise en scène drôle et très visuelle pour relier tous les éléments sur la feuille (1 à 2 phrases courtes).`,
+    `- sceneIdea : 1 idée de mise en scène drôle, cohérente et très visuelle pour relier tous les éléments sur la feuille (1 à 2 phrases courtes).`,
     `- step1 : Étape 1 très simple pour démarrer (quelles formes basiques tracer au centre de la feuille).`,
     `- step2 : Étape 2 pour ajouter l’action, les autres mots et des expressions exagérées.`,
     `- step3 : Étape 3 pour le décor, le mouvement (traits de vitesse, onomatopées, bulle BD) ou les couleurs.`,
     `- funnyDetails : 3 petits détails rigolos ou clins d’œil faciles à ajouter au choix (courts, 1 petite phrase chacun).`,
     `- carnageBoost : 1 conseil décomplexé « zéro gomme » pour oser et s’amuser même si le trait part de travers.`,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const interaction = await ai.interactions.create({
     model: 'gemini-helium',
     input: userPrompt,
     system_instruction:
-      'Tu es un coach de dessin bienveillant, fun et créatif pour enfants et ados (esprit Atelier Carnage / zéro pression). Tu donnes des pistes concrètes, visuelles et faciles à dessiner au crayon ou feutre, jamais trop longues ni scolaires. Réponds uniquement en français.',
+      'Tu es un coach de dessin bienveillant, fun et créatif pour enfants et ados (esprit Atelier Carnage / zéro pression). Tu respectes toujours le sens exact lié à la catégorie de chaque mot (ne confonds jamais un métier avec un aliment ou un objet homonyme, sauf clin d’œil humoristique explicite). Tu donnes des pistes concrètes, visuelles et faciles à dessiner au crayon ou feutre, jamais trop longues ni scolaires. Réponds uniquement en français.',
     generation_config: {
       thinking_level: 'minimal',
     },
@@ -504,4 +551,618 @@ export async function generateDrawingTipsWithGemini(
     ).trim(),
   };
 }
+
+export type ServerChallengeCategory = 'geste' | 'matiere' | 'secret' | 'style';
+export type ServerChallengeIntensity = 'cool' | 'pimente' | 'carnage';
+
+export interface AiChallengesRequestInput {
+  ages?: unknown;
+  category?: unknown;
+  intensity?: unknown;
+  themeHint?: unknown;
+  count?: unknown;
+  existingTitles?: unknown;
+}
+
+export interface GeneratedChallengePayload {
+  id: string;
+  title: string;
+  detail: string;
+  category: ServerChallengeCategory;
+  intensity: ServerChallengeIntensity;
+  minAge: number;
+  maxAge: number;
+  tiers: ('6-9' | '10-12' | '13-15' | '16+')[];
+}
+
+const VALID_CHALLENGE_CATEGORIES: ServerChallengeCategory[] = [
+  'geste',
+  'matiere',
+  'secret',
+  'style',
+];
+const VALID_CHALLENGE_CATEGORY_SET = new Set<string>(VALID_CHALLENGE_CATEGORIES);
+
+const VALID_CHALLENGE_INTENSITIES: ServerChallengeIntensity[] = ['cool', 'pimente', 'carnage'];
+const VALID_CHALLENGE_INTENSITY_SET = new Set<string>(VALID_CHALLENGE_INTENSITIES);
+
+const CHALLENGE_CATEGORY_HINTS: Record<ServerChallengeCategory, string> = {
+  geste: 'contrainte de geste ou de main (main faible, sans lever le stylo, trait continu, yeux fermés, etc.)',
+  matiere: 'contrainte de couleur, d’outil ou de matière (2 couleurs max, pointillisme, hachures, stylo bille, etc.)',
+  secret: 'élément caché, clin d’œil secret ou détail rigolo à glisser dans le dessin',
+  style: 'style graphique ou cadrage (manga, pixel art, gros plan, silhouette, BD muette, etc.)',
+};
+
+export async function generateAiChallengesWithGemini(
+  input: AiChallengesRequestInput
+): Promise<GeneratedChallengePayload[]> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw Object.assign(
+      new Error(
+        'Clé API Gemini absente côté serveur (variable GEMINI_API_KEY non configurée).'
+      ),
+      { statusCode: 503 }
+    );
+  }
+
+  const ages = normalizeAges(input.ages);
+  const youngest = Math.min(...ages);
+  const oldest = Math.max(...ages);
+
+  const requestedCategory =
+    typeof input.category === 'string' && VALID_CHALLENGE_CATEGORY_SET.has(input.category)
+      ? (input.category as ServerChallengeCategory)
+      : 'all';
+
+  const requestedIntensity =
+    typeof input.intensity === 'string' && VALID_CHALLENGE_INTENSITY_SET.has(input.intensity)
+      ? (input.intensity as ServerChallengeIntensity)
+      : 'all';
+
+  const themeHint =
+    typeof input.themeHint === 'string' ? input.themeHint.trim().slice(0, 120) : '';
+
+  const countRaw = Number(input.count);
+  const count = Number.isFinite(countRaw) ? Math.min(6, Math.max(1, Math.round(countRaw))) : 4;
+
+  const existingTitles = Array.isArray(input.existingTitles)
+    ? input.existingTitles
+        .map((t) => (typeof t === 'string' ? t.trim().slice(0, 80) : ''))
+        .filter((t) => t.length > 0)
+        .slice(0, 45)
+    : [];
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const userPrompt = [
+    `Invente exactement ${count} nouveaux défis / contraintes de dessin rigolos et créatifs pour un concours de dessin familial sur papier (Atelier Carnage), en français.`,
+    `Âges des joueurs : ${ages.join(' ans, ')} ans (adaptés dès ${Math.max(6, Math.min(10, youngest))} ans jusqu’aux adultes, 100 % faisables avec du papier et des crayons/feutres normaux).`,
+    requestedCategory === 'all'
+      ? `Varie les 4 catégories : geste (${CHALLENGE_CATEGORY_HINTS.geste}), matiere (${CHALLENGE_CATEGORY_HINTS.matiere}), secret (${CHALLENGE_CATEGORY_HINTS.secret}), style (${CHALLENGE_CATEGORY_HINTS.style}).`
+      : `Tous les défis doivent appartenir à la catégorie « ${requestedCategory} » : ${CHALLENGE_CATEGORY_HINTS[requestedCategory]}.`,
+    requestedIntensity === 'all'
+      ? `Varie les intensités entre cool (facile et fun), pimente (malin et drôle) et carnage (fou rire garanti).`
+      : `Tous les défis doivent avoir l’intensité « ${requestedIntensity} ».`,
+    themeHint ? `Envie ou thème demandé par la famille : « ${themeHint} ».` : '',
+    existingTitles.length > 0
+      ? `Ne répète PAS ces titres déjà présents dans la base : ${existingTitles.join(', ')}.`
+      : '',
+    `Pour chaque défi, renvoie :`,
+    `- title : titre court et percutant (3 à 6 mots max).`,
+    `- detail : consigne concrète, claire et amusante (1 à 2 phrases courtes).`,
+    `- category : geste, matiere, secret ou style.`,
+    `- intensity : cool, pimente ou carnage.`,
+    `- minAge : âge minimum recommandé entre 6 et 13.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    input: userPrompt,
+    system_instruction:
+      'Tu es l’animateur créatif d’Atelier Carnage. Tu crées des défis de dessin drôles, originaux, immédiatement compréhensibles et jouables sur papier par des enfants et leurs parents. Réponds uniquement en français.',
+    generation_config: {
+      thinking_level: 'minimal',
+    },
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          challenges: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                detail: { type: 'string' },
+                category: {
+                  type: 'string',
+                  enum: VALID_CHALLENGE_CATEGORIES,
+                },
+                intensity: {
+                  type: 'string',
+                  enum: VALID_CHALLENGE_INTENSITIES,
+                },
+                minAge: { type: 'integer' },
+              },
+              required: ['title', 'detail', 'category', 'intensity', 'minAge'],
+            },
+          },
+        },
+        required: ['challenges'],
+      },
+    },
+  });
+
+  const rawText = interaction.output_text?.trim();
+  if (!rawText) {
+    throw Object.assign(new Error('Gemini n’a renvoyé aucun défi. Réessayez.'), {
+      statusCode: 502,
+    });
+  }
+
+  let parsed: {
+    challenges?: {
+      title?: string;
+      detail?: string;
+      category?: string;
+      intensity?: string;
+      minAge?: number;
+    }[];
+  };
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw Object.assign(new Error('Réponse IA illisible. Réessayez dans un instant.'), {
+      statusCode: 502,
+    });
+  }
+
+  const list = Array.isArray(parsed.challenges) ? parsed.challenges : [];
+  if (list.length === 0) {
+    throw Object.assign(new Error('Aucun défi généré par Gemini. Réessayez.'), {
+      statusCode: 502,
+    });
+  }
+
+  const stamp = Date.now();
+  return list.slice(0, count).map((item, idx) => {
+    const resolvedCategory: ServerChallengeCategory =
+      requestedCategory !== 'all'
+        ? requestedCategory
+        : typeof item.category === 'string' && VALID_CHALLENGE_CATEGORY_SET.has(item.category)
+          ? (item.category as ServerChallengeCategory)
+          : 'secret';
+
+    const resolvedIntensity: ServerChallengeIntensity =
+      requestedIntensity !== 'all'
+        ? requestedIntensity
+        : typeof item.intensity === 'string' && VALID_CHALLENGE_INTENSITY_SET.has(item.intensity)
+          ? (item.intensity as ServerChallengeIntensity)
+          : 'pimente';
+
+    const rawMinAge = Number(item.minAge);
+    const minAge = Number.isFinite(rawMinAge)
+      ? Math.min(13, Math.max(6, Math.round(rawMinAge)))
+      : Math.min(10, Math.max(6, youngest));
+    const maxAge = Math.max(99, oldest);
+
+    return {
+      id: `ai-challenge-${stamp}-${idx}`,
+      title: String(item.title || 'Défi surprise Gemini').trim().slice(0, 80),
+      detail: String(
+        item.detail || 'Ajoute un détail complètement inattendu dans un coin du dessin !'
+      )
+        .trim()
+        .slice(0, 260),
+      category: resolvedCategory,
+      intensity: resolvedIntensity,
+      minAge,
+      maxAge,
+      tiers: computeTiers(minAge, maxAge),
+    };
+  });
+}
+
+export interface AiMashupRequestInput {
+  words?: unknown;
+  wordEntries?: unknown;
+  ages?: unknown;
+  count?: unknown;
+}
+
+export async function generateMashupScenariosWithGemini(
+  input: AiMashupRequestInput
+): Promise<GeneratedPromptPayload[]> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw Object.assign(
+      new Error(
+        'Clé API Gemini absente côté serveur (variable GEMINI_API_KEY non configurée).'
+      ),
+      { statusCode: 503 }
+    );
+  }
+
+  const ages = normalizeAges(input.ages);
+  const youngest = Math.min(...ages);
+  const oldest = Math.max(...ages);
+  const wordEntries = normalizeWordEntries(input.wordEntries, input.words);
+  const countRaw = Number(input.count);
+  const count = Number.isFinite(countRaw) ? Math.min(3, Math.max(1, Math.round(countRaw))) : 3;
+
+  if (wordEntries.length === 0) {
+    throw Object.assign(new Error('Aucun mot fourni pour créer les scénarios mashup.'), {
+      statusCode: 400,
+    });
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const hasCategories = wordEntries.some((e) => Boolean(e.categoryLabel));
+  const formattedWords = wordEntries.map(formatWordEntryForPrompt).join(' + ');
+
+  const userPrompt = [
+    `Transforme ces mots en exactement ${count} scénarios de dessin en famille, chacun racontant une VRAIE histoire crédible, cohérente, drôle et très visuelle à dessiner.`,
+    `Mots imposés à réunir dans CHAQUE scénario : ${formattedWords}.`,
+    `Âges des dessinateurs : ${ages.join(' ans, ')} ans (100 % adapté aux enfants, ados et parents).`,
+    hasCategories
+      ? `RÈGLE ESSENTIELLE DE SENS : respecte impérativement le sens de la catégorie entre parenthèses pour chaque mot (ex. « Avocat » dans Personnages & Métiers = l’avocat en robe au tribunal, PAS le fruit/légume, sauf si c’est un jeu de mots assumé en bonus).`
+      : '',
+    `Ne fais PAS un collage absurde sans logique : trouve une vraie raison narrative crédible (situation du quotidien, mission, enquête, aventure, accident drôle, couverture de BD ou affiche de film) qui explique POURQUOI tous ces éléments se retrouvent ensemble dans la même scène !`,
+    `Varie les 3 angles :`,
+    `- Scénario 1 : une scène d’action ou de vie quotidienne drôle et super vivante (mode delire ou detournement).`,
+    `- Scénario 2 : une aventure, mission secrète ou rencontre pleine de caractère (mode detournement).`,
+    `- Scénario 3 : une scène façon affiche de film, une de journal ou couverture de BD (mode bd).`,
+    `Pour chaque scénario, renvoie :`,
+    `- title : titre percutant qui résume l’histoire en 1 phrase courte.`,
+    `- spark : la mini-histoire et la mise en scène concrète à dessiner (2 phrases courtes et très visuelles reliant TOUS les mots de façon logique).`,
+    `- carnageTip : 1 astuce dessin amusante « zéro gomme » pour donner vie à la scène.`,
+    `- mode : delire, detournement ou bd.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    input: userPrompt,
+    system_instruction:
+      'Tu es scénariste de bande dessinée familiale pour Atelier Carnage. À partir de quelques mots imposés, tu inventes des histoires courtes, cohérentes, crédibles, drôles et faciles à mettre en scène en un seul dessin. Tu respectes toujours le sens exact de la catégorie de chaque mot. Réponds uniquement en français.',
+    generation_config: {
+      thinking_level: 'minimal',
+    },
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          scenarios: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                spark: { type: 'string' },
+                carnageTip: { type: 'string' },
+                mode: {
+                  type: 'string',
+                  enum: ['delire', 'detournement', 'bd'],
+                },
+              },
+              required: ['title', 'spark', 'carnageTip', 'mode'],
+            },
+          },
+        },
+        required: ['scenarios'],
+      },
+    },
+  });
+
+  const rawText = interaction.output_text?.trim();
+  if (!rawText) {
+    throw Object.assign(new Error('Gemini n’a renvoyé aucun scénario. Réessayez.'), {
+      statusCode: 502,
+    });
+  }
+
+  let parsed: {
+    scenarios?: {
+      title?: string;
+      spark?: string;
+      carnageTip?: string;
+      mode?: string;
+    }[];
+  };
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw Object.assign(new Error('Réponse IA illisible. Réessayez dans un instant.'), {
+      statusCode: 502,
+    });
+  }
+
+  const list = Array.isArray(parsed.scenarios) ? parsed.scenarios : [];
+  if (list.length === 0) {
+    throw Object.assign(new Error('Aucun scénario généré par Gemini. Réessayez.'), {
+      statusCode: 502,
+    });
+  }
+
+  const stamp = Date.now();
+  const tiers = computeTiers(youngest, oldest);
+  const plainWords = wordEntries.map((e) => e.word);
+
+  return list.slice(0, count).map((item, idx) => {
+    const resolvedMode: Exclude<ServerCarnageMode, 'all'> =
+      item.mode === 'delire' || item.mode === 'detournement' || item.mode === 'bd'
+        ? item.mode
+        : idx === 2
+          ? 'bd'
+          : 'detournement';
+
+    return {
+      id: `gemini-mashup-${stamp}-${idx}`,
+      title: String(item.title || plainWords.join(' + ')).trim(),
+      spark: String(
+        item.spark || `Mets en scène ${plainWords.join(', ')} dans une histoire pleine d’action !`
+      ).trim(),
+      carnageTip: String(
+        item.carnageTip || 'Exagère les expressions et ajoute une bulle rigolote pour raconter la scène.'
+      ).trim(),
+      mode: resolvedMode,
+      minAge: youngest,
+      maxAge: oldest,
+      tiers,
+      isMashup: true,
+      isAiGenerated: true,
+    };
+  });
+}
+
+export interface PhotoAwardInputItem {
+  photoId?: unknown;
+  artistName?: unknown;
+  artistAge?: unknown;
+  caption?: unknown;
+  dataUrl?: unknown;
+}
+
+export interface AiPhotoAwardsRequestInput {
+  subjectTitle?: unknown;
+  graphicStyleTitle?: unknown;
+  photos?: unknown;
+}
+
+export interface GeneratedPhotoAwardPayload {
+  photoId: string;
+  artistName: string;
+  trophyTitle: string;
+  compliment: string;
+  spottedDetail: string;
+}
+
+function parseImageDataUrl(raw: string): { mimeType: string; base64Data: string } | null {
+  const match = raw.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  const rawMime = match[1].toLowerCase();
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const base64Data = match[2].replace(/\s+/g, '');
+  if (base64Data.length < 32) return null;
+  return { mimeType, base64Data };
+}
+
+export async function generatePhotoAwardsWithGemini(
+  input: AiPhotoAwardsRequestInput
+): Promise<GeneratedPhotoAwardPayload[]> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw Object.assign(
+      new Error(
+        'Clé API Gemini absente côté serveur (variable GEMINI_API_KEY non configurée).'
+      ),
+      { statusCode: 503 }
+    );
+  }
+
+  const subjectTitle =
+    typeof input.subjectTitle === 'string' && input.subjectTitle.trim()
+      ? input.subjectTitle.trim().slice(0, 160)
+      : 'Dessin libre en famille';
+
+  const graphicStyleTitle =
+    typeof input.graphicStyleTitle === 'string' && input.graphicStyleTitle.trim()
+      ? input.graphicStyleTitle.trim().slice(0, 100)
+      : '';
+
+  const rawPhotos = Array.isArray(input.photos) ? (input.photos as PhotoAwardInputItem[]) : [];
+  const validPhotos: {
+    photoId: string;
+    artistName: string;
+    artistAge?: number;
+    caption: string;
+    mimeType: string;
+    base64Data: string;
+  }[] = [];
+
+  for (let i = 0; i < rawPhotos.length && validPhotos.length < 6; i++) {
+    const item = rawPhotos[i];
+    if (!item || typeof item !== 'object') continue;
+    const rawUrl = typeof item.dataUrl === 'string' ? item.dataUrl.trim() : '';
+    const parsed = parseImageDataUrl(rawUrl);
+    if (!parsed) continue;
+    const photoId =
+      typeof item.photoId === 'string' && item.photoId.trim()
+        ? item.photoId.trim().slice(0, 80)
+        : `photo-${i + 1}`;
+    const artistName =
+      typeof item.artistName === 'string' && item.artistName.trim()
+        ? item.artistName.trim().slice(0, 60)
+        : `Artiste ${i + 1}`;
+    const ageNum = Number(item.artistAge);
+    const artistAge =
+      Number.isFinite(ageNum) && ageNum >= 3 && ageNum <= 110 ? Math.round(ageNum) : undefined;
+    const caption =
+      typeof item.caption === 'string' && item.caption.trim()
+        ? item.caption.trim().slice(0, 100)
+        : artistName;
+    validPhotos.push({
+      photoId,
+      artistName,
+      artistAge,
+      caption,
+      mimeType: parsed.mimeType,
+      base64Data: parsed.base64Data,
+    });
+  }
+
+  if (validPhotos.length === 0) {
+    throw Object.assign(
+      new Error(
+        'Ajoutez au moins une photo de dessin valide pour recevoir les prix rigolos de Gemini.'
+      ),
+      { statusCode: 400 }
+    );
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const manifestLines = validPhotos.map((p, idx) => {
+    const ageSuffix = p.artistAge ? ` (${p.artistAge} ans)` : '';
+    return `Dessin n°${idx + 1} -> photoId: "${p.photoId}", artiste: "${p.artistName}"${ageSuffix}, légende: "${p.caption}"`;
+  });
+
+  const promptText = [
+    `Tu es le jury officiel le plus enthousiaste, drôle et bienveillant d’Atelier Carnage (concours de dessin en famille).`,
+    `Sujet de la manche : « ${subjectTitle} ».`,
+    graphicStyleTitle ? `Style graphique choisi : « ${graphicStyleTitle} ».` : '',
+    `Voici les ${validPhotos.length} dessin(s) dans l’ordre exact des images jointes :`,
+    ...manifestLines,
+    ``,
+    `RÈGLES D’OR :`,
+    `- Décerne EXACTEMENT 1 prix rigolo unique, original et positif à CHAQUE dessin (il n’y a JAMAIS de perdant ni de classement !).`,
+    `- Regarde VRAIMENT chaque image : repère un détail précis et amusant réellement visible sur le dessin (expression, accessoire, couleur, trait, mise en scène, détail rigolo) et cite-le.`,
+    `- Invente des intitulés de trophées hilarants et variés (ex. « Prix du Regard le Plus Épique », « Médaille d’Or du Détail Qui Tue », « Trophée de la Pose Héroïque », « Prix Spécial du Trait Supersonique »…).`,
+    `- Conserve EXACTEMENT le photoId et l’artistName correspondants pour chaque dessin.`,
+    `- Réponds uniquement en français, avec chaleur, humour familial et enthousiasme.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const multimodalInput: Array<
+    { type: 'image'; mime_type: string; data: string } | { type: 'text'; text: string }
+  > = [
+    ...validPhotos.map((p) => ({
+      type: 'image' as const,
+      mime_type: p.mimeType,
+      data: p.base64Data,
+    })),
+    { type: 'text' as const, text: promptText },
+  ];
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    input: multimodalInput,
+    system_instruction:
+      'Tu es un jury de dessin familial super drôle, chaleureux et observateur. Tu trouves toujours un vrai détail visuel rigolo sur chaque dessin et tu attribues un trophée unique, positif et mémorable à chaque participant, sans jamais critiquer ni désigner de perdant. Réponds uniquement en français.',
+    generation_config: {
+      thinking_level: 'minimal',
+    },
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          awards: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                photoId: { type: 'string' },
+                artistName: { type: 'string' },
+                trophyTitle: { type: 'string' },
+                spottedDetail: { type: 'string' },
+                compliment: { type: 'string' },
+              },
+              required: ['photoId', 'artistName', 'trophyTitle', 'spottedDetail', 'compliment'],
+            },
+          },
+        },
+        required: ['awards'],
+      },
+    },
+  });
+
+  const rawText = interaction.output_text?.trim();
+  if (!rawText) {
+    throw Object.assign(new Error('Gemini n’a renvoyé aucun prix rigolo. Réessayez.'), {
+      statusCode: 502,
+    });
+  }
+
+  let parsed: {
+    awards?: {
+      photoId?: string;
+      artistName?: string;
+      trophyTitle?: string;
+      spottedDetail?: string;
+      compliment?: string;
+    }[];
+  };
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw Object.assign(new Error('Réponse IA illisible. Réessayez dans un instant.'), {
+      statusCode: 502,
+    });
+  }
+
+  const rawAwards = Array.isArray(parsed.awards) ? parsed.awards : [];
+  if (rawAwards.length === 0) {
+    throw Object.assign(new Error('Aucun prix généré par Gemini. Réessayez.'), {
+      statusCode: 502,
+    });
+  }
+
+  return validPhotos.map((photo, idx) => {
+    const matched =
+      rawAwards.find((a) => a.photoId === photo.photoId) ?? rawAwards[idx] ?? rawAwards[0];
+    return {
+      photoId: photo.photoId,
+      artistName: photo.artistName,
+      trophyTitle: String(matched?.trophyTitle || 'Trophée Spécial Atelier Carnage')
+        .trim()
+        .slice(0, 90),
+      spottedDetail: String(
+        matched?.spottedDetail || 'Un coup de crayon plein d’énergie et d’imagination !'
+      )
+        .trim()
+        .slice(0, 180),
+      compliment: String(
+        matched?.compliment || 'Bravo pour ce dessin bourré de personnalité qui met le sourire !'
+      )
+        .trim()
+        .slice(0, 260),
+    };
+  });
+}
+
+
 

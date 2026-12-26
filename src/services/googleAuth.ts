@@ -1,12 +1,12 @@
-import { initializeApp } from 'firebase/app';
 import {
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from './firebaseClient';
 
 export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
@@ -63,9 +63,6 @@ interface GoogleIdentityWindow extends Window {
     };
   };
 }
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
 SCOPES.forEach((scope) => provider.addScope(scope));
@@ -239,12 +236,22 @@ async function requestGisAccessToken(
   });
 }
 
+async function bridgeTokenToFirebaseAuth(accessToken: string): Promise<void> {
+  try {
+    const firebaseCred = GoogleAuthProvider.credential(null, accessToken);
+    await signInWithCredential(auth, firebaseCred);
+  } catch {
+    // Non-blocking: Drive remains usable even if Firebase Auth credential bridge is rejected
+  }
+}
+
 async function signInWithGoogleIdentityServices(): Promise<{
   user: DriveAuthUser;
   accessToken: string;
 }> {
   const { accessToken, expiresIn } = await requestGisAccessToken('select_account', 45000);
   const user = await fetchAndVerifyOwnerProfile(accessToken);
+  await bridgeTokenToFirebaseAuth(accessToken);
 
   cachedAccessToken = accessToken;
   cachedGisUser = user;
@@ -268,6 +275,7 @@ export async function trySilentGoogleReconnect(): Promise<{
   try {
     const { accessToken, expiresIn } = await requestGisAccessToken('', 4500);
     const user = await fetchAndVerifyOwnerProfile(accessToken);
+    await bridgeTokenToFirebaseAuth(accessToken);
     cachedAccessToken = accessToken;
     cachedGisUser = user;
     setOwnerConnectedHint(true);

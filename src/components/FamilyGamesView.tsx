@@ -1,141 +1,316 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Smartphone, Sparkles, Trophy, Users, Zap } from 'lucide-react';
-import type { Artist } from '../types';
-import { STUDIO_ASSETS } from '../data/carnageData';
 import {
-  TRAIT_RAPIDE_EASY_WORDS,
-  TRAIT_RAPIDE_HARD_WORDS,
-  TRAIT_RAPIDE_TOTAL_WORDS,
-} from '../data/traitRapideWords';
+  ArrowLeft,
+  ArrowRight,
+  Flame,
+  FoldVertical,
+  Gamepad2,
+  Megaphone,
+  ShieldAlert,
+  Smartphone,
+  Sparkles,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { Artist } from '../types';
 import { TraitRapideGame } from './TraitRapideGame';
+import {
+  CadavreExquisGame,
+  ChronoEscaladeGame,
+  DessinDicteGame,
+  ImposteurDessinGame,
+} from './PaperFamilyGames';
+
+type FamilyGameId =
+  | 'hub'
+  | 'trait_rapide'
+  | 'imposteur'
+  | 'cadavre_exquis'
+  | 'dessin_dicte'
+  | 'chrono_escalade';
 
 interface FamilyGamesViewProps {
   defaultPlayerName: string;
   familyArtists: Artist[];
   soundEnabled: boolean;
+  isLoggingIn?: boolean;
+  onGoogleLogin?: () => Promise<boolean>;
   onToggleSound: () => void;
   onBackHome: () => void;
+  onQuickSaveDrawing: () => void;
 }
 
-type FamilyGameId = 'hub' | 'trait_rapide';
+const PAPER_GAME_CARDS: {
+  id: Exclude<FamilyGameId, 'hub' | 'trait_rapide'>;
+  title: string;
+  players: string;
+  duration: string;
+  tagline: string;
+  icon: typeof ShieldAlert;
+  accentBg: string;
+  accentText: string;
+  accentBorder: string;
+  buttonBg: string;
+}[] = [
+  {
+    id: 'imposteur',
+    title: 'L’Imposteur du Dessin',
+    players: '3 à 8 joueurs',
+    duration: '5 min',
+    tagline:
+      'Tout le monde connaît le mot secret sauf 1 Imposteur ! Chacun trace 1 trait sur la même feuille, puis votez pour démasquer le bluffeur.',
+    icon: ShieldAlert,
+    accentBg: 'bg-rose-50',
+    accentText: 'text-rose-700',
+    accentBorder: 'hover:border-rose-500',
+    buttonBg: 'bg-rose-600 group-hover:bg-rose-700 text-white',
+  },
+  {
+    id: 'cadavre_exquis',
+    title: 'Cadavre Exquis plié',
+    players: '2 à 6 joueurs',
+    duration: '5 min',
+    tagline:
+      'Feuille A4 pliée en 3 : on dessine la tête, on plie et on passe au voisin pour le corps, puis les pieds… avant de tout déplier ensemble !',
+    icon: FoldVertical,
+    accentBg: 'bg-indigo-50',
+    accentText: 'text-indigo-700',
+    accentBorder: 'hover:border-indigo-500',
+    buttonBg: 'bg-indigo-600 group-hover:bg-indigo-700 text-white',
+  },
+  {
+    id: 'dessin_dicte',
+    title: 'Le Dessin Dicté (À l’aveugle)',
+    players: '2 à 8 joueurs',
+    duration: '3 min',
+    tagline:
+      'Un Chef d’orchestre voit le sujet secret et le dicte uniquement avec des formes géométriques (ronds, triangles, traits) !',
+    icon: Megaphone,
+    accentBg: 'bg-teal-50',
+    accentText: 'text-teal-700',
+    accentBorder: 'hover:border-teal-500',
+    buttonBg: 'bg-teal-700 group-hover:bg-teal-800 text-white',
+  },
+  {
+    id: 'chrono_escalade',
+    title: 'Chrono Escalade (10 s → 30 s → 2 min)',
+    players: '1 à 8 joueurs',
+    duration: '3 min',
+    tagline:
+      'Le même sujet dessiné 3 fois de suite : 10 secondes de panique, 30 secondes de survie, puis 2 minutes pour le chef-d’œuvre !',
+    icon: Flame,
+    accentBg: 'bg-amber-50',
+    accentText: 'text-amber-700',
+    accentBorder: 'hover:border-amber-500',
+    buttonBg: 'bg-amber-600 group-hover:bg-amber-700 text-white',
+  },
+];
 
 export const FamilyGamesView: React.FC<FamilyGamesViewProps> = ({
   defaultPlayerName,
   familyArtists,
   soundEnabled,
+  isLoggingIn,
+  onGoogleLogin,
   onToggleSound,
   onBackHome,
+  onQuickSaveDrawing,
 }) => {
-  const [selectedGame, setSelectedGame] = useState<FamilyGameId>('hub');
+  const [activeGame, setActiveGame] = useState<FamilyGameId>('hub');
 
-  if (selectedGame === 'trait_rapide') {
+  if (activeGame === 'trait_rapide') {
     return (
       <TraitRapideGame
         defaultPlayerName={defaultPlayerName}
         familyArtists={familyArtists}
         soundEnabled={soundEnabled}
+        isLoggingIn={isLoggingIn}
+        onGoogleLogin={onGoogleLogin}
         onToggleSound={onToggleSound}
-        onBackToFamilyHub={() => setSelectedGame('hub')}
+        onBackToFamilyHub={() => setActiveGame('hub')}
+      />
+    );
+  }
+
+  if (activeGame === 'imposteur') {
+    return (
+      <ImposteurDessinGame
+        familyArtists={familyArtists}
+        soundEnabled={soundEnabled}
+        onBackToHub={() => setActiveGame('hub')}
+        onQuickSaveDrawing={onQuickSaveDrawing}
+      />
+    );
+  }
+
+  if (activeGame === 'cadavre_exquis') {
+    return (
+      <CadavreExquisGame
+        familyArtists={familyArtists}
+        soundEnabled={soundEnabled}
+        onBackToHub={() => setActiveGame('hub')}
+        onQuickSaveDrawing={onQuickSaveDrawing}
+      />
+    );
+  }
+
+  if (activeGame === 'dessin_dicte') {
+    return (
+      <DessinDicteGame
+        familyArtists={familyArtists}
+        soundEnabled={soundEnabled}
+        onBackToHub={() => setActiveGame('hub')}
+        onQuickSaveDrawing={onQuickSaveDrawing}
+      />
+    );
+  }
+
+  if (activeGame === 'chrono_escalade') {
+    return (
+      <ChronoEscaladeGame
+        familyArtists={familyArtists}
+        soundEnabled={soundEnabled}
+        onBackToHub={() => setActiveGame('hub')}
+        onQuickSaveDrawing={onQuickSaveDrawing}
       />
     );
   }
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-xs font-bold uppercase tracking-wider text-amber-700">
-            Option 3 · Jeux en famille
-          </p>
-          <h1 className="font-display font-extrabold text-3xl sm:text-4xl text-zinc-950 tracking-tight">
-            Soirée jeux sur téléphone & tablette
+      <section className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-2 text-xs font-bold text-amber-700 uppercase tracking-wider">
+            <Gamepad2 className="w-4 h-4" />
+            <span>5 jeux d’ambiance en famille</span>
+          </div>
+          <h1 className="font-display font-extrabold text-3xl sm:text-4xl text-zinc-950 tracking-tight leading-tight">
+            Jeux famille
           </h1>
           <p className="text-sm text-zinc-600 max-w-2xl">
-            Des jeux multijoueurs rapides à lancer ensemble autour de la table, chacun sur son smartphone ou sur un seul écran partagé.
+            Un jeu sur smartphones (<strong>Trait Rapide</strong>) et <strong>4 jeux rapides sur papier</strong> inspirés des meilleurs jeux de société — prêts en 1 clic autour de la table !
           </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleSound}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-50 cursor-pointer"
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-4 h-4 text-blue-700" />
+            ) : (
+              <VolumeX className="w-4 h-4 text-zinc-400" />
+            )}
+            <span>{soundEnabled ? 'Sons actifs' : 'Sons coupés'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Accueil Atelier
+          </button>
+        </div>
+      </section>
+
+      {/* Section 1: 4 Paper Party Games */}
+      <section aria-label="Jeux sur papier autour de la table" className="space-y-3.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-display font-extrabold text-xl text-zinc-950 flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-blue-700" />
+            <span>Jeux sur papier autour de la table</span>
+          </h2>
+          <span className="text-xs text-zinc-500">1 seul écran au centre + feuilles & feutres</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+          {PAPER_GAME_CARDS.map((card) => {
+            const Icon = card.icon;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => {
+                  setActiveGame(card.id);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`group text-left bg-white border-2 border-zinc-200 ${card.accentBorder} rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all cursor-pointer`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`w-11 h-11 rounded-2xl ${card.accentBg} ${card.accentText} flex items-center justify-center shrink-0`}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </span>
+                    <span className="text-xs font-bold text-zinc-500">
+                      {card.players} · {card.duration}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h3 className="font-display font-extrabold text-xl sm:text-2xl text-zinc-950 leading-snug">
+                      {card.title}
+                    </h3>
+                    <p className="text-sm text-zinc-600 leading-relaxed">{card.tagline}</p>
+                  </div>
+                </div>
+
+                <div
+                  className={`inline-flex items-center justify-center gap-2 w-full py-3 px-4 min-h-[46px] rounded-2xl text-sm font-bold transition-colors ${card.buttonBg}`}
+                >
+                  <span>Jouer maintenant</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 2: Trait Rapide (Digital Multi-Phone / Pass-and-Play) */}
+      <section aria-label="Jeu sur écrans et smartphones" className="space-y-3.5 pt-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-display font-extrabold text-xl text-zinc-950 flex items-center gap-2">
+            <Smartphone className="w-5 h-5 text-amber-600" />
+            <span>Jeu sur ardoises tactiles (Multi-téléphones)</span>
+          </h2>
+          <span className="text-xs text-zinc-500">Chacun sur son smartphone avec un code à 4 lettres</span>
         </div>
 
         <button
           type="button"
-          onClick={onBackHome}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
+          onClick={() => {
+            setActiveGame('trait_rapide');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className="group w-full text-left bg-white border-2 border-zinc-200 hover:border-amber-500 rounded-3xl p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5 transition-all cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Retour à l’accueil</span>
-        </button>
-      </div>
-
-      {/* Featured Game #1: TRAIT RAPIDE */}
-      <article className="bg-white border-2 border-zinc-200 hover:border-amber-500 rounded-3xl overflow-hidden transition-colors grid grid-cols-1 lg:grid-cols-12">
-        <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-zinc-100 overflow-hidden">
-          <img
-            src={STUDIO_ASSETS.hubFamilyGames}
-            alt="Quatre ardoises blanches avec feutres noirs, dessins rapides et jetons colorés sur une table en bois"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
-          />
-        </div>
-
-        <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-amber-700">
-                Jeu n°1 · Dessin & rapidité multijoueur
-              </p>
-              <h2 className="font-display font-extrabold text-3xl sm:text-4xl text-zinc-950">
-                Trait Rapide
-              </h2>
-              <p className="text-sm sm:text-base text-zinc-600 leading-relaxed">
-                Un Devineur choisit <strong>Facile</strong> ou <strong>Difficile</strong> sans voir le mot. Tous les autres dessinent à toute vitesse sur leur ardoise blanche : dès que le 2e joueur appuie sur <strong>« J’AI FINI ! »</strong>, un signal <strong>STOP !</strong> fige tous les écrans !
-              </p>
+          <div className="space-y-2 max-w-2xl">
+            <div className="inline-flex items-center gap-2 text-xs font-bold text-amber-700 uppercase tracking-wider">
+              <Users className="w-4 h-4" />
+              <span>3 à 6 joueurs · 300 mots · Signal STOP !</span>
             </div>
-
-            {/* Concise Specs Strip (Zero-pill clean editorial layout) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-              <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-3">
-                <Users className="w-4 h-4 text-blue-700 mb-1" />
-                <p className="font-display font-extrabold text-sm text-zinc-950">3 à 6 joueurs</p>
-                <p className="text-[11px] text-zinc-500">Code à 4 lettres</p>
-              </div>
-              <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-3">
-                <Sparkles className="w-4 h-4 text-emerald-700 mb-1" />
-                <p className="font-display font-extrabold text-sm text-zinc-950">
-                  {TRAIT_RAPIDE_TOTAL_WORDS} mots
-                </p>
-                <p className="text-[11px] text-zinc-500">
-                  {TRAIT_RAPIDE_EASY_WORDS.length} Facile · {TRAIT_RAPIDE_HARD_WORDS.length} Difficile
-                </p>
-              </div>
-              <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-3">
-                <Zap className="w-4 h-4 text-rose-600 mb-1" />
-                <p className="font-display font-extrabold text-sm text-zinc-950">Chrono humain</p>
-                <p className="text-[11px] text-zinc-500">STOP ! au 2e fini</p>
-              </div>
-              <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-3">
-                <Trophy className="w-4 h-4 text-amber-600 mb-1" />
-                <p className="font-display font-extrabold text-sm text-zinc-950">20 pts / 3 tours</p>
-                <p className="text-[11px] text-zinc-500">+3, +2 ou +1 pt</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setSelectedGame('trait_rapide')}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2.5 px-7 py-4 min-h-[54px] rounded-2xl bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-zinc-950 font-display font-extrabold text-base transition-all cursor-pointer"
-            >
-              <Smartphone className="w-5 h-5" />
-              <span>Jouer à Trait Rapide</span>
-              <ArrowRight className="w-5 h-5" />
-            </button>
-            <p className="text-xs text-zinc-500">
-              Multi-smartphones temps réel + Mode 1 écran inclus
+            <h3 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950">
+              Trait Rapide
+            </h3>
+            <p className="text-sm text-zinc-600 leading-relaxed">
+              Tout le monde dessine le même mot en direct sur son écran. Le premier qui fait deviner le mot crie <strong>STOP !</strong> — les autres doivent lâcher le doigt immédiatement !
             </p>
           </div>
-        </div>
-      </article>
+
+          <div className="inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[50px] rounded-2xl bg-amber-500 group-hover:bg-amber-600 text-zinc-950 text-sm font-extrabold transition-colors whitespace-nowrap shrink-0">
+            <span>Lancer Trait Rapide</span>
+            <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </button>
+      </section>
     </div>
   );
 };
