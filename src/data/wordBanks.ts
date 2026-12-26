@@ -246,12 +246,98 @@ export const WORD_BANKS_BY_CATEGORY: Record<Exclude<WordCategory, 'all'>, string
   Object.entries(RAW_BANKS).map(([k, list]) => [k, Array.from(new Set(list))])
 ) as Record<Exclude<WordCategory, 'all'>, string[]>;
 
+export const WORD_BANK_CATEGORY_KEYS = Object.keys(WORD_BANKS_BY_CATEGORY) as Exclude<
+  WordCategory,
+  'all'
+>[];
+
 export const TOTAL_WORD_COUNT: number = Object.values(WORD_BANKS_BY_CATEGORY).reduce(
   (sum, list) => sum + list.length,
   0
 );
 
-export const CATEGORY_COUNT: number = Object.keys(WORD_BANKS_BY_CATEGORY).length;
+export const CATEGORY_COUNT: number = WORD_BANK_CATEGORY_KEYS.length;
+
+/**
+ * Accent-insensitive, punctuation-tolerant normalization for French duplicate & search checks.
+ */
+export function normalizeWordKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’'`]/g, "'")
+    .replace(/[-–—]/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+export function getMergedCategoryWords(
+  category: Exclude<WordCategory, 'all'>,
+  customWords: Partial<Record<Exclude<WordCategory, 'all'>, string[]>> = {}
+): string[] {
+  const base = WORD_BANKS_BY_CATEGORY[category] ?? [];
+  const extras = customWords[category] ?? [];
+  if (extras.length === 0) return base;
+
+  const seen = new Set(base.map((w) => normalizeWordKey(w)));
+  const uniqueExtras: string[] = [];
+  for (const w of extras) {
+    const key = normalizeWordKey(w);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      uniqueExtras.push(w);
+    }
+  }
+  return [...uniqueExtras, ...base];
+}
+
+export function getMergedTotalWordCount(
+  customWords: Partial<Record<Exclude<WordCategory, 'all'>, string[]>> = {}
+): number {
+  return WORD_BANK_CATEGORY_KEYS.reduce(
+    (sum, cat) => sum + getMergedCategoryWords(cat, customWords).length,
+    0
+  );
+}
+
+export interface WordMatchHit {
+  word: string;
+  category: Exclude<WordCategory, 'all'>;
+  isCustom: boolean;
+  exact: boolean;
+}
+
+export function findWordMatchesAcrossBank(
+  query: string,
+  customWords: Partial<Record<Exclude<WordCategory, 'all'>, string[]>> = {}
+): { exactMatches: WordMatchHit[]; similarMatches: WordMatchHit[] } {
+  const normQuery = normalizeWordKey(query);
+  if (!normQuery) return { exactMatches: [], similarMatches: [] };
+
+  const exactMatches: WordMatchHit[] = [];
+  const similarMatches: WordMatchHit[] = [];
+
+  for (const cat of WORD_BANK_CATEGORY_KEYS) {
+    const base = WORD_BANKS_BY_CATEGORY[cat] ?? [];
+    const customList = customWords[cat] ?? [];
+    const customKeys = new Set(customList.map((w) => normalizeWordKey(w)));
+    const merged = getMergedCategoryWords(cat, customWords);
+
+    for (const word of merged) {
+      const normWord = normalizeWordKey(word);
+      const isCustom = customKeys.has(normWord) && !base.some((b) => normalizeWordKey(b) === normWord);
+
+      if (normWord === normQuery) {
+        exactMatches.push({ word, category: cat, isCustom, exact: true });
+      } else if (normQuery.length >= 2 && (normWord.includes(normQuery) || normQuery.includes(normWord))) {
+        similarMatches.push({ word, category: cat, isCustom, exact: false });
+      }
+    }
+  }
+
+  return { exactMatches, similarMatches };
+}
 
 export const DUO_CATEGORY_PRESETS: {
   id: string;

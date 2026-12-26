@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { generateAiIdeasWithGemini } from './server/geminiService.ts';
+import { attachTraitRapideServer } from './server/traitRapideServer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,6 +14,9 @@ async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
+
+  // Real-time WebSocket multiplayer server for Trait Rapide (/ws/trait-rapide)
+  attachTraitRapideServer(httpServer);
 
   app.use(express.json({ limit: '1mb' }));
 

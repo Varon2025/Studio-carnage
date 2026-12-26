@@ -1,5 +1,6 @@
 import { DrawingPrompt, GameModeType } from '../types';
 import { CATEGORY_COUNT, TOTAL_WORD_COUNT } from './wordBanks';
+import { loadCustomPrompts } from '../utils/storage';
 
 export interface GameModeCardMeta {
   id: GameModeType;
@@ -593,15 +594,17 @@ export function pickComicPromptsForAges(
 ): DrawingPrompt[] {
   const youngest = ages.length > 0 ? Math.min(...ages) : 10;
   const excludeSet = new Set(excludeIds);
+  const customComics = loadCustomPrompts().filter((p) => Boolean(p.comicPanels));
+  const allComics = [...customComics, ...COMIC_3_PANEL_PROMPTS];
 
-  let pool = COMIC_3_PANEL_PROMPTS.filter(
+  let pool = allComics.filter(
     (p) => p.minAge <= youngest + 1 && !excludeSet.has(p.id)
   );
   if (pool.length < count) {
-    pool = COMIC_3_PANEL_PROMPTS.filter((p) => !excludeSet.has(p.id));
+    pool = allComics.filter((p) => !excludeSet.has(p.id));
   }
   if (pool.length < count) {
-    pool = [...COMIC_3_PANEL_PROMPTS];
+    pool = [...allComics];
   }
 
   const shuffled = [...pool].sort(() => Math.random() - 0.5);

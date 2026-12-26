@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Archive, Dices, ShieldCheck, Timer, Users } from 'lucide-react';
+import { Archive, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'lucide-react';
 import {
   ActiveDraw,
   AppView,
@@ -8,27 +8,37 @@ import {
   ArtistColorKey,
   CarnageMode,
   ContestRound,
+  CustomWordBank,
   DrawingPrompt,
   FamilyProfileSession,
   FamilySecurityConfig,
   GeneratorSettings,
+  SuggestedWordItem,
+  WordBankCategory,
 } from './types';
 import {
   ARTIST_COLOR_STYLES,
   createActiveDraw,
+  isPromptTitleInBase,
+  normalizeWordKey,
   pickChallengesForAge,
   pickMultiplePromptsForAges,
   pickPromptForAges,
 } from './data/carnageData';
+import { COMIC_3_PANEL_PROMPTS } from './data/gameModesData';
 import {
   loadActiveProfileSession,
   loadArchives,
   loadArtists,
+  loadCustomPrompts,
+  loadCustomWords,
   loadSecurityConfig,
   loadSettings,
   saveActiveProfileSession,
   saveArchives,
   saveArtists,
+  saveCustomPrompts,
+  saveCustomWords,
   saveSecurityConfig,
   saveSettings,
 } from './utils/storage';
@@ -44,11 +54,13 @@ import { GeneratorView } from './components/GeneratorView';
 import { ContestView } from './components/ContestView';
 import { ArtistsView } from './components/ArtistsView';
 import { ArchivesView } from './components/ArchivesView';
+import { FamilyGamesView } from './components/FamilyGamesView';
 import { FamilyLoginScreen } from './components/FamilyLoginScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Dices }[] = [
-  { id: 'generator', label: 'Générateur', icon: Dices },
+  { id: 'generator', label: 'Atelier', icon: Dices },
+  { id: 'family_games', label: 'Jeux famille', icon: Gamepad2 },
   { id: 'contest', label: 'Concours', icon: Timer },
   { id: 'artists', label: 'Artistes', icon: Users },
   { id: 'archives', label: 'Archives', icon: Archive },
@@ -59,6 +71,8 @@ export default function App() {
   const [artists, setArtists] = useState<Artist[]>(() => loadArtists());
   const [settings, setSettings] = useState<GeneratorSettings>(() => loadSettings());
   const [archives, setArchives] = useState<ContestRound[]>(() => loadArchives());
+  const [customWords, setCustomWords] = useState<CustomWordBank>(() => loadCustomWords());
+  const [customPrompts, setCustomPrompts] = useState<DrawingPrompt[]>(() => loadCustomPrompts());
   const [draw, setDraw] = useState<ActiveDraw>(() =>
     createActiveDraw(loadArtists(), loadSettings(), null)
   );
@@ -188,6 +202,83 @@ export default function App() {
   useEffect(() => {
     saveArchives(archives);
   }, [archives]);
+
+  useEffect(() => {
+    saveCustomWords(customWords);
+  }, [customWords]);
+
+  useEffect(() => {
+    saveCustomPrompts(customPrompts);
+  }, [customPrompts]);
+
+  const handleAddCustomWord = (category: WordBankCategory, rawWord: string) => {
+    const clean = rawWord.trim();
+    if (!clean) return;
+    const key = normalizeWordKey(clean);
+    setCustomWords((prev) => {
+      const existing = prev[category] ?? [];
+      if (existing.some((w) => normalizeWordKey(w) === key)) return prev;
+      return {
+        ...prev,
+        [category]: [clean, ...existing],
+      };
+    });
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleAddMultipleCustomWords = (items: SuggestedWordItem[]) => {
+    if (items.length === 0) return;
+    setCustomWords((prev) => {
+      const next: CustomWordBank = { ...prev };
+      let changed = false;
+      for (const item of items) {
+        const clean = item.word.trim();
+        if (clean.length < 2) continue;
+        const key = normalizeWordKey(clean);
+        const existing = next[item.category] ?? [];
+        if (!existing.some((w) => normalizeWordKey(w) === key)) {
+          next[item.category] = [clean, ...existing];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    playDrawSound(settings.soundEnabled);
+  };
+
+  const handleRemoveCustomWord = (category: WordBankCategory, wordToRemove: string) => {
+    const key = normalizeWordKey(wordToRemove);
+    setCustomWords((prev) => {
+      const existing = prev[category] ?? [];
+      const next = existing.filter((w) => normalizeWordKey(w) !== key);
+      if (next.length === 0) {
+        const copy = { ...prev };
+        delete copy[category];
+        return copy;
+      }
+      return {
+        ...prev,
+        [category]: next,
+      };
+    });
+  };
+
+  const handleSaveCustomPrompt = (prompt: DrawingPrompt) => {
+    const comicTitles = COMIC_3_PANEL_PROMPTS.map((p) => p.title);
+    setCustomPrompts((prev) => {
+      if (isPromptTitleInBase(prompt.title, prev, comicTitles)) return prev;
+      const savedCopy: DrawingPrompt = {
+        ...prompt,
+        id: prompt.id.startsWith('custom-') ? prompt.id : `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      };
+      return [savedCopy, ...prev];
+    });
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleRemoveCustomPrompt = (promptId: string) => {
+    setCustomPrompts((prev) => prev.filter((p) => p.id !== promptId));
+  };
 
   const triggerNewDraw = useCallback(
     (nextArtists = artists, nextSettings = settings, keepLocks = true) => {
@@ -707,7 +798,14 @@ export default function App() {
             artists={artists}
             settings={settings}
             draw={draw}
+            customWords={customWords}
+            customPrompts={customPrompts}
             activeChildName={activeChild?.name ?? null}
+            onAddCustomWord={handleAddCustomWord}
+            onAddMultipleCustomWords={handleAddMultipleCustomWords}
+            onRemoveCustomWord={handleRemoveCustomWord}
+            onSaveCustomPrompt={handleSaveCustomPrompt}
+            onRemoveCustomPrompt={handleRemoveCustomPrompt}
             onUpdateSettings={handleUpdateSettings}
             onToggleArtistActive={handleToggleArtistActive}
             onUpdateArtist={handleUpdateArtist}
@@ -730,6 +828,25 @@ export default function App() {
             onQuickSaveDrawing={() => {
               setAutoOpenUploader(true);
               setView('archives');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenFamilyGames={() => {
+              setView('family_games');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {view === 'family_games' && (
+          <FamilyGamesView
+            defaultPlayerName={activeChild?.name ?? 'Parent'}
+            familyArtists={artists}
+            soundEnabled={settings.soundEnabled}
+            onToggleSound={() =>
+              handleUpdateSettings({ soundEnabled: !settings.soundEnabled })
+            }
+            onBackHome={() => {
+              setView('generator');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
@@ -805,7 +922,7 @@ export default function App() {
         aria-label="Navigation mobile"
         className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-safe"
       >
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-5 h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = view === item.id;

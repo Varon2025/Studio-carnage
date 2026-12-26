@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookMarked,
   BookOpen,
   Check,
   Dices,
@@ -18,15 +19,19 @@ import {
   SlidersHorizontal,
   Sparkles,
   Unlock,
+  Users,
   Wand2,
 } from 'lucide-react';
 import {
   ActiveDraw,
   Artist,
   CarnageMode,
+  CustomWordBank,
   DrawingPrompt,
   GameModeType,
   GeneratorSettings,
+  SuggestedWordItem,
+  WordBankCategory,
   WordCategory,
 } from '../types';
 import {
@@ -34,27 +39,42 @@ import {
   CATEGORY_COUNT,
   createMultiWordPrompt,
   DUO_CATEGORY_PRESETS,
+  findWordMatchesAcrossBank,
   generateWordMashupChoices,
+  getMergedTotalWordCount,
   INTENSITY_LABELS,
+  isPromptTitleInBase,
   MODE_LABELS,
+  normalizeWordKey,
   pickRandomSeedWord,
   pickWordByCategory,
   STUDIO_ASSETS,
-  TOTAL_WORD_COUNT,
   WORD_CATEGORY_LABELS,
 } from '../data/carnageData';
-import { GAME_MODE_CARDS, pickComicPromptsForAges } from '../data/gameModesData';
+import {
+  COMIC_3_PANEL_PROMPTS,
+  GAME_MODE_CARDS,
+  pickComicPromptsForAges,
+} from '../data/gameModesData';
 import { SquiggleStarter } from './SquiggleStarter';
 import { GameModeMenu } from './GameModeMenu';
 import { RoundSettingsDrawer } from './RoundSettingsDrawer';
 import { VersusChallengesGrid } from './VersusChallengesGrid';
+import { WordBankExplorerModal } from './WordBankExplorerModal';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface GeneratorViewProps {
   artists: Artist[];
   settings: GeneratorSettings;
   draw: ActiveDraw;
+  customWords: CustomWordBank;
+  customPrompts: DrawingPrompt[];
   activeChildName?: string | null;
+  onAddCustomWord: (category: WordBankCategory, word: string) => void;
+  onAddMultipleCustomWords: (items: SuggestedWordItem[]) => void;
+  onRemoveCustomWord: (category: WordBankCategory, word: string) => void;
+  onSaveCustomPrompt: (prompt: DrawingPrompt) => void;
+  onRemoveCustomPrompt: (promptId: string) => void;
   onUpdateSettings: (patch: Partial<GeneratorSettings>) => void;
   onToggleArtistActive: (artistId: string) => void;
   onUpdateArtist: (id: string, patch: Partial<Artist>) => void;
@@ -75,6 +95,7 @@ interface GeneratorViewProps {
   onGoToArtists: () => void;
   onSelectModeAndDraw: (mode: CarnageMode) => void;
   onQuickSaveDrawing: () => void;
+  onOpenFamilyGames: () => void;
 }
 
 type WizardStep = 'home' | 'game' | 'ideas' | 'challenges';
@@ -135,7 +156,14 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   artists,
   settings,
   draw,
+  customWords,
+  customPrompts,
   activeChildName = null,
+  onAddCustomWord,
+  onAddMultipleCustomWords,
+  onRemoveCustomWord,
+  onSaveCustomPrompt,
+  onRemoveCustomPrompt,
   onUpdateSettings,
   onToggleArtistActive,
   onUpdateArtist,
@@ -156,9 +184,45 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   onGoToArtists,
   onSelectModeAndDraw,
   onQuickSaveDrawing,
+  onOpenFamilyGames,
 }) => {
   const [step, setStep] = useState<WizardStep>('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wordBankOpen, setWordBankOpen] = useState(false);
+  const [wordBankCategory, setWordBankCategory] = useState<WordCategory>('tendances');
+
+  const liveTotalWordCount = getMergedTotalWordCount(customWords);
+  const comicTitles = COMIC_3_PANEL_PROMPTS.map((p) => p.title);
+
+  // Collect all unique suggested words from current Gemini-generated prompts and check which are missing from the base
+  const aiSuggestedItems = (() => {
+    const raw: SuggestedWordItem[] = [];
+    const seen = new Set<string>();
+    const sources = [
+      ...(draw.sharedPrompt?.suggestedWords ?? []),
+      ...draw.sharedPromptChoices.flatMap((c) => c.suggestedWords ?? []),
+    ];
+    for (const item of sources) {
+      const key = `${item.category}::${normalizeWordKey(item.word)}`;
+      if (!seen.has(key) && item.word.trim().length >= 2) {
+        seen.add(key);
+        raw.push(item);
+      }
+    }
+    return raw.map((item) => {
+      const { exactMatches } = findWordMatchesAcrossBank(item.word, customWords);
+      const alreadyInSameCategory = exactMatches.some((m) => m.category === item.category);
+      const alreadyAnywhere = exactMatches.length > 0;
+      return { ...item, alreadyInSameCategory, alreadyAnywhere };
+    });
+  })();
+
+  const novelAiWords = aiSuggestedItems.filter((item) => !item.alreadyAnywhere);
+
+  const openWordBank = (category: WordCategory = 'tendances') => {
+    setWordBankCategory(category);
+    setWordBankOpen(true);
+  };
 
   // Idea mode tab inside Step 2
   const [ideaTab, setIdeaTab] = useState<IdeaTab>('draw');
@@ -248,7 +312,11 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     }
     for (let i = 0; i < count; i++) {
       if (!locks[i]) {
-        const picked = pickWordByCategory(cats[i] ?? 'all', [...used, nextWords[i] ?? '']);
+        const picked = pickWordByCategory(
+          cats[i] ?? 'all',
+          [...used, nextWords[i] ?? ''],
+          customWords
+        );
         nextWords[i] = picked;
         used.push(picked);
       }
@@ -261,7 +329,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     const nextWords = [...duoWords];
     const used = nextWords.slice(0, expressWordCount);
     for (let i = expressWordCount; i < nextCount; i++) {
-      const picked = pickWordByCategory(duoCategories[i] ?? 'all', used);
+      const picked = pickWordByCategory(duoCategories[i] ?? 'all', used, customWords);
       nextWords[i] = picked;
       used.push(picked);
     }
@@ -286,7 +354,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     nextCats[index] = cat;
     setDuoCategories(nextCats);
     const others = duoWords.slice(0, expressWordCount).filter((_, i) => i !== index);
-    const replacement = pickWordByCategory(cat, others);
+    const replacement = pickWordByCategory(cat, others, customWords);
     const nextWords = [...duoWords];
     nextWords[index] = replacement;
     applyExpressWords(nextWords, expressWordCount);
@@ -295,7 +363,11 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   const handleRerollSingleDuoWord = (index: number) => {
     const current = duoWords[index];
     const others = duoWords.slice(0, expressWordCount).filter((_, i) => i !== index);
-    const replacement = pickWordByCategory(duoCategories[index] ?? 'all', [current, ...others]);
+    const replacement = pickWordByCategory(
+      duoCategories[index] ?? 'all',
+      [current, ...others],
+      customWords
+    );
     const nextWords = [...duoWords];
     nextWords[index] = replacement;
     applyExpressWords(nextWords, expressWordCount);
@@ -426,7 +498,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
         throw new Error(
-          `L’API Gemini nécessite un hébergement avec serveur (Vercel avec GEMINI_API_KEY). Les ${TOTAL_WORD_COUNT.toLocaleString('fr-FR')} mots et 180+ sujets locaux restent 100 % actifs !`
+          `L’API Gemini nécessite un hébergement avec serveur (Vercel avec GEMINI_API_KEY). Les ${liveTotalWordCount.toLocaleString('fr-FR')} mots et 180+ sujets locaux restent 100 % actifs !`
         );
       }
 
@@ -595,6 +667,17 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               <PWAInstallButton />
               <button
                 type="button"
+                onClick={() => openWordBank('all')}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold text-zinc-800 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-xl transition-colors cursor-pointer"
+              >
+                <BookMarked className="w-4 h-4 text-blue-700" />
+                <span>Base de mots</span>
+                <span className="hidden sm:inline text-zinc-500 font-normal tabular-nums">
+                  · {liveTotalWordCount.toLocaleString('fr-FR')}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setSettingsOpen(true)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-zinc-800 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-xl transition-colors cursor-pointer"
               >
@@ -607,10 +690,10 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             </div>
           </section>
 
-          {/* Two Big Illustrated Main Action Cards: JOUER vs CHARGER UN DESSIN */}
+          {/* Three Big Illustrated Main Action Cards: JOUER vs CHARGER UN DESSIN vs JEUX EN FAMILLE */}
           <section
             aria-label="Actions principales"
-            className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6"
+            className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6"
           >
             {/* Card 1: JOUER & DESSINER */}
             <button
@@ -681,6 +764,42 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                 <div className="inline-flex items-center justify-center gap-2 w-full py-3.5 px-5 min-h-[50px] rounded-2xl bg-emerald-700 group-hover:bg-emerald-800 text-white text-sm font-bold transition-colors">
                   <ImagePlus className="w-4 h-4" />
                   <span>Charger un dessin maintenant</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                </div>
+              </div>
+            </button>
+
+            {/* Card 3: JEUX EN FAMILLE (TRAIT RAPIDE) */}
+            <button
+              type="button"
+              onClick={onOpenFamilyGames}
+              className="group text-left bg-white border-2 border-zinc-200 hover:border-amber-500 rounded-3xl overflow-hidden transition-all flex flex-col cursor-pointer"
+            >
+              <div className="aspect-[4/3] w-full overflow-hidden bg-zinc-100 border-b border-zinc-100">
+                <img
+                  src={STUDIO_ASSETS.hubFamilyGames}
+                  alt="Quatre ardoises blanches avec feutres noirs, dessins rapides et jetons colorés autour d’une table familiale"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                />
+              </div>
+
+              <div className="p-5 sm:p-7 flex-1 flex flex-col justify-between gap-5">
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-amber-700 uppercase tracking-wider">
+                    Option 3 · Multijoueur 3 à 6 joueurs
+                  </p>
+                  <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950 leading-tight">
+                    Jeux en famille
+                  </h2>
+                  <p className="text-sm text-zinc-600 leading-relaxed">
+                    Lancez <strong>Trait Rapide</strong> sur smartphones (code à 4 lettres) ou sur un seul écran : 300 mots, ardoise tactile et signal STOP !
+                  </p>
+                </div>
+
+                <div className="inline-flex items-center justify-center gap-2 w-full py-3.5 px-5 min-h-[50px] rounded-2xl bg-amber-500 group-hover:bg-amber-600 text-zinc-950 text-sm font-extrabold transition-colors">
+                  <Users className="w-4 h-4" />
+                  <span>Jouer à Trait Rapide</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                 </div>
               </div>
@@ -905,29 +1024,40 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                       {expressWordCount} mots express par catégories
                     </h3>
                     <p className="text-xs text-zinc-500 tabular-nums">
-                      {TOTAL_WORD_COUNT.toLocaleString('fr-FR')} mots · {CATEGORY_COUNT} catégories
+                      {liveTotalWordCount.toLocaleString('fr-FR')} mots · {CATEGORY_COUNT} catégories
                     </p>
                   </div>
 
-                  <div
-                    role="group"
-                    aria-label="Nombre de mots"
-                    className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl"
-                  >
-                    {([2, 3, 4] as const).map((cnt) => (
-                      <button
-                        key={cnt}
-                        type="button"
-                        onClick={() => handleChangeExpressCount(cnt)}
-                        className={`px-3 py-2 min-h-[38px] text-xs font-bold rounded-lg transition-colors cursor-pointer tabular-nums ${
-                          expressWordCount === cnt
-                            ? 'bg-white text-zinc-950 shadow-xs'
-                            : 'text-zinc-600 hover:text-zinc-900'
-                        }`}
-                      >
-                        {cnt} mots
-                      </button>
-                    ))}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openWordBank(duoCategories[0] ?? 'all')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <BookMarked className="w-3.5 h-3.5" />
+                      <span>Voir / ajouter des mots</span>
+                    </button>
+
+                    <div
+                      role="group"
+                      aria-label="Nombre de mots"
+                      className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl"
+                    >
+                      {([2, 3, 4] as const).map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() => handleChangeExpressCount(cnt)}
+                          className={`px-3 py-2 min-h-[38px] text-xs font-bold rounded-lg transition-colors cursor-pointer tabular-nums ${
+                            expressWordCount === cnt
+                              ? 'bg-white text-zinc-950 shadow-xs'
+                              : 'text-zinc-600 hover:text-zinc-900'
+                          }`}
+                        >
+                          {cnt} mots
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -1019,13 +1149,25 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                         </div>
                       </div>
 
-                      <div>
-                        <span className="text-[11px] font-mono text-zinc-400 block">
-                          Mot {idx + 1}
-                        </span>
-                        <p className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950 tracking-tight break-words">
-                          {duoWords[idx]}
-                        </p>
+                      <div className="flex items-end justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-mono text-zinc-400 block">
+                            Mot {idx + 1}
+                          </span>
+                          <p className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950 tracking-tight break-words">
+                            {duoWords[idx]}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openWordBank(duoCategories[idx] ?? 'all')}
+                          title={`Voir et enrichir la catégorie ${WORD_CATEGORY_LABELS[duoCategories[idx] ?? 'all']}`}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-zinc-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors shrink-0 cursor-pointer"
+                        >
+                          <BookMarked className="w-3.5 h-3.5" />
+                          <span>Liste</span>
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -1228,6 +1370,60 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                 {aiSuccessNote && !aiError && (
                   <p className="text-xs font-semibold text-blue-700">{aiSuccessNote}</p>
                 )}
+
+                {/* Novel elements suggested by Gemini that are NOT yet in the 16-category word bank */}
+                {aiSuggestedItems.length > 0 && (
+                  <div className="pt-3 border-t border-zinc-100 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-zinc-800">
+                        {novelAiWords.length > 0
+                          ? `Nouveaux éléments proposés par Gemini (${novelAiWords.length} absent${novelAiWords.length > 1 ? 's' : ''} de votre base)`
+                          : 'Tous les éléments proposés par Gemini sont déjà dans votre base !'}
+                      </p>
+
+                      {novelAiWords.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAddMultipleCustomWords(
+                              novelAiWords.map(({ word, category }) => ({ word, category }))
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Tout ajouter ({novelAiWords.length})
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {aiSuggestedItems.map((item) => (
+                        <button
+                          key={`${item.category}-${item.word}`}
+                          type="button"
+                          disabled={item.alreadyInSameCategory}
+                          onClick={() => onAddCustomWord(item.category, item.word)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs rounded-xl border transition-colors ${
+                            item.alreadyAnywhere
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 cursor-default'
+                              : 'bg-zinc-50 border-zinc-300 text-zinc-900 hover:border-blue-700 hover:bg-blue-50 cursor-pointer'
+                          }`}
+                        >
+                          {item.alreadyAnywhere ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                          )}
+                          <span className="font-bold">{item.word}</span>
+                          <span className="text-[11px] text-zinc-500">
+                            · {WORD_CATEGORY_LABELS[item.category]}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1344,7 +1540,39 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                         <span>{agesSummary}</span>
                       </p>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {draw.sharedPrompt.isAiGenerated && (() => {
+                          const alreadySaved = isPromptTitleInBase(
+                            draw.sharedPrompt.title,
+                            customPrompts,
+                            comicTitles
+                          );
+                          return (
+                            <button
+                              type="button"
+                              disabled={alreadySaved}
+                              onClick={() => onSaveCustomPrompt(draw.sharedPrompt!)}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-bold rounded-lg border transition-colors ${
+                                alreadySaved
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 cursor-default'
+                                  : 'bg-emerald-700 hover:bg-emerald-800 text-white border-emerald-700 cursor-pointer'
+                              }`}
+                            >
+                              {alreadySaved ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Idée en base</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>Ajouter l’idée à la base</span>
+                                </>
+                              )}
+                            </button>
+                          );
+                        })()}
+
                         <button
                           type="button"
                           onClick={onToggleLockSharedPrompt}
@@ -1575,6 +1803,18 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
         onToggleArtistActive={onToggleArtistActive}
         onUpdateArtist={onUpdateArtist}
         onGoToArtists={onGoToArtists}
+      />
+
+      {/* Word Bank Explorer & Custom Word Adder */}
+      <WordBankExplorerModal
+        open={wordBankOpen}
+        onClose={() => setWordBankOpen(false)}
+        initialCategory={wordBankCategory}
+        customWords={customWords}
+        customPrompts={customPrompts}
+        onAddCustomWord={onAddCustomWord}
+        onRemoveCustomWord={onRemoveCustomWord}
+        onRemoveCustomPrompt={onRemoveCustomPrompt}
       />
     </div>
   );

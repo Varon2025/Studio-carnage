@@ -2,6 +2,29 @@ import { GoogleGenAI } from '@google/genai';
 
 export type ServerCarnageMode = 'all' | 'delire' | 'gribouillis' | 'detournement' | 'bd';
 
+export type ServerWordCategory =
+  | 'animal'
+  | 'adjectif'
+  | 'objet'
+  | 'personnage'
+  | 'celebrites'
+  | 'tendances'
+  | 'manga'
+  | 'bd'
+  | 'jeux_video'
+  | 'action'
+  | 'nourriture'
+  | 'lieu'
+  | 'vehicule'
+  | 'costume'
+  | 'nature'
+  | 'style';
+
+export interface SuggestedWordPayload {
+  word: string;
+  category: ServerWordCategory;
+}
+
 export interface GeneratedPromptPayload {
   id: string;
   title: string;
@@ -12,7 +35,9 @@ export interface GeneratedPromptPayload {
   maxAge: number;
   tiers: ('6-9' | '10-12' | '13-15' | '16+')[];
   isMashup: boolean;
+  isAiGenerated: boolean;
   comicPanels?: [string, string, string];
+  suggestedWords?: SuggestedWordPayload[];
 }
 
 export interface AiIdeaRequestInput {
@@ -30,6 +55,27 @@ const VALID_MODES = new Set<ServerCarnageMode>([
   'detournement',
   'bd',
 ]);
+
+const VALID_WORD_CATEGORIES: ServerWordCategory[] = [
+  'animal',
+  'adjectif',
+  'objet',
+  'personnage',
+  'celebrites',
+  'tendances',
+  'manga',
+  'bd',
+  'jeux_video',
+  'action',
+  'nourriture',
+  'lieu',
+  'vehicule',
+  'costume',
+  'nature',
+  'style',
+];
+
+const VALID_WORD_CATEGORY_SET = new Set<string>(VALID_WORD_CATEGORIES);
 
 const MODE_DESCRIPTIONS: Record<ServerCarnageMode, string> = {
   all: 'un mélange varié de délire absurde, détournement rigolo, gribouillis simple et scène BD express',
@@ -93,14 +139,17 @@ export async function generateAiIdeasWithGemini(
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 
+  const keywordInstruction = `Ajoute aussi un champ "keywords" contenant 2 à 4 éléments/mots-clés courts et réutilisables tirés de cette idée (ex. un personnage, un animal, une tendance, un objet ou un lieu), chacun classé dans une des catégories exactes : ${VALID_WORD_CATEGORIES.join(', ')}.`;
+
   const userPrompt = isComic3
     ? [
         `Génère exactement ${count} scénarios de mini-BD en 3 cases à dessiner en famille, en français.`,
         `Âges des participants : ${ages.join(' ans, ')} ans (100 % adapté aux enfants/ados, très drôle, visuel et facile à dessiner vite).`,
         themeHint
           ? `Thème demandé par la famille : « ${themeHint} ». Intègre ce thème dans chaque mini-BD !`
-          : `Varie les univers : animaux malicieux, manga/jeux vidéo, célébrités connues des enfants/ados, vie quotidienne absurde.`,
+          : `Varie les univers : animaux malicieux, manga/jeux vidéo, tendances YouTube/memes, célébrités connues des enfants/ados, vie quotidienne absurde.`,
         `Chaque mini-BD doit avoir : title (titre court), spark (résumé 1 phrase), carnageTip (astuce dessin 1 phrase), case1 (situation de départ commençant par « Case 1 : »), case2 (rebondissement/catastrophe commençant par « Case 2 : »), case3 (chute drôle commençant par « Case 3 : »).`,
+        keywordInstruction,
       ].join('\n')
     : [
         `Génère exactement ${count} idées originales de concours de dessin en famille, en français.`,
@@ -108,9 +157,25 @@ export async function generateAiIdeasWithGemini(
         `Ambiance souhaitée : ${MODE_DESCRIPTIONS[mode]}.`,
         themeHint
           ? `Thème ou envie demandée par la famille : « ${themeHint} ». Intègre ce thème de façon créative et drôle !`
-          : `Surprends-les avec des idées très visuelles, faciles à imaginer vite, mêlant humour, pop-culture (manga, BD, jeux vidéo, célébrités connues des enfants/ados) ou animaux décalés.`,
+          : `Surprends-les avec des idées très visuelles, faciles à imaginer vite, mêlant humour, tendances YouTube/memes, pop-culture (manga, BD, jeux vidéo, célébrités connues des enfants/ados) ou animaux décalés.`,
         `Chaque idée doit avoir : un titre percutant (1 phrase courte), une étincelle visuelle (spark, 1 phrase avec des détails amusants à dessiner), un conseil esprit libre « zéro gomme » (carnageTip, 1 phrase courte) et le mode exact parmi delire, gribouillis, detournement ou bd.`,
+        keywordInstruction,
       ].join('\n');
+
+  const keywordsSchema = {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        word: { type: 'string' },
+        category: {
+          type: 'string',
+          enum: VALID_WORD_CATEGORIES,
+        },
+      },
+      required: ['word', 'category'],
+    },
+  };
 
   const itemSchema = isComic3
     ? {
@@ -122,8 +187,9 @@ export async function generateAiIdeasWithGemini(
           case1: { type: 'string' },
           case2: { type: 'string' },
           case3: { type: 'string' },
+          keywords: keywordsSchema,
         },
-        required: ['title', 'spark', 'carnageTip', 'case1', 'case2', 'case3'],
+        required: ['title', 'spark', 'carnageTip', 'case1', 'case2', 'case3', 'keywords'],
       }
     : {
         type: 'object',
@@ -135,8 +201,9 @@ export async function generateAiIdeasWithGemini(
             type: 'string',
             enum: ['delire', 'gribouillis', 'detournement', 'bd'],
           },
+          keywords: keywordsSchema,
         },
-        required: ['title', 'spark', 'carnageTip', 'mode'],
+        required: ['title', 'spark', 'carnageTip', 'mode', 'keywords'],
       };
 
   const interaction = await ai.interactions.create({
@@ -180,6 +247,7 @@ export async function generateAiIdeasWithGemini(
       case1?: string;
       case2?: string;
       case3?: string;
+      keywords?: { word?: string; category?: string }[];
     }[];
   };
   try {
@@ -212,6 +280,19 @@ export async function generateAiIdeasWithGemini(
           ? 'delire'
           : mode;
 
+    const rawKeywords = Array.isArray(item.keywords) ? item.keywords : [];
+    const suggestedWords: SuggestedWordPayload[] = [];
+    for (const kw of rawKeywords.slice(0, 5)) {
+      const cleanWord = typeof kw?.word === 'string' ? kw.word.trim().slice(0, 50) : '';
+      const cat = typeof kw?.category === 'string' ? kw.category.trim() : '';
+      if (cleanWord.length >= 2 && VALID_WORD_CATEGORY_SET.has(cat)) {
+        suggestedWords.push({
+          word: cleanWord.charAt(0).toUpperCase() + cleanWord.slice(1),
+          category: cat as ServerWordCategory,
+        });
+      }
+    }
+
     const base: GeneratedPromptPayload = {
       id: `gemini-${isComic3 ? 'bd-' : ''}${stamp}-${idx}`,
       title: String(item.title || 'Idée surprise Gemini').trim(),
@@ -224,6 +305,8 @@ export async function generateAiIdeasWithGemini(
       maxAge: oldest,
       tiers,
       isMashup: true,
+      isAiGenerated: true,
+      suggestedWords,
     };
 
     if (isComic3 && item.case1 && item.case2 && item.case3) {

@@ -10,7 +10,7 @@ export type DistributionMode = 'shared_adapted' | 'shared_identical' | 'custom_p
 
 export type ChallengeCategory = 'geste' | 'matiere' | 'secret' | 'style';
 
-export type AppView = 'generator' | 'contest' | 'artists' | 'archives';
+export type AppView = 'generator' | 'family_games' | 'contest' | 'artists' | 'archives';
 
 export type ArtistColorKey = 'cobalt' | 'crimson' | 'amber' | 'emerald' | 'violet' | 'slate';
 
@@ -32,6 +32,15 @@ export type WordCategory =
   | 'costume'
   | 'nature'
   | 'style';
+
+export type WordBankCategory = Exclude<WordCategory, 'all'>;
+
+export type CustomWordBank = Partial<Record<WordBankCategory, string[]>>;
+
+export interface SuggestedWordItem {
+  word: string;
+  category: WordBankCategory;
+}
 
 export interface Artist {
   id: string;
@@ -70,8 +79,10 @@ export interface DrawingPrompt {
   tiers: AgeTier[];
   hasSquiggleStarter?: boolean;
   isMashup?: boolean;
+  isAiGenerated?: boolean;
   twoWords?: string[];
   comicPanels?: [string, string, string];
+  suggestedWords?: SuggestedWordItem[];
 }
 
 export interface ChallengeCard {

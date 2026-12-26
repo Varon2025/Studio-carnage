@@ -23,13 +23,20 @@ import hubSaveDrawingImg from '../assets/images/hub_save_drawing_1798277144853.j
 import gameRotatingSheetImg from '../assets/images/game_rotating_sheet_1798277145595.jpg';
 import gameWordClashImg from '../assets/images/game_word_clash_1798277147375.jpg';
 import gameComicStripImg from '../assets/images/game_comic_strip_1798277148103.jpg';
+import hubFamilyGamesImg from '../assets/images/hub_family_games_1798279014692.jpg';
 import {
   CATEGORY_COUNT,
   DUO_CATEGORY_PRESETS,
+  findWordMatchesAcrossBank,
+  getMergedCategoryWords,
+  getMergedTotalWordCount,
+  normalizeWordKey,
   TOTAL_WORD_COUNT,
+  WORD_BANK_CATEGORY_KEYS,
   WORD_BANKS_BY_CATEGORY,
   WORD_CATEGORY_LABELS,
 } from './wordBanks';
+import { loadCustomPrompts, loadCustomWords } from '../utils/storage';
 import {
   EXTRA_DRAWING_PROMPTS,
   EXTRA_MASHUP_ACTIONS,
@@ -41,7 +48,12 @@ import { EXTRA_CHALLENGE_CARDS } from './extraChallenges';
 export {
   CATEGORY_COUNT,
   DUO_CATEGORY_PRESETS,
+  findWordMatchesAcrossBank,
+  getMergedCategoryWords,
+  getMergedTotalWordCount,
+  normalizeWordKey,
   TOTAL_WORD_COUNT,
+  WORD_BANK_CATEGORY_KEYS,
   WORD_BANKS_BY_CATEGORY,
   WORD_CATEGORY_LABELS,
 };
@@ -56,6 +68,7 @@ export const STUDIO_ASSETS = {
   gameRotatingSheet: gameRotatingSheetImg,
   gameWordClash: gameWordClashImg,
   gameComicStrip: gameComicStripImg,
+  hubFamilyGames: hubFamilyGamesImg,
 } as const;
 
 export interface AgeTierMeta {
@@ -1410,6 +1423,19 @@ export function generateMashupPrompt(
   };
 }
 
+export function isPromptTitleInBase(
+  title: string,
+  customPrompts: DrawingPrompt[] = loadCustomPrompts(),
+  extraBuiltInTitles: string[] = []
+): boolean {
+  const key = normalizeWordKey(title);
+  if (!key) return false;
+  if (DRAWING_PROMPTS.some((p) => normalizeWordKey(p.title) === key)) return true;
+  if (customPrompts.some((p) => normalizeWordKey(p.title) === key)) return true;
+  if (extraBuiltInTitles.some((t) => normalizeWordKey(t) === key)) return true;
+  return false;
+}
+
 export function pickPromptForAges(
   ages: number[],
   mode: CarnageMode,
@@ -1424,7 +1450,10 @@ export function pickPromptForAges(
     return generateMashupPrompt(youngest, oldest, mode === 'delire' ? 'delire' : 'detournement');
   }
 
-  let pool = DRAWING_PROMPTS.filter((p) => {
+  const savedCustom = loadCustomPrompts().filter((p) => !p.comicPanels);
+  const allPrompts = [...savedCustom, ...DRAWING_PROMPTS];
+
+  let pool = allPrompts.filter((p) => {
     const modeOk = mode === 'all' || p.mode === mode;
     const ageOk = p.minAge <= youngest && p.maxAge >= oldest;
     return modeOk && ageOk;
@@ -1432,7 +1461,7 @@ export function pickPromptForAges(
 
   // Relax upper bound if group has wide age gap (e.g. 10-year-old + 40-year-old parent)
   if (pool.length < 4) {
-    pool = DRAWING_PROMPTS.filter((p) => {
+    pool = allPrompts.filter((p) => {
       const modeOk = mode === 'all' || p.mode === mode;
       const ageOk = p.minAge <= youngest;
       return modeOk && ageOk;
@@ -1440,7 +1469,7 @@ export function pickPromptForAges(
   }
 
   if (pool.length === 0) {
-    pool = mode === 'all' ? DRAWING_PROMPTS : DRAWING_PROMPTS.filter((p) => p.mode === mode);
+    pool = mode === 'all' ? allPrompts : allPrompts.filter((p) => p.mode === mode);
   }
 
   const fresh = pool.filter((p) => !excludeIds.includes(p.id));
@@ -1564,18 +1593,24 @@ export const RANDOM_SEED_WORDS: string[] = [
 ];
 
 export function pickRandomSeedWord(exclude: string[] = []): string {
-  const lowerExcluded = exclude.map((w) => w.trim().toLowerCase());
-  const pool = RANDOM_SEED_WORDS.filter((w) => !lowerExcluded.includes(w.toLowerCase()));
-  return randomItem(pool.length > 0 ? pool : RANDOM_SEED_WORDS);
+  const lowerExcluded = exclude.map((w) => normalizeWordKey(w));
+  const customFlat = Object.values(loadCustomWords()).flat();
+  const combined = [...customFlat, ...RANDOM_SEED_WORDS];
+  const pool = combined.filter((w) => !lowerExcluded.includes(normalizeWordKey(w)));
+  return randomItem(pool.length > 0 ? pool : combined);
 }
 
-export function pickWordByCategory(category: WordCategory, exclude: string[] = []): string {
-  const lowerExcluded = exclude.map((w) => w.trim().toLowerCase());
+export function pickWordByCategory(
+  category: WordCategory,
+  exclude: string[] = [],
+  customWords = loadCustomWords()
+): string {
+  const lowerExcluded = exclude.map((w) => normalizeWordKey(w));
   const source =
     category === 'all'
-      ? Object.values(WORD_BANKS_BY_CATEGORY).flat()
-      : WORD_BANKS_BY_CATEGORY[category];
-  const pool = source.filter((w) => !lowerExcluded.includes(w.toLowerCase()));
+      ? WORD_BANK_CATEGORY_KEYS.flatMap((cat) => getMergedCategoryWords(cat, customWords))
+      : getMergedCategoryWords(category, customWords);
+  const pool = source.filter((w) => !lowerExcluded.includes(normalizeWordKey(w)));
   return randomItem(pool.length > 0 ? pool : source);
 }
 

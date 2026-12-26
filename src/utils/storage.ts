@@ -1,6 +1,8 @@
 import {
   Artist,
   ContestRound,
+  CustomWordBank,
+  DrawingPrompt,
   FamilyProfileSession,
   FamilySecurityConfig,
   GeneratorSettings,
@@ -12,6 +14,8 @@ const KEYS = {
   settings: 'atelier_carnage_settings_v1',
   security: 'atelier_carnage_security_v1',
   activeProfile: 'atelier_carnage_active_profile_v1',
+  customWords: 'atelier_carnage_custom_words_v1',
+  customPrompts: 'atelier_carnage_custom_prompts_v1',
 };
 
 export const DEFAULT_SECURITY: FamilySecurityConfig = {
@@ -181,6 +185,63 @@ export function saveActiveProfileSession(session: FamilyProfileSession | null): 
     }
   } catch {
     // Ignore
+  }
+}
+
+export function loadCustomWords(): CustomWordBank {
+  try {
+    const raw = localStorage.getItem(KEYS.customWords);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const cleaned: CustomWordBank = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(val)) {
+        const list = val
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim());
+        if (list.length > 0) {
+          cleaned[key as keyof CustomWordBank] = list;
+        }
+      }
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCustomWords(customWords: CustomWordBank): void {
+  try {
+    localStorage.setItem(KEYS.customWords, JSON.stringify(customWords));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadCustomPrompts(): DrawingPrompt[] {
+  try {
+    const raw = localStorage.getItem(KEYS.customPrompts);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is DrawingPrompt =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as DrawingPrompt).id === 'string' &&
+        typeof (item as DrawingPrompt).title === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomPrompts(prompts: DrawingPrompt[]): void {
+  try {
+    localStorage.setItem(KEYS.customPrompts, JSON.stringify(prompts));
+  } catch {
+    // Ignore storage quota issues
   }
 }
 
