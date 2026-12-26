@@ -388,7 +388,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
         throw new Error(
-          'L’API Gemini nécessite un hébergement avec serveur (Vercel gratuit ou votre serveur perso avec GEMINI_API_KEY). Les 1 753 mots et 160+ sujets locaux restent 100 % actifs !'
+          `L’API Gemini nécessite un hébergement avec serveur (Vercel gratuit ou votre serveur perso avec GEMINI_API_KEY). Les ${TOTAL_WORD_COUNT.toLocaleString('fr-FR')} mots et 180+ sujets locaux restent 100 % actifs !`
         );
       }
 

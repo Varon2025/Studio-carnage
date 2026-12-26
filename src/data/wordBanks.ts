@@ -7,6 +7,7 @@ export const WORD_CATEGORY_LABELS: Record<WordCategory, string> = {
   objet: 'Objets & Gadgets',
   personnage: 'Personnages & Métiers',
   celebrites: 'Personnages célèbres',
+  tendances: 'Tendances, YouTube & Auras',
   manga: 'Héros Manga & Anime',
   bd: 'Héros BD & Comics',
   jeux_video: 'Jeux Vidéo',
@@ -226,6 +227,19 @@ const RAW_BANKS: Record<Exclude<WordCategory, 'all'>, string[]> = {
     'Vu de très haut', 'Vu de très bas', 'En gros plan extrême', 'En vue rayon X', 'En coupe (on voit dedans)', 'En train de fondre', 'En train d’exploser en confettis', 'Reflété dans un miroir déformant', 'Sortant d’un écran', 'Dessiné sur un cahier à carreaux',
     'Version double tête', 'Version quatre bras', 'Version ailée', 'Version aquatique', 'Version ninja secret', 'Version roi ou reine', 'Version vacances à la plage', 'Version hiver au ski', 'Version Halloween', 'Version Noël',
   ],
+  tendances: [
+    'Battle d’auras', 'Aura +10 000', 'Aura -10 000', 'Aura cosmique', 'Aura dorée', 'Aura noire et violette',
+    'Miniature YouTube', 'Flèche rouge géante', 'Cercle rouge clickbait', 'Tête choquée YouTube', 'Bouton 1 million d’abonnés', 'Trophée Diamant YouTube',
+    'Screamer rigolo', 'Jumpscare surprise', 'Caméra de nuit 03h00', 'Batterie à 1 %', 'Animatronique', 'Freddy Fazbear', 'Huggy Wuggy', 'Monstre de Doors',
+    'Les Backrooms', 'Couloir infini jaune', 'Monstre en carton', 'Fantôme qui fait BOUH', 'Clignotement de lampe',
+    'Live Twitch', 'Chat qui spamme W', 'Chat qui spamme OMG', 'Don géant en live', 'Micro qui sature', 'Setup gamer LED', 'Chaise gamer volante',
+    '24h dans un magasin', '24h dans un bunker', 'Cache-cache géant', 'Dernier sorti du cercle', 'Colis mystère XXL', 'Unboxing fou', 'Prank qui tourne mal',
+    'Vidéo à 3h du matin', 'Défi ne pas rire', 'Défi 1 € vs 10 000 €', 'Dégustation extrême', 'Piscine de slime', 'Piscine de balles',
+    'Speedrun chrono', 'Clutch à 1 PV', 'Boss final secret', 'Barre de vie géante', 'Game Over', 'Lag de la matrice', 'Bug de collision', 'NPC bloqué dans un mur',
+    'Mode Sigma', 'Giga Chad', 'POV caméra', 'Tier List S/A/B/C', 'Plot Twist', 'Stonks', 'Rickroll', 'Imposteur suspect', 'Éjecté dans l’espace',
+    'Squeezie', 'Inoxtag', 'Michou', 'Amixem', 'Mastu', 'Joyca', 'Fuze III', 'McFly et Carlito', 'Cyprien', 'MrBeast', 'IShowSpeed',
+    'Roblox Obby', 'Brawl Stars', 'Lethal Company', 'Poppy Playtime', 'FNAF', 'Subway Surfers', 'Geometry Dash', 'Fall Guys', 'Among Us', 'Skibidi',
+  ],
 };
 
 export const WORD_BANKS_BY_CATEGORY: Record<Exclude<WordCategory, 'all'>, string[]> = Object.fromEntries(
@@ -245,16 +259,16 @@ export const DUO_CATEGORY_PRESETS: {
   cat1: WordCategory;
   cat2: WordCategory;
 }[] = [
+  { id: 'tendances-animal', label: 'Tendances + Animal', cat1: 'tendances', cat2: 'animal' },
+  { id: 'celeb-tendances', label: 'Célébrité + Tendances', cat1: 'celebrites', cat2: 'tendances' },
   { id: 'animal-adj', label: 'Animal + Adjectif', cat1: 'animal', cat2: 'adjectif' },
   { id: 'animal-action', label: 'Animal + Action', cat1: 'animal', cat2: 'action' },
   { id: 'celeb-action', label: 'Célébrité + Action', cat1: 'celebrites', cat2: 'action' },
-  { id: 'celeb-costume', label: 'Célébrité + Costume', cat1: 'celebrites', cat2: 'costume' },
   { id: 'manga-obj', label: 'Manga + Objet', cat1: 'manga', cat2: 'objet' },
   { id: 'jv-lieu', label: 'Jeux vidéo + Lieu', cat1: 'jeux_video', cat2: 'lieu' },
   { id: 'bd-costume', label: 'BD + Costume', cat1: 'bd', cat2: 'costume' },
   { id: 'manga-bd', label: 'Manga + BD', cat1: 'manga', cat2: 'bd' },
   { id: 'perso-vehicule', label: 'Personnage + Véhicule', cat1: 'personnage', cat2: 'vehicule' },
   { id: 'animal-style', label: 'Animal + Style', cat1: 'animal', cat2: 'style' },
-  { id: 'perso-food', label: 'Personnage + Nourriture', cat1: 'personnage', cat2: 'nourriture' },
-  { id: 'all-all', label: '2 mots libres', cat1: 'all', cat2: 'all' },
+  { id: 'all-all', label: 'Mots 100 % libres', cat1: 'all', cat2: 'all' },
 ];

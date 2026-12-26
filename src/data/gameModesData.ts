@@ -1,4 +1,5 @@
 import { DrawingPrompt, GameModeType } from '../types';
+import { CATEGORY_COUNT, TOTAL_WORD_COUNT } from './wordBanks';
 
 export interface GameModeCardMeta {
   id: GameModeType;
@@ -35,9 +36,9 @@ export const GAME_MODE_CARDS: GameModeCardMeta[] = [
     id: 'word_clash',
     title: 'Mots Express & Mashup',
     shortTitle: 'Mots & Mashup',
-    kicker: '1 753 mots en 15 thèmes',
+    kicker: `${TOTAL_WORD_COUNT.toLocaleString('fr-FR')} mots en ${CATEGORY_COUNT} thèmes`,
     description:
-      'Piochez de 2 à 4 mots improbables (Célébrités, Manga, BD, Animaux…) ou entrez vos propres mots secrets pour créer un mashup.',
+      'Piochez de 2 à 4 mots improbables (Tendances & Auras, Célébrités, Manga, BD, Animaux…) ou entrez vos propres mots secrets pour créer un mashup.',
     meta: '30 s à 5 min · Rapide',
     accentClass: 'text-amber-700',
   },
@@ -324,6 +325,96 @@ export const COMIC_3_PANEL_PROMPTS: DrawingPrompt[] = [
       'Case 3 : Le yéti ressort avec une petite crête punk rose et fait un selfie ravi.',
     ],
   },
+  {
+    id: 'comic-19',
+    title: 'La Battle d’Auras à la cantine',
+    spark: 'Tout ça pour savoir qui aura le dernier yaourt au chocolat.',
+    carnageTip: 'Dessine des éclairs et des plateaux qui lévitent tellement l’aura est puissante !',
+    mode: 'bd',
+    minAge: 8,
+    maxAge: 99,
+    tiers: ['6-9', '10-12', '13-15', '16+'],
+    comicPanels: [
+      'Case 1 : Deux élèves repèrent le tout dernier dessert en même temps — leurs yeux s’illuminent.',
+      'Case 2 : Duel d’auras gigantesque ! Des flammes d’énergie et des éclairs font trembler les tables (+10 000 AURA).',
+      'Case 3 : Pendant qu’ils se fixent, un tout petit chat passe calmement et mange le dessert (-10 000 AURA).',
+    ],
+  },
+  {
+    id: 'comic-20',
+    title: 'Le Screamer qui se fait peur tout seul',
+    spark: 'Même les monstres animatroniques ont parfois les chocottes.',
+    carnageTip: 'Fais la case 2 en très gros plan dramatique !',
+    mode: 'bd',
+    minAge: 8,
+    maxAge: 99,
+    tiers: ['6-9', '10-12', '13-15', '16+'],
+    comicPanels: [
+      'Case 1 : Un monstre se cache dans le noir derrière une porte en chuchotant « Je vais lui faire le pire screamer ! ».',
+      'Case 2 : Il bondit en criant « BOUUUH ! »… droit devant un grand miroir !',
+      'Case 3 : Le monstre s’enfuit en hurlant de peur devant son propre reflet.',
+    ],
+  },
+  {
+    id: 'comic-21',
+    title: 'La miniature YouTube la plus menteuse',
+    spark: 'Ce qu’on voit sur la miniature vs ce qui se passe vraiment dans la vidéo.',
+    carnageTip: 'Mets plein de flèches rouges et de « OMG ! » en case 1.',
+    mode: 'bd',
+    minAge: 8,
+    maxAge: 99,
+    tiers: ['6-9', '10-12', '13-15', '16+'],
+    comicPanels: [
+      'Case 1 : La miniature YouTube : tête choquée, 4 flèches rouges, un requin géant et « J’AI SURVÉCU À UN MONSTRE ! ».',
+      'Case 2 : On clique sur Lecture : le youtubeur arrive au bord d’une minuscule bassine en plastique.',
+      'Case 3 : Le « monstre » est un tout petit poisson rouge qui fait une bulle.',
+    ],
+  },
+  {
+    id: 'comic-22',
+    title: 'Défi 24h dans le magasin de jouets',
+    spark: 'Rester caché toute la nuit sans se faire repérer par le gardien.',
+    carnageTip: 'Cache le personnage au milieu des peluches en case 2 !',
+    mode: 'bd',
+    minAge: 7,
+    maxAge: 99,
+    tiers: ['6-9', '10-12', '13-15', '16+'],
+    comicPanels: [
+      'Case 1 : Deux copains chuchotent face caméra : « 24h cachés ici, c’est parti ! ».',
+      'Case 2 : Le gardien passe avec sa lampe torche devant une pile de peluches… dont une porte des baskets.',
+      'Case 3 : Au matin, le gardien les applaudit et leur demande de passer dans la vidéo !',
+    ],
+  },
+  {
+    id: 'comic-23',
+    title: 'Coincé dans les Backrooms du collège',
+    spark: 'Il ne fallait pas ouvrir la porte mystérieuse au bout du couloir.',
+    carnageTip: 'Dessine des murs jaunes à perte de vue avec des néons qui grésillent.',
+    mode: 'bd',
+    minAge: 10,
+    maxAge: 99,
+    tiers: ['10-12', '13-15', '16+'],
+    comicPanels: [
+      'Case 1 : Un élève ouvre la porte des toilettes et tombe dans un couloir jaune infini.',
+      'Case 2 : Une silhouette géante et flippante arrive au bout du couloir en faisant « BZZZT »…',
+      'Case 3 : C’est juste le prof de sport qui lui tend un sifflet : « Tu as 10 tours de Backrooms à courir ! ».',
+    ],
+  },
+  {
+    id: 'comic-24',
+    title: 'Le Clutch à 1 PV devant 100 000 viewers',
+    spark: 'La pression maximale pendant le grand live de la soirée.',
+    carnageTip: 'Ajoute le chat live qui explose de « W » en case 3 !',
+    mode: 'bd',
+    minAge: 9,
+    maxAge: 99,
+    tiers: ['10-12', '13-15', '16+'],
+    comicPanels: [
+      'Case 1 : Un gamer transpire à grosses gouttes devant son écran : il ne lui reste plus qu’1 PV face au Boss Final.',
+      'Case 2 : Son chat saute soudain sur le clavier en plein combat : « NON PAS MAINTENANT ! ».',
+      'Case 3 : La patte du chat déclenche le combo secret : « VICTOIRE ! » — le chat live devient fou.',
+    ],
+  },
 ];
 
 export interface RotatingTwist {
@@ -393,6 +484,26 @@ export const ROTATING_SHEET_TWISTS: RotatingTwist[] = [
     title: 'Le grand final !',
     instruction: 'Complétez le dessin pour lui donner une fin épique et ajoutez un titre drôle en haut de la feuille !',
   },
+  {
+    id: 'rot-13',
+    title: 'Boost +10 000 AURA !',
+    instruction: 'Ajoutez une énorme aura d’éclairs ou de flammes autour du personnage et écrivez « +10 000 AURA » !',
+  },
+  {
+    id: 'rot-14',
+    title: 'Flèche rouge YouTube',
+    instruction: 'Entourez un détail du dessin en rouge et ajoutez une grosse flèche clickbait avec « OMG ! ».',
+  },
+  {
+    id: 'rot-15',
+    title: 'Screamer dans le coin',
+    instruction: 'Faites surgir un monstre rigolo ou un animatronique qui fait « BOUH ! » depuis le bord de la feuille !',
+  },
+  {
+    id: 'rot-16',
+    title: 'Chat Live en folie',
+    instruction: 'Ajoutez une mini barre de chat live sur le côté avec 3 commentaires drôles (« W », « -1000 aura », « GG ») !',
+  },
 ];
 
 export interface FunAwardOption {
@@ -456,6 +567,22 @@ export const FUN_FAMILY_AWARDS: FunAwardOption[] = [
   {
     label: 'Prix du trait supersonique',
     desc: 'Incroyable d’avoir réussi à dessiner autant en si peu de temps.',
+  },
+  {
+    label: 'Prix +10 000 AURA',
+    desc: 'Pour le dessin avec le plus de charisme, de style et d’énergie pure !',
+  },
+  {
+    label: 'Prix -10 000 AURA (le plus drôle)',
+    desc: 'Pour la catastrophe ou la situation la plus gênante et hilarante.',
+  },
+  {
+    label: 'Prix Meilleure Miniature YouTube',
+    desc: 'On cliquerait direct sur cette vidéo — 10 millions de vues garanties !',
+  },
+  {
+    label: 'Prix du Meilleur Screamer',
+    desc: 'Le monstre ou la surprise qui nous a le plus fait sursauter (de rire).',
   },
 ];
 

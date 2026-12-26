@@ -21,6 +21,7 @@ export type WordCategory =
   | 'objet'
   | 'personnage'
   | 'celebrites'
+  | 'tendances'
   | 'manga'
   | 'bd'
   | 'jeux_video'

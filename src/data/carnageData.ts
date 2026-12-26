@@ -31,6 +31,7 @@ import {
   EXTRA_MASHUP_SUBJECTS,
   EXTRA_MASHUP_TWISTS,
 } from './extraPrompts';
+import { EXTRA_CHALLENGE_CARDS } from './extraChallenges';
 
 export {
   CATEGORY_COUNT,
@@ -1277,7 +1278,10 @@ export const CHALLENGE_CARDS: ChallengeCard[] = [
     maxAge: 99,
     tiers: ['10-12', '13-15', '16+'],
   },
+  ...EXTRA_CHALLENGE_CARDS,
 ];
+
+export const TOTAL_CHALLENGE_COUNT = CHALLENGE_CARDS.length;
 
 export const MID_ROUND_EVENTS: MidRoundEvent[] = [
   {
@@ -1435,11 +1439,10 @@ export function pickPromptForAges(
 }
 
 function getAllowedIntensities(intensity: IntensityLevel, age: number): IntensityLevel[] {
-  // Younger kids get slightly gentler peak when 'pimente' is selected, while teens can get full spice
+  // Older players always have access to younger/gentler tiers as well as their own age-tier challenges
   if (intensity === 'cool') return ['cool'];
   if (intensity === 'pimente') {
-    if (age >= 13) return ['pimente', 'carnage'];
-    if (age <= 9) return ['cool', 'pimente'];
+    if (age >= 13) return ['cool', 'pimente', 'carnage'];
     return ['cool', 'pimente'];
   }
   return ['pimente', 'carnage'];
