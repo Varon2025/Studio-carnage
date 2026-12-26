@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Check,
+  FolderOpen,
   KeyRound,
   Lock,
   Minus,
@@ -24,13 +25,26 @@ interface ArtistsViewProps {
   onUpdateSecurity: (patch: Partial<FamilySecurityConfig>) => void;
   onOpenProfileSwitcher: () => void;
   onUpdateArtist: (id: string, patch: Partial<Artist>) => void;
-  onAddArtist: (name: string, age: number, color: ArtistColorKey) => void;
+  onAddArtist: (
+    name: string,
+    age: number,
+    color: ArtistColorKey,
+    access?: { pin?: string; password?: string }
+  ) => void;
   onRemoveArtist: (id: string) => void;
   onResetScores: () => void;
   onGoToGenerator: () => void;
 }
 
+type ChildAccessMode = 'free' | 'pin' | 'password';
+
 const COLOR_KEYS: ArtistColorKey[] = ['cobalt', 'crimson', 'amber', 'emerald', 'violet', 'slate'];
+
+function getCurrentAccessMode(artist: Artist): ChildAccessMode {
+  if (artist.password?.trim()) return 'password';
+  if (artist.pin && artist.pin.length === 4) return 'pin';
+  return 'free';
+}
 
 export const ArtistsView: React.FC<ArtistsViewProps> = ({
   artists,
@@ -44,26 +58,98 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   onResetScores,
   onGoToGenerator,
 }) => {
+  // New player form state
   const [newName, setNewName] = useState('');
   const [newAge, setNewAge] = useState(11);
   const [newColor, setNewColor] = useState<ArtistColorKey>('amber');
+  const [newAccessMode, setNewAccessMode] = useState<ChildAccessMode>('free');
+  const [newAccessSecret, setNewAccessSecret] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
 
   // Parent PIN editor state
   const [parentPinDraft, setParentPinDraft] = useState(security.parentPin);
   const [parentPinSaved, setParentPinSaved] = useState(false);
-  const [childPinDrafts, setChildPinDrafts] = useState<Record<string, string>>(() =>
-    Object.fromEntries(artists.map((a) => [a.id, a.pin ?? '']))
-  );
-  const [savedChildPinId, setSavedChildPinId] = useState<string | null>(null);
+
+  // Per-child access editor drafts
+  const [accessModeDrafts, setAccessModeDrafts] = useState<Record<string, ChildAccessMode>>({});
+  const [accessSecretDrafts, setAccessSecretDrafts] = useState<Record<string, string>>({});
+  const [savedAccessId, setSavedAccessId] = useState<string | null>(null);
+
+  const getDraftMode = (artist: Artist): ChildAccessMode =>
+    accessModeDrafts[artist.id] ?? getCurrentAccessMode(artist);
+
+  const getDraftSecret = (artist: Artist): string => {
+    if (accessSecretDrafts[artist.id] !== undefined) return accessSecretDrafts[artist.id];
+    const mode = getDraftMode(artist);
+    if (mode === 'pin') return artist.pin ?? '';
+    if (mode === 'password') return artist.password ?? '';
+    return '';
+  };
+
+  const handleSelectChildAccessMode = (artist: Artist, mode: ChildAccessMode) => {
+    setAccessModeDrafts((prev) => ({ ...prev, [artist.id]: mode }));
+    if (mode === 'free') {
+      setAccessSecretDrafts((prev) => ({ ...prev, [artist.id]: '' }));
+      onUpdateArtist(artist.id, { pin: undefined, password: undefined });
+      setSavedAccessId(artist.id);
+      setTimeout(() => setSavedAccessId(null), 1800);
+    } else if (mode === 'pin') {
+      setAccessSecretDrafts((prev) => ({ ...prev, [artist.id]: artist.pin ?? '' }));
+    } else {
+      setAccessSecretDrafts((prev) => ({ ...prev, [artist.id]: artist.password ?? '' }));
+    }
+  };
+
+  const handleSaveChildAccess = (artist: Artist) => {
+    const mode = getDraftMode(artist);
+    const raw = getDraftSecret(artist);
+
+    if (mode === 'free') {
+      onUpdateArtist(artist.id, { pin: undefined, password: undefined });
+      setSavedAccessId(artist.id);
+      setTimeout(() => setSavedAccessId(null), 2000);
+      return;
+    }
+
+    if (mode === 'pin') {
+      const cleanPin = raw.replace(/\D/g, '').slice(0, 4);
+      if (cleanPin.length !== 4) return;
+      onUpdateArtist(artist.id, { pin: cleanPin, password: undefined });
+      setAccessSecretDrafts((prev) => ({ ...prev, [artist.id]: cleanPin }));
+      setSavedAccessId(artist.id);
+      setTimeout(() => setSavedAccessId(null), 2000);
+      return;
+    }
+
+    const cleanPassword = raw.trim();
+    if (cleanPassword.length < 2) return;
+    onUpdateArtist(artist.id, { password: cleanPassword, pin: undefined });
+    setAccessSecretDrafts((prev) => ({ ...prev, [artist.id]: cleanPassword }));
+    setSavedAccessId(artist.id);
+    setTimeout(() => setSavedAccessId(null), 2000);
+  };
 
   const handleSubmitNew = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = newName.trim();
     if (!cleaned) return;
-    onAddArtist(cleaned, Math.min(99, Math.max(5, newAge)), newColor);
+
+    let access: { pin?: string; password?: string } | undefined;
+    if (newAccessMode === 'pin') {
+      const cleanPin = newAccessSecret.replace(/\D/g, '').slice(0, 4);
+      if (cleanPin.length !== 4) return;
+      access = { pin: cleanPin };
+    } else if (newAccessMode === 'password') {
+      const cleanPwd = newAccessSecret.trim();
+      if (cleanPwd.length < 2) return;
+      access = { password: cleanPwd };
+    }
+
+    onAddArtist(cleaned, Math.min(99, Math.max(5, newAge)), newColor, access);
     setNewName('');
     setNewAge(10);
+    setNewAccessMode('free');
+    setNewAccessSecret('');
     const nextColor = COLOR_KEYS[(artists.length + 1) % COLOR_KEYS.length];
     setNewColor(nextColor);
   };
@@ -78,20 +164,11 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     setTimeout(() => setParentPinSaved(false), 2500);
   };
 
-  const handleSaveChildPin = (artistId: string) => {
-    const raw = (childPinDrafts[artistId] ?? '').replace(/\D/g, '').slice(0, 4);
-    if (raw.length === 0) {
-      onUpdateArtist(artistId, { pin: undefined });
-      setChildPinDrafts((prev) => ({ ...prev, [artistId]: '' }));
-      setSavedChildPinId(artistId);
-      setTimeout(() => setSavedChildPinId(null), 2000);
-    } else if (raw.length === 4) {
-      onUpdateArtist(artistId, { pin: raw });
-      setChildPinDrafts((prev) => ({ ...prev, [artistId]: raw }));
-      setSavedChildPinId(artistId);
-      setTimeout(() => setSavedChildPinId(null), 2000);
-    }
-  };
+  const canSubmitNewPlayer =
+    Boolean(newName.trim()) &&
+    (newAccessMode === 'free' ||
+      (newAccessMode === 'pin' && newAccessSecret.replace(/\D/g, '').length === 4) ||
+      (newAccessMode === 'password' && newAccessSecret.trim().length >= 2));
 
   return (
     <div className="space-y-8">
@@ -99,12 +176,12 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
       <section className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <p className="text-xs font-medium text-zinc-500">
-            Gestion des participants & tranches d’âge
+            Gestion des participants, accès & dossiers de rangement
           </p>
           <h1 className="text-3xl font-extrabold text-zinc-950">Les artistes de la table</h1>
           <p className="text-sm text-zinc-600 max-w-2xl">
             {isParent
-              ? 'Modifiez les prénoms, l’âge exact et les codes PIN enfants : les idées de dessins et défis s’ajustent automatiquement.'
+              ? 'Configurez les codes PIN ou mots de passe de chaque enfant, ajoutez des joueurs et gérez les âges : chaque joueur dispose automatiquement de son propre dossier de dessins.'
               : 'Consulte les profils et le tableau des trophées de la famille.'}
           </p>
         </div>
@@ -152,21 +229,23 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         </div>
       </section>
 
-      {/* Family Private Access & PIN Settings (Parent) OR Friendly Child Mode Banner */}
+      {/* Family Private Access & Child PIN/Password Manager (Parent) OR Friendly Child Mode Banner */}
       {isParent ? (
-        <section className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-5">
+        <section className="bg-white border-2 border-zinc-200 rounded-2xl p-5 sm:p-6 space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-zinc-100">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-xs font-semibold text-blue-700">
                 <ShieldCheck className="w-4 h-4" />
-                <span>Accès familial privé & codes PIN</span>
+                <span>Contrôle Parent · Codes PIN, mots de passe & dossiers</span>
               </div>
               <h2 className="font-display font-bold text-xl text-zinc-950">
-                Contrôle Parent & accès enfants
+                Configurer les accès enfants & parents
               </h2>
               <p className="text-xs text-zinc-600">
-                Google Drive est verrouillé exclusivement sur votre compte ({ALLOWED_OWNER_EMAIL}).
-                Les enfants choisissent simplement leur profil sans compte Google.
+                Google Drive reste lié uniquement au compte Parent ({ALLOWED_OWNER_EMAIL}). Chaque
+                enfant ou joueur ajouté se connecte avec son prénom (+ code PIN 4 chiffres ou mot de
+                passe au choix) et possède automatiquement son sous-dossier{' '}
+                <strong className="text-zinc-900">dessins / Prénom</strong>.
               </p>
             </div>
 
@@ -176,15 +255,75 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
               className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-zinc-900 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Users className="w-3.5 h-3.5" />
-              Changer de profil / Verrouiller
+              Tester l’écran de connexion
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
+          {/* Quick Overview of All Players' Access & Drive Folders */}
+          <div className="space-y-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+              Accès rapides & dossiers de rangement ({artists.length} joueurs)
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {artists.map((artist) => {
+                const colorStyle = ARTIST_COLOR_STYLES[artist.color];
+                const mode = getCurrentAccessMode(artist);
+                return (
+                  <div
+                    key={`summary-${artist.id}`}
+                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-zinc-50 border border-zinc-200"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`w-9 h-9 rounded-xl ${colorStyle.swatch} text-white font-display font-extrabold text-sm flex items-center justify-center shrink-0`}
+                      >
+                        {artist.name.slice(0, 1).toUpperCase() || '?'}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-zinc-950 truncate">{artist.name}</p>
+                        <p className="text-[11px] text-zinc-500 flex items-center gap-1 truncate">
+                          <FolderOpen className="w-3 h-3 text-blue-700 shrink-0" />
+                          <span className="truncate">dessins / {artist.name || 'Famille'}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`text-[11px] font-bold shrink-0 inline-flex items-center gap-1 ${
+                        mode === 'free' ? 'text-emerald-700' : 'text-blue-700'
+                      }`}
+                    >
+                      {mode === 'pin' ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          PIN actif
+                        </>
+                      ) : mode === 'password' ? (
+                        <>
+                          <KeyRound className="w-3.5 h-3.5" />
+                          Mot de passe
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="w-3.5 h-3.5" />
+                          Accès direct
+                        </>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start pt-2 border-t border-zinc-100">
             {/* Parent PIN Form */}
             <form onSubmit={handleSaveParentPin} className="space-y-2">
-              <label htmlFor="parent-pin-input" className="text-xs font-semibold text-zinc-700 block">
-                Code PIN Parent (4 chiffres)
+              <label
+                htmlFor="parent-pin-input"
+                className="text-xs font-semibold text-zinc-700 block"
+              >
+                Code PIN Parent hors ligne (4 chiffres)
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -216,7 +355,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                 </button>
               </div>
               <p className="text-xs text-zinc-500">
-                Protège la suppression des dessins, la remise à zéro et les réglages.
+                Permet d’ouvrir l’espace Parent même sans connexion Google.
               </p>
             </form>
 
@@ -226,9 +365,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                 <input
                   type="checkbox"
                   checked={security.requireLoginOnStart}
-                  onChange={(e) =>
-                    onUpdateSecurity({ requireLoginOnStart: e.target.checked })
-                  }
+                  onChange={(e) => onUpdateSecurity({ requireLoginOnStart: e.target.checked })}
                   className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-blue-700 focus:ring-blue-700"
                 />
                 <div className="space-y-0.5">
@@ -250,8 +387,8 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
             <div className="space-y-0.5">
               <p className="text-sm font-bold text-zinc-900">Mode enfant actif</p>
               <p className="text-xs text-zinc-600">
-                La modification des profils, des codes PIN et la remise à zéro des scores sont
-                réservées à l’espace Parent.
+                La modification des profils, des codes PIN/mots de passe et l’ajout de joueurs sont
+                réservés à l’espace Parent.
               </p>
             </div>
           </div>
@@ -271,9 +408,16 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         {artists.map((artist) => {
           const colorStyle = ARTIST_COLOR_STYLES[artist.color];
           const tierMeta = getAgeTierMeta(artist.age);
-          const draftPin = childPinDrafts[artist.id] ?? artist.pin ?? '';
-          const pinChanged = draftPin !== (artist.pin ?? '');
-          const pinValid = draftPin.length === 0 || draftPin.length === 4;
+          const draftMode = getDraftMode(artist);
+          const draftSecret = getDraftSecret(artist);
+          const currentMode = getCurrentAccessMode(artist);
+          const currentSecret =
+            currentMode === 'pin' ? artist.pin ?? '' : currentMode === 'password' ? artist.password ?? '' : '';
+          const accessValid =
+            draftMode === 'free' ||
+            (draftMode === 'pin' && draftSecret.replace(/\D/g, '').length === 4) ||
+            (draftMode === 'password' && draftSecret.trim().length >= 2);
+          const accessChanged = draftMode !== currentMode || draftSecret.trim() !== currentSecret;
 
           return (
             <div
@@ -388,52 +532,82 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                 </div>
               )}
 
-              {/* Child PIN Setup (Parent only) */}
+              {/* Child Access Mode Setup: Libre | Code PIN (4 chiffres) | Mot de passe (Parent only) */}
               {isParent && (
-                <div className="space-y-2 pt-3 border-t border-zinc-100">
+                <div className="space-y-3 pt-3 border-t border-zinc-100">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label
-                      htmlFor={`pin-${artist.id}`}
-                      className="text-xs font-semibold text-zinc-700 inline-flex items-center gap-1.5"
-                    >
-                      {artist.pin ? (
-                        <Lock className="w-3.5 h-3.5 text-blue-700" />
+                    <span className="text-xs font-semibold text-zinc-700 inline-flex items-center gap-1.5">
+                      {currentMode === 'free' ? (
+                        <Unlock className="w-3.5 h-3.5 text-emerald-600" />
                       ) : (
-                        <Unlock className="w-3.5 h-3.5 text-zinc-400" />
+                        <Lock className="w-3.5 h-3.5 text-blue-700" />
                       )}
-                      Code PIN enfant (optionnel)
-                    </label>
+                      Connexion de {artist.name}
+                    </span>
 
+                    <div className="inline-flex bg-zinc-100 rounded-lg p-0.5 gap-0.5">
+                      {(
+                        [
+                          { id: 'free', label: 'Libre' },
+                          { id: 'pin', label: 'Code PIN' },
+                          { id: 'password', label: 'Mot de passe' },
+                        ] as { id: ChildAccessMode; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectChildAccessMode(artist, opt.id)}
+                          className={`px-2.5 py-1.5 min-h-[34px] rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                            draftMode === opt.id
+                              ? 'bg-white text-zinc-950 shadow-xs'
+                              : 'text-zinc-600 hover:text-zinc-950'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {draftMode !== 'free' && (
                     <div className="flex items-center gap-2">
                       <input
-                        id={`pin-${artist.id}`}
+                        id={`access-${artist.id}`}
                         type="text"
-                        inputMode="numeric"
-                        maxLength={4}
-                        value={draftPin}
-                        onChange={(e) =>
-                          setChildPinDrafts((prev) => ({
-                            ...prev,
-                            [artist.id]: e.target.value.replace(/\D/g, '').slice(0, 4),
-                          }))
+                        inputMode={draftMode === 'pin' ? 'numeric' : 'text'}
+                        maxLength={draftMode === 'pin' ? 4 : 32}
+                        value={draftSecret}
+                        onChange={(e) => {
+                          const val =
+                            draftMode === 'pin'
+                              ? e.target.value.replace(/\D/g, '').slice(0, 4)
+                              : e.target.value;
+                          setAccessSecretDrafts((prev) => ({ ...prev, [artist.id]: val }));
+                        }}
+                        placeholder={
+                          draftMode === 'pin' ? '4 chiffres (ex. 1234)' : 'Ex. dragon2026'
                         }
-                        placeholder="Aucun"
-                        className="w-24 px-2.5 py-1.5 min-h-[38px] text-base sm:text-xs font-mono font-bold tracking-widest text-center bg-zinc-50 border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700"
+                        className={`flex-1 px-3 py-2 min-h-[40px] text-sm bg-zinc-50 border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700 ${
+                          draftMode === 'pin' ? 'font-mono font-bold tracking-widest' : 'font-medium'
+                        }`}
                       />
                       <button
                         type="button"
-                        disabled={!pinValid || !pinChanged}
-                        onClick={() => handleSaveChildPin(artist.id)}
-                        className="px-3 py-1.5 min-h-[38px] text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
+                        disabled={!accessValid || !accessChanged}
+                        onClick={() => handleSaveChildAccess(artist)}
+                        className="px-4 py-2 min-h-[40px] text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer shrink-0"
                       >
-                        {savedChildPinId === artist.id ? 'OK' : 'Valider'}
+                        {savedAccessId === artist.id ? 'Enregistré ✓' : 'Valider'}
                       </button>
                     </div>
-                  </div>
+                  )}
+
                   <p className="text-[11px] text-zinc-500">
-                    {artist.pin
-                      ? 'Code actif à 4 chiffres. Vide le champ puis valide pour repasser en accès direct.'
-                      : 'Laisse vide pour un accès en 1 clic, ou saisis 4 chiffres pour un code secret enfant.'}
+                    {draftMode === 'free'
+                      ? `Accès en 1 clic sans mot de passe. Dossier Drive : dessins / ${artist.name || 'Famille'}.`
+                      : draftMode === 'pin'
+                        ? 'Code secret à 4 chiffres avec gros pavé numérique sur l’écran de connexion.'
+                        : 'Mot de passe texte (au moins 2 caractères) demandé à l’ouverture du profil.'}
                   </p>
                 </div>
               )}
@@ -501,11 +675,12 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-zinc-900 font-display font-bold text-lg">
                 <UserPlus className="w-5 h-5 text-blue-700" />
-                <h2>Ajouter un participant</h2>
+                <h2>Ajouter un joueur</h2>
               </div>
               <p className="text-sm text-zinc-600">
-                Un parent, un copain ou un cousin veut rejoindre le concours ? Ajoutez son profil
-                avec son âge.
+                Ajoutez un enfant, un parent ou un copain : son profil apparaît immédiatement à la
+                connexion, dans les défis et ses dessins se rangent automatiquement dans son propre
+                dossier.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -545,6 +720,60 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                 </div>
               </div>
 
+              {/* Optional Access Mode right on creation */}
+              <div className="space-y-2">
+                <span className="text-xs font-medium text-zinc-600 block">
+                  Accès au profil (optionnel)
+                </span>
+                <div className="inline-flex bg-white border border-zinc-200 rounded-lg p-0.5 gap-0.5">
+                  {(
+                    [
+                      { id: 'free', label: 'Libre' },
+                      { id: 'pin', label: 'Code PIN' },
+                      { id: 'password', label: 'Mot de passe' },
+                    ] as { id: ChildAccessMode; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setNewAccessMode(opt.id);
+                        setNewAccessSecret('');
+                      }}
+                      className={`px-2.5 py-1.5 min-h-[34px] rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                        newAccessMode === opt.id
+                          ? 'bg-zinc-900 text-white'
+                          : 'text-zinc-600 hover:text-zinc-950'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {newAccessMode !== 'free' && (
+                  <input
+                    type="text"
+                    inputMode={newAccessMode === 'pin' ? 'numeric' : 'text'}
+                    maxLength={newAccessMode === 'pin' ? 4 : 32}
+                    value={newAccessSecret}
+                    onChange={(e) =>
+                      setNewAccessSecret(
+                        newAccessMode === 'pin'
+                          ? e.target.value.replace(/\D/g, '').slice(0, 4)
+                          : e.target.value
+                      )
+                    }
+                    placeholder={
+                      newAccessMode === 'pin'
+                        ? 'Code PIN 4 chiffres (ex. 1234)'
+                        : 'Mot de passe (ex. superchat)'
+                    }
+                    className="w-full px-3 py-2 min-h-[40px] text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700"
+                  />
+                )}
+              </div>
+
               <div className="flex items-center gap-2">
                 {COLOR_KEYS.map((colorKey) => (
                   <button
@@ -558,11 +787,21 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                   />
                 ))}
               </div>
+
+              {newName.trim() && (
+                <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 flex items-center gap-2">
+                  <FolderOpen className="w-4 h-4 shrink-0" />
+                  <span>
+                    Rangement auto Google Drive : <strong>dessins / {newName.trim()}</strong> avec
+                    la date devant chaque fichier.
+                  </span>
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
-              disabled={!newName.trim()}
+              disabled={!canSubmitNewPlayer}
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 rounded-xl transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />

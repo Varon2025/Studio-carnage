@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Archive, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Archive, Cloud, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'lucide-react';
 import {
+  AcceptedMission,
   ActiveDraw,
   AppView,
   Artist,
   ArtistColorKey,
   CarnageMode,
+  ChallengeCard,
   ContestRound,
   CustomWordBank,
   DrawingPrompt,
   FamilyProfileSession,
   FamilySecurityConfig,
+  GameModeType,
   GeneratorSettings,
+  MissionUploadPrefill,
   SuggestedWordItem,
   WordBankCategory,
 } from './types';
@@ -26,13 +30,17 @@ import {
 } from './data/carnageData';
 import { COMIC_3_PANEL_PROMPTS } from './data/gameModesData';
 import {
+  loadAcceptedMissions,
   loadActiveProfileSession,
   loadArchives,
   loadArtists,
   loadCustomPrompts,
   loadCustomWords,
+  loadSavedActiveDraw,
   loadSecurityConfig,
   loadSettings,
+  saveAcceptedMissions,
+  saveActiveDraw,
   saveActiveProfileSession,
   saveArchives,
   saveArtists,
@@ -50,6 +58,7 @@ import {
   logout,
   UnauthorizedAccountError,
 } from './services/googleAuth';
+import { DriveAuthError, uploadDrawingToDrive } from './services/googleDrive';
 import { GeneratorView } from './components/GeneratorView';
 import { ContestView } from './components/ContestView';
 import { ArtistsView } from './components/ArtistsView';
@@ -73,8 +82,11 @@ export default function App() {
   const [archives, setArchives] = useState<ContestRound[]>(() => loadArchives());
   const [customWords, setCustomWords] = useState<CustomWordBank>(() => loadCustomWords());
   const [customPrompts, setCustomPrompts] = useState<DrawingPrompt[]>(() => loadCustomPrompts());
-  const [draw, setDraw] = useState<ActiveDraw>(() =>
-    createActiveDraw(loadArtists(), loadSettings(), null)
+  const [acceptedMissions, setAcceptedMissions] = useState<AcceptedMission[]>(() =>
+    loadAcceptedMissions()
+  );
+  const [draw, setDraw] = useState<ActiveDraw>(
+    () => loadSavedActiveDraw() ?? createActiveDraw(loadArtists(), loadSettings(), null)
   );
 
   // Family profile & PIN access state
@@ -87,13 +99,18 @@ export default function App() {
   });
   const [showProfileSwitcher, setShowProfileSwitcher] = useState(false);
   const [autoOpenUploader, setAutoOpenUploader] = useState(false);
+  const [missionUploadPrefill, setMissionUploadPrefill] = useState<MissionUploadPrefill | null>(
+    null
+  );
 
   // Google Drive auth state — access token kept strictly in memory
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [driveUser, setDriveUser] = useState<DriveAuthUser | null>(null);
   const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const autoSyncingIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     saveSecurityConfig(security);
@@ -130,6 +147,7 @@ export default function App() {
       const { user, accessToken } = await googleSignIn();
       setDriveUser(user);
       setDriveToken(accessToken);
+      setOfflineMode(false);
       return true;
     } catch (err: unknown) {
       if (err instanceof UnauthorizedAccountError) {
@@ -175,6 +193,9 @@ export default function App() {
     await logout();
     setDriveUser(null);
     setDriveToken(null);
+    setOfflineMode(false);
+    setActiveSession(null);
+    setShowProfileSwitcher(false);
     setAuthNotice(null);
   }, []);
 
@@ -183,6 +204,77 @@ export default function App() {
     setDriveToken(null);
     setAuthNotice('Votre session Google Drive a expiré. Reconnectez-vous pour continuer.');
   }, []);
+
+  // Automatically sync any local-only unsynced drawings to Google Drive as soon as Drive is connected
+  useEffect(() => {
+    if (!driveToken) return;
+    const pending = archives.flatMap((round) =>
+      round.photos
+        .filter((photo) => !photo.driveFileId && !autoSyncingIdsRef.current.has(photo.id))
+        .map((photo) => ({ round, photo }))
+    );
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const { round, photo } of pending) {
+        if (cancelled) break;
+        autoSyncingIdsRef.current.add(photo.id);
+        try {
+          const matchedArtist = photo.artistId
+            ? artists.find((a) => a.id === photo.artistId)
+            : null;
+          const artistName =
+            matchedArtist?.name ||
+            round.participantSummaries.find((p) => p.artistId === photo.artistId)?.artistName ||
+            round.participantSummaries[0]?.artistName ||
+            'Famille';
+          const uploaded = await uploadDrawingToDrive(driveToken, {
+            dataUrl: photo.dataUrl,
+            title: round.promptSummary || 'Dessin libre',
+            originalFileName: photo.originalFileName,
+            artistName,
+            entryType: round.entryType ?? 'contest',
+            gameType: round.gameType,
+            roundId: round.id,
+            dateIso: round.dateIso,
+            note: round.note,
+          });
+          if (!cancelled) {
+            setArchives((prev) =>
+              prev.map((r) =>
+                r.id === round.id
+                  ? {
+                      ...r,
+                      photos: r.photos.map((p) =>
+                        p.id === photo.id
+                          ? {
+                              ...p,
+                              driveFileId: uploaded.id,
+                              driveFileName: uploaded.name,
+                              driveFolderName: uploaded.childFolderName,
+                            }
+                          : p
+                      ),
+                    }
+                  : r
+              )
+            );
+          }
+        } catch (err) {
+          autoSyncingIdsRef.current.delete(photo.id);
+          if (err instanceof DriveAuthError) {
+            handleDriveAuthExpired();
+            break;
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [driveToken, archives, artists, handleDriveAuthExpired]);
 
   const handleUpdateSecurity = (patch: Partial<FamilySecurityConfig>) => {
     setSecurity((prev) => ({ ...prev, ...patch }));
@@ -214,6 +306,121 @@ export default function App() {
   useEffect(() => {
     saveCustomPrompts(customPrompts);
   }, [customPrompts]);
+
+  useEffect(() => {
+    saveAcceptedMissions(acceptedMissions);
+  }, [acceptedMissions]);
+
+  useEffect(() => {
+    saveActiveDraw(draw);
+  }, [draw]);
+
+  const handleAcceptMission = (payload: {
+    artistId: string | 'all';
+    artistName: string;
+    gameType: GameModeType;
+    prompt: DrawingPrompt;
+    challenges: ChallengeCard[];
+    drawSnapshot: ActiveDraw;
+  }) => {
+    const nowIso = new Date().toISOString();
+    const titleKey = normalizeWordKey(payload.prompt.title);
+    setAcceptedMissions((prev) => {
+      const existingIdx = prev.findIndex(
+        (m) =>
+          m.status === 'active' &&
+          m.artistId === payload.artistId &&
+          normalizeWordKey(m.prompt.title) === titleKey
+      );
+      if (existingIdx !== -1) {
+        // Refresh challenges & timestamp if re-accepted
+        const updated = [...prev];
+        updated[existingIdx] = {
+          ...updated[existingIdx],
+          acceptedAtIso: nowIso,
+          gameType: payload.gameType,
+          prompt: payload.prompt,
+          challenges: payload.challenges,
+          drawSnapshot: payload.drawSnapshot,
+        };
+        return updated;
+      }
+      const nextMission: AcceptedMission = {
+        id: `mission-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        acceptedAtIso: nowIso,
+        artistId: payload.artistId,
+        artistName: payload.artistName,
+        gameType: payload.gameType,
+        prompt: payload.prompt,
+        challenges: payload.challenges,
+        status: 'active',
+        drawSnapshot: payload.drawSnapshot,
+      };
+      return [nextMission, ...prev];
+    });
+    playDrawSound(settings.soundEnabled);
+  };
+
+  const handleResumeMission = (mission: AcceptedMission) => {
+    setSettings((prev) => ({ ...prev, gameType: mission.gameType }));
+    if (mission.drawSnapshot) {
+      setDraw(mission.drawSnapshot);
+    } else {
+      setDraw((prev) => ({
+        ...prev,
+        sharedPrompt: mission.prompt,
+        sharedPromptChoices: [mission.prompt],
+        sharedChallenges: mission.challenges,
+        assignments: prev.assignments.map((a) =>
+          mission.artistId === 'all' || a.artistId === mission.artistId
+            ? { ...a, prompt: mission.prompt, challenges: mission.challenges }
+            : a
+        ),
+      }));
+    }
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleUploadDrawingForMission = (mission: AcceptedMission) => {
+    setMissionUploadPrefill({
+      missionId: mission.id,
+      artistId: mission.artistId !== 'all' ? mission.artistId : undefined,
+      title: mission.prompt.title,
+      gameType: mission.gameType,
+    });
+    setView('archives');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleMarkMissionCompleted = (missionId: string) => {
+    setAcceptedMissions((prev) =>
+      prev.map((m) =>
+        m.id === missionId
+          ? { ...m, status: 'completed', completedAtIso: new Date().toISOString() }
+          : m
+      )
+    );
+  };
+
+  const handleToggleMissionCompleted = (missionId: string) => {
+    setAcceptedMissions((prev) =>
+      prev.map((m) =>
+        m.id === missionId
+          ? {
+              ...m,
+              status: m.status === 'completed' ? 'active' : 'completed',
+              completedAtIso:
+                m.status === 'completed' ? undefined : new Date().toISOString(),
+            }
+          : m
+      )
+    );
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleDeleteMission = (missionId: string) => {
+    setAcceptedMissions((prev) => prev.filter((m) => m.id !== missionId));
+  };
 
   const handleAddCustomWord = (category: WordBankCategory, rawWord: string) => {
     const clean = rawWord.trim();
@@ -338,13 +545,23 @@ export default function App() {
     }
   };
 
-  const handleAddArtist = (name: string, age: number, color: ArtistColorKey) => {
+  const handleAddArtist = (
+    name: string,
+    age: number,
+    color: ArtistColorKey,
+    access?: { pin?: string; password?: string },
+    role?: 'child' | 'parent'
+  ): Artist => {
+    const resolvedRole: 'child' | 'parent' = role ?? (age >= 18 ? 'parent' : 'child');
     const newArtist: Artist = {
       id: `artist-${Date.now()}`,
       name,
       age,
+      role: resolvedRole,
       color,
-      active: true,
+      active: resolvedRole === 'child',
+      pin: access?.pin,
+      password: access?.password,
       totalPoints: 0,
       roundsPlayed: 0,
       trophies: { creativity: 0, laughter: 0, challenge: 0 },
@@ -353,6 +570,7 @@ export default function App() {
     setArtists(updated);
     setDraw((prev) => createActiveDraw(updated, settings, prev));
     playDrawSound(settings.soundEnabled);
+    return newArtist;
   };
 
   const handleRemoveArtist = (id: string) => {
@@ -690,30 +908,46 @@ export default function App() {
     );
   };
 
-  // Show the family profile / PIN lock screen on launch or when switching profile
-  if (!activeSession || showProfileSwitcher) {
+  // Step 1 (Primary Google login) -> Step 2 (Player picker: Owen, Léonie, Papa, Maman...)
+  const needsGooglePrimaryGate = !driveToken && !offlineMode;
+  if (needsGooglePrimaryGate || !activeSession || showProfileSwitcher) {
     return (
       <FamilyLoginScreen
         artists={artists}
         security={security}
-        canCancel={Boolean(activeSession)}
+        canCancel={Boolean(activeSession) && !needsGooglePrimaryGate}
         onCancel={() => setShowProfileSwitcher(false)}
         onSelectSession={handleSelectSession}
+        onAddPlayer={(name, age, color, role) =>
+          handleAddArtist(name, age, color, undefined, role)
+        }
         driveConnected={Boolean(driveToken)}
         driveUserEmail={driveUser?.email ?? null}
+        isCheckingAuth={isCheckingAuth}
         isLoggingInGoogle={isLoggingIn}
+        offlineMode={offlineMode}
+        onContinueOffline={() => setOfflineMode(true)}
         authNotice={authNotice}
         onGoogleLogin={handleGoogleLogin}
+        onGoogleLogout={handleGoogleLogout}
       />
     );
   }
 
   const isParent = activeSession.role === 'parent';
-  const activeChild =
+  const activePlayerArtist =
     activeSession.role === 'child'
       ? artists.find((a) => a.id === activeSession.artistId) ?? null
-      : null;
-  const activeChildStyle = activeChild ? ARTIST_COLOR_STYLES[activeChild.color] : null;
+      : activeSession.artistId
+        ? artists.find((a) => a.id === activeSession.artistId) ?? null
+        : null;
+  const activeChild = activeSession.role === 'child' ? activePlayerArtist : null;
+  const activePlayerLabel = isParent
+    ? activePlayerArtist?.name || activeSession.displayName || 'Parent'
+    : activeChild?.name || 'Joueur';
+  const activePlayerStyle = activePlayerArtist
+    ? ARTIST_COLOR_STYLES[activePlayerArtist.color]
+    : null;
 
   return (
     <div className="min-h-screen flex flex-col overflow-x-clip">
@@ -729,7 +963,7 @@ export default function App() {
             Atelier Carnage
           </button>
 
-          {/* Zone 2: 4 Clean Single-Line Nav Links (Tablet & Desktop) */}
+          {/* Zone 2: 5 Clean Single-Line Nav Links (Tablet & Desktop) */}
           <nav aria-label="Navigation principale" className="hidden md:flex items-center gap-7">
             {NAV_ITEMS.map((item) => {
               const active = view === item.id;
@@ -750,32 +984,30 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Active Profile Switcher + Primary Action */}
+          {/* Zone 3: Active Player Switcher (with Drive status dot) + Primary Action */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowProfileSwitcher(true)}
-              title="Changer de profil ou verrouiller"
+              title={
+                driveToken
+                  ? `${activePlayerLabel} · Google Drive actif — cliquer pour changer de joueur`
+                  : `${activePlayerLabel} · Mode local — cliquer pour changer de joueur ou connecter Drive`
+              }
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[40px] md:min-h-[38px] text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {isParent ? (
-                <>
-                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span className="hidden sm:inline">Parent</span>
-                </>
+              {activePlayerStyle ? (
+                <span
+                  className={`w-5 h-5 rounded-md ${activePlayerStyle.swatch} text-white text-[11px] font-bold flex items-center justify-center shrink-0`}
+                >
+                  {activePlayerLabel.slice(0, 1).toUpperCase()}
+                </span>
               ) : (
-                <>
-                  <span
-                    className={`w-5 h-5 rounded-md ${
-                      activeChildStyle?.swatch ?? 'bg-blue-700'
-                    } text-white text-[11px] font-bold flex items-center justify-center shrink-0`}
-                  >
-                    {(activeChild?.name ?? 'E').slice(0, 1).toUpperCase()}
-                  </span>
-                  <span className="hidden sm:inline max-w-[90px] truncate">
-                    {activeChild?.name ?? 'Enfant'}
-                  </span>
-                </>
+                <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+              )}
+              <span className="hidden sm:inline max-w-[96px] truncate">{activePlayerLabel}</span>
+              {driveToken && (
+                <Cloud className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-label="Google Drive connecté" />
               )}
             </button>
 
@@ -804,7 +1036,14 @@ export default function App() {
             draw={draw}
             customWords={customWords}
             customPrompts={customPrompts}
+            acceptedMissions={acceptedMissions}
+            activeChildId={activeChild?.id ?? null}
             activeChildName={activeChild?.name ?? null}
+            onAcceptMission={handleAcceptMission}
+            onResumeMission={handleResumeMission}
+            onUploadDrawingForMission={handleUploadDrawingForMission}
+            onToggleMissionCompleted={handleToggleMissionCompleted}
+            onDeleteMission={handleDeleteMission}
             onAddCustomWord={handleAddCustomWord}
             onAddMultipleCustomWords={handleAddMultipleCustomWords}
             onRemoveCustomWord={handleRemoveCustomWord}
@@ -843,7 +1082,7 @@ export default function App() {
 
         {view === 'family_games' && (
           <FamilyGamesView
-            defaultPlayerName={activeChild?.name ?? 'Parent'}
+            defaultPlayerName={activePlayerLabel}
             familyArtists={artists}
             soundEnabled={settings.soundEnabled}
             onToggleSound={() =>
@@ -901,6 +1140,9 @@ export default function App() {
             authNotice={authNotice}
             autoOpenUploader={autoOpenUploader}
             onAutoOpenUploaderConsumed={() => setAutoOpenUploader(false)}
+            missionPrefill={missionUploadPrefill}
+            onMissionPrefillConsumed={() => setMissionUploadPrefill(null)}
+            onMissionDrawingUploaded={handleMarkMissionCompleted}
             onOpenProfileSwitcher={() => setShowProfileSwitcher(true)}
             onGoogleLogin={handleGoogleLogin}
             onGoogleLogout={handleGoogleLogout}

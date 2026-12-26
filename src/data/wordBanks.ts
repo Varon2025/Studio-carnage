@@ -1,4 +1,6 @@
 import { WordCategory } from '../types';
+import { EXTRA_WORDS_FOR_EXISTING_CATEGORIES } from './wordBanksExtraExisting';
+import { NEW_CATEGORY_WORDS } from './wordBanksNewCategories';
 
 export const WORD_CATEGORY_LABELS: Record<WordCategory, string> = {
   all: 'Tout mélangé',
@@ -11,6 +13,14 @@ export const WORD_CATEGORY_LABELS: Record<WordCategory, string> = {
   manga: 'Héros Manga & Anime',
   bd: 'Héros BD & Comics',
   jeux_video: 'Jeux Vidéo',
+  cinema_series: 'Cinéma, Séries & Dessins Animés',
+  mythologie: 'Mythologie, Monstres & Légendes',
+  sport: 'Sports, Jeux & Compétitions',
+  musique: 'Musique, Instruments & Concerts',
+  espace_scifi: 'Espace, Robots & Science-Fiction',
+  magie_fantasy: 'Magie, Potions & Royaumes',
+  maison_ecole: 'École, Maison & Vie Quotidienne',
+  emotions_expressions: 'Émotions, Grimaces & Expressions',
   action: 'Actions & Situations',
   nourriture: 'Nourriture & Gourmandises',
   lieu: 'Lieux & Décors',
@@ -20,7 +30,7 @@ export const WORD_CATEGORY_LABELS: Record<WordCategory, string> = {
   style: 'Styles & Univers',
 };
 
-const RAW_BANKS: Record<Exclude<WordCategory, 'all'>, string[]> = {
+const RAW_BANKS: Record<keyof typeof EXTRA_WORDS_FOR_EXISTING_CATEGORIES, string[]> = {
   animal: [
     'Canard', 'Chat', 'Dragon', 'Requin', 'Panda', 'Lama', 'Pieuvre', 'Renard', 'Pigeon', 'Hibou',
     'Escargot', 'Gorille', 'Tigre', 'Baleine', 'Hérisson', 'T-Rex', 'Manchot', 'Koala', 'Caméléon', 'Crabe',
@@ -129,18 +139,18 @@ const RAW_BANKS: Record<Exclude<WordCategory, 'all'>, string[]> = {
     'Wall-E', 'Buzz l’Éclair', 'Woody', 'Totoro', 'Oggy', 'Zig et Sharko',
   ],
   jeux_video: [
-    'Mario', 'Luigi', 'Peach', 'Yoshi', 'Bowser', 'Toad', 'Wario', 'Waluigi', 'Donkey Kong', 'Diddy Kong',
-    'Link', 'Zelda', 'Ganondorf', 'Korogu', 'Sonic', 'Tails', 'Knuckles', 'Shadow', 'Dr Eggman', 'Kirby',
-    'Meta Knight', 'Roi DaDiDou', 'Samus Aran', 'Fox McCloud', 'Olimar', 'Pikmin', 'Tom Nook', 'Marie (Animal Crossing)', 'Kéké Laglisse', 'Inkling (Splatoon)',
-    'Steve (Minecraft)', 'Alex (Minecraft)', 'Creeper', 'Enderman', 'Cochon Minecraft', 'Loup Minecraft', 'Villageois Minecraft', 'Ender Dragon', 'Wither', 'Golem de fer',
-    'Imposteur Among Us', 'Équipier Among Us', 'Banane Fortnite (Peely)', 'Lama Fortnite', 'Bambi Fortnite', 'Bus de combat', 'Noob Roblox', 'Bacon Hair Roblox', 'Spike (Brawl Stars)', 'El Primo',
-    'Colt (Brawl Stars)', 'Shelly (Brawl Stars)', 'Léon (Brawl Stars)', 'Crow (Brawl Stars)', 'Roi Bleu (Clash Royale)', 'Chevaucheur de cochon', 'P.E.K.K.A', 'Gobelin Clash', 'Pac-Man', 'Fantôme Pac-Man',
-    'Bloc Tetris', 'Bomberman', 'Mega Man', 'Ryu', 'Chun-Li', 'Crash Bandicoot', 'Spyro le dragon', 'Rayman', 'Lapin Crétin', 'Sackboy',
-    'Astro Bot', 'Ratchet & Clank', 'Kratos', 'Aloy', 'Master Chief', 'Lara Croft', 'Solid Snake', 'Cloud Strife', 'Chocobo', 'Moogle',
-    'Sora (Kingdom Hearts)', 'Slime (Dragon Quest)', 'The Knight (Hollow Knight)', 'Hornet', 'Sans (Undertale)', 'Papyrus', 'Frisk', 'Cuphead', 'Mugman', 'Shovel Knight',
-    'Madeline (Celeste)', 'Ori', 'Oie de Untitled Goose Game', 'Fall Guy', 'Poulet Crossy Road', 'Oiseau Angry Birds', 'Cochon Angry Birds', 'Plante Piranha', 'Goomba', 'Koopa Troopa',
-    'Boo (Mario)', 'Tournesol (Plants vs Zombies)', 'Pisto-pois', 'Zombie Cône', 'Freddy Fazbear', 'Huggy Wuggy', 'Cube de Géométrie (Geometry Dash)', 'Voiture Rocket League', 'Sim avec prisme vert', 'Chasseur Monster Hunter',
-    'Palico', 'Geralt de Riv', 'Dragon Skyrim', 'Dresseur Pokémon', 'Poké Ball géante', 'Bateau Sea of Thieves', 'Coffre Mimic', 'Potion de soin', 'Épée en diamant', 'Pioche en diamant',
+    'Mario (Super Mario)', 'Luigi (Super Mario)', 'Peach (Super Mario)', 'Yoshi (Super Mario)', 'Bowser (Super Mario)', 'Toad (Super Mario)', 'Wario (Super Mario)', 'Waluigi (Super Mario)', 'Donkey Kong (Donkey Kong)', 'Diddy Kong (Donkey Kong)',
+    'Link (Zelda)', 'Zelda (Zelda)', 'Ganondorf (Zelda)', 'Korogu (Zelda)', 'Sonic (Sonic)', 'Tails (Sonic)', 'Knuckles (Sonic)', 'Shadow (Sonic)', 'Dr Eggman (Sonic)', 'Kirby (Kirby)',
+    'Meta Knight (Kirby)', 'Roi DaDiDou (Kirby)', 'Samus Aran (Metroid)', 'Fox McCloud (Star Fox)', 'Olimar (Pikmin)', 'Pikmin (Pikmin)', 'Tom Nook (Animal Crossing)', 'Marie (Animal Crossing)', 'Kéké Laglisse (Animal Crossing)', 'Inkling (Splatoon)',
+    'Steve (Minecraft)', 'Alex (Minecraft)', 'Creeper (Minecraft)', 'Enderman (Minecraft)', 'Cochon cubique (Minecraft)', 'Loup apprivoisé (Minecraft)', 'Villageois (Minecraft)', 'Ender Dragon (Minecraft)', 'Wither (Minecraft)', 'Golem de fer (Minecraft)',
+    'Imposteur (Among Us)', 'Équipier (Among Us)', 'Peely la banane (Fortnite)', 'Lama à butin (Fortnite)', 'Bambi (Fortnite)', 'Bus de combat (Fortnite)', 'Noob (Roblox)', 'Bacon Hair (Roblox)', 'Spike (Brawl Stars)', 'El Primo (Brawl Stars)',
+    'Colt (Brawl Stars)', 'Shelly (Brawl Stars)', 'Léon (Brawl Stars)', 'Crow (Brawl Stars)', 'Roi Bleu (Clash Royale)', 'Chevaucheur de cochon (Clash Royale)', 'P.E.K.K.A (Clash Royale)', 'Gobelin (Clash Royale)', 'Pac-Man (Pac-Man)', 'Fantôme (Pac-Man)',
+    'Bloc (Tetris)', 'Bomberman (Bomberman)', 'Mega Man (Mega Man)', 'Ryu (Street Fighter)', 'Chun-Li (Street Fighter)', 'Crash Bandicoot (Crash Bandicoot)', 'Spyro le dragon (Spyro)', 'Rayman (Rayman)', 'Lapin Crétin (Lapins Crétins)', 'Sackboy (LittleBigPlanet)',
+    'Astro Bot (Astro Bot)', 'Ratchet & Clank (Ratchet & Clank)', 'Kratos (God of War)', 'Aloy (Horizon)', 'Master Chief (Halo)', 'Lara Croft (Tomb Raider)', 'Solid Snake (Metal Gear Solid)', 'Cloud Strife (Final Fantasy VII)', 'Chocobo (Final Fantasy)', 'Moogle (Final Fantasy)',
+    'Sora (Kingdom Hearts)', 'Slime (Dragon Quest)', 'The Knight (Hollow Knight)', 'Hornet (Hollow Knight)', 'Sans (Undertale)', 'Papyrus (Undertale)', 'Frisk (Undertale)', 'Cuphead (Cuphead)', 'Mugman (Cuphead)', 'Shovel Knight (Shovel Knight)',
+    'Madeline (Celeste)', 'Ori (Ori)', 'Oie malicieuse (Untitled Goose Game)', 'Haricot coloré (Fall Guys)', 'Poulet (Crossy Road)', 'Oiseau rouge (Angry Birds)', 'Cochon vert (Angry Birds)', 'Plante Piranha (Super Mario)', 'Goomba (Super Mario)', 'Koopa Troopa (Super Mario)',
+    'Boo (Super Mario)', 'Tournesol (Plants vs Zombies)', 'Pisto-pois (Plants vs Zombies)', 'Zombie Cône (Plants vs Zombies)', 'Freddy Fazbear (Five Nights at Freddy’s)', 'Huggy Wuggy (Poppy Playtime)', 'Cube géométrique (Geometry Dash)', 'Voiture de foot (Rocket League)', 'Sim avec prisme vert (Les Sims)', 'Chasseur (Monster Hunter)',
+    'Palico (Monster Hunter)', 'Geralt de Riv (The Witcher)', 'Dragon (Skyrim)', 'Dresseur (Pokémon)', 'Poké Ball géante (Pokémon)', 'Galion pirate (Sea of Thieves)', 'Coffre Mimic (Donjons & RPG)', 'Potion de soin (Zelda)', 'Épée en diamant (Minecraft)', 'Pioche en diamant (Minecraft)',
   ],
   action: [
     'Fait du skateboard', 'Jongle avec des pizzas', 'Danse le breakdance', 'Fait une sieste', 'Saute en parachute', 'Fait du karaté', 'Cuisiner des crêpes', 'Joue de la guitare électrique', 'Fait de la trottinette', 'Fait du surf',
@@ -242,8 +252,55 @@ const RAW_BANKS: Record<Exclude<WordCategory, 'all'>, string[]> = {
   ],
 };
 
+const MERGED_RAW_BANKS: Record<Exclude<WordCategory, 'all'>, string[]> = {
+  animal: [...RAW_BANKS.animal, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.animal],
+  adjectif: [...RAW_BANKS.adjectif, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.adjectif],
+  objet: [...RAW_BANKS.objet, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.objet],
+  personnage: [...RAW_BANKS.personnage, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.personnage],
+  celebrites: [...RAW_BANKS.celebrites, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.celebrites],
+  tendances: [...RAW_BANKS.tendances, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.tendances],
+  manga: [...RAW_BANKS.manga, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.manga],
+  bd: [...RAW_BANKS.bd, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.bd],
+  jeux_video: [...RAW_BANKS.jeux_video, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.jeux_video],
+  cinema_series: NEW_CATEGORY_WORDS.cinema_series,
+  mythologie: NEW_CATEGORY_WORDS.mythologie,
+  sport: NEW_CATEGORY_WORDS.sport,
+  musique: NEW_CATEGORY_WORDS.musique,
+  espace_scifi: NEW_CATEGORY_WORDS.espace_scifi,
+  magie_fantasy: NEW_CATEGORY_WORDS.magie_fantasy,
+  maison_ecole: NEW_CATEGORY_WORDS.maison_ecole,
+  emotions_expressions: NEW_CATEGORY_WORDS.emotions_expressions,
+  action: [...RAW_BANKS.action, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.action],
+  nourriture: [...RAW_BANKS.nourriture, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.nourriture],
+  lieu: [...RAW_BANKS.lieu, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.lieu],
+  vehicule: [...RAW_BANKS.vehicule, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.vehicule],
+  costume: [...RAW_BANKS.costume, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.costume],
+  nature: [...RAW_BANKS.nature, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.nature],
+  style: [...RAW_BANKS.style, ...EXTRA_WORDS_FOR_EXISTING_CATEGORIES.style],
+};
+
+function dedupeWords(list: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const w of list) {
+    const key = w
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[’'`]/g, "'")
+      .replace(/[-–—]/g, ' ')
+      .replace(/\s+/g, ' ');
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      out.push(w);
+    }
+  }
+  return out;
+}
+
 export const WORD_BANKS_BY_CATEGORY: Record<Exclude<WordCategory, 'all'>, string[]> = Object.fromEntries(
-  Object.entries(RAW_BANKS).map(([k, list]) => [k, Array.from(new Set(list))])
+  Object.entries(MERGED_RAW_BANKS).map(([k, list]) => [k, dedupeWords(list)])
 ) as Record<Exclude<WordCategory, 'all'>, string[]>;
 
 export const WORD_BANK_CATEGORY_KEYS = Object.keys(WORD_BANKS_BY_CATEGORY) as Exclude<
@@ -347,13 +404,16 @@ export const DUO_CATEGORY_PRESETS: {
 }[] = [
   { id: 'tendances-animal', label: 'Tendances + Animal', cat1: 'tendances', cat2: 'animal' },
   { id: 'celeb-tendances', label: 'Célébrité + Tendances', cat1: 'celebrites', cat2: 'tendances' },
-  { id: 'animal-adj', label: 'Animal + Adjectif', cat1: 'animal', cat2: 'adjectif' },
-  { id: 'animal-action', label: 'Animal + Action', cat1: 'animal', cat2: 'action' },
-  { id: 'celeb-action', label: 'Célébrité + Action', cat1: 'celebrites', cat2: 'action' },
-  { id: 'manga-obj', label: 'Manga + Objet', cat1: 'manga', cat2: 'objet' },
   { id: 'jv-lieu', label: 'Jeux vidéo + Lieu', cat1: 'jeux_video', cat2: 'lieu' },
+  { id: 'cinema-action', label: 'Cinéma + Action', cat1: 'cinema_series', cat2: 'action' },
+  { id: 'mytho-sport', label: 'Mythologie + Sport', cat1: 'mythologie', cat2: 'sport' },
+  { id: 'espace-nourriture', label: 'Espace + Nourriture', cat1: 'espace_scifi', cat2: 'nourriture' },
+  { id: 'magie-ecole', label: 'Magie + École/Maison', cat1: 'magie_fantasy', cat2: 'maison_ecole' },
+  { id: 'musique-animal', label: 'Musique + Animal', cat1: 'musique', cat2: 'animal' },
+  { id: 'emotions-perso', label: 'Émotions + Personnage', cat1: 'emotions_expressions', cat2: 'personnage' },
+  { id: 'animal-adj', label: 'Animal + Adjectif', cat1: 'animal', cat2: 'adjectif' },
+  { id: 'manga-obj', label: 'Manga + Objet', cat1: 'manga', cat2: 'objet' },
   { id: 'bd-costume', label: 'BD + Costume', cat1: 'bd', cat2: 'costume' },
-  { id: 'manga-bd', label: 'Manga + BD', cat1: 'manga', cat2: 'bd' },
   { id: 'perso-vehicule', label: 'Personnage + Véhicule', cat1: 'personnage', cat2: 'vehicule' },
   { id: 'animal-style', label: 'Animal + Style', cat1: 'animal', cat2: 'style' },
   { id: 'all-all', label: 'Mots 100 % libres', cat1: 'all', cat2: 'all' },

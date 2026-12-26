@@ -12,6 +12,14 @@ export type ServerWordCategory =
   | 'manga'
   | 'bd'
   | 'jeux_video'
+  | 'cinema_series'
+  | 'mythologie'
+  | 'sport'
+  | 'musique'
+  | 'espace_scifi'
+  | 'magie_fantasy'
+  | 'maison_ecole'
+  | 'emotions_expressions'
   | 'action'
   | 'nourriture'
   | 'lieu'
@@ -66,6 +74,14 @@ const VALID_WORD_CATEGORIES: ServerWordCategory[] = [
   'manga',
   'bd',
   'jeux_video',
+  'cinema_series',
+  'mythologie',
+  'sport',
+  'musique',
+  'espace_scifi',
+  'magie_fantasy',
+  'maison_ecole',
+  'emotions_expressions',
   'action',
   'nourriture',
   'lieu',
@@ -139,7 +155,7 @@ export async function generateAiIdeasWithGemini(
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 
-  const keywordInstruction = `Ajoute aussi un champ "keywords" contenant 2 à 4 éléments/mots-clés courts et réutilisables tirés de cette idée (ex. un personnage, un animal, une tendance, un objet ou un lieu), chacun classé dans une des catégories exactes : ${VALID_WORD_CATEGORIES.join(', ')}.`;
+  const keywordInstruction = `Ajoute aussi un champ "keywords" contenant 2 à 4 éléments/mots-clés courts et réutilisables tirés de cette idée (ex. un personnage, un animal, une tendance, un objet ou un lieu), chacun classé dans une des catégories exactes : ${VALID_WORD_CATEGORIES.join(', ')}. Pour tout mot-clé de la catégorie "jeux_video", mets TOUJOURS le nom du jeu entre parenthèses (ex. "Creeper (Minecraft)", "Link (Zelda)").`;
 
   const userPrompt = isComic3
     ? [
@@ -320,3 +336,172 @@ export async function generateAiIdeasWithGemini(
     return base;
   });
 }
+
+export interface DrawingTipsRequestInput {
+  words?: unknown;
+  subjectTitle?: unknown;
+  ages?: unknown;
+  artistName?: unknown;
+}
+
+export interface DrawingTipsPayload {
+  sceneIdea: string;
+  steps: [string, string, string];
+  funnyDetails: string[];
+  carnageBoost: string;
+}
+
+export async function generateDrawingTipsWithGemini(
+  input: DrawingTipsRequestInput
+): Promise<DrawingTipsPayload> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw Object.assign(
+      new Error(
+        'Clé API Gemini absente côté serveur (variable GEMINI_API_KEY non configurée).'
+      ),
+      { statusCode: 503 }
+    );
+  }
+
+  const ages = normalizeAges(input.ages);
+  const youngest = Math.min(...ages);
+  const oldest = Math.max(...ages);
+
+  const cleanWords = Array.isArray(input.words)
+    ? input.words
+        .map((w) => (typeof w === 'string' ? w.trim().slice(0, 60) : ''))
+        .filter((w) => w.length > 0)
+        .slice(0, 6)
+    : [];
+
+  const cleanTitle =
+    typeof input.subjectTitle === 'string' ? input.subjectTitle.trim().slice(0, 160) : '';
+
+  const artistName =
+    typeof input.artistName === 'string' ? input.artistName.trim().slice(0, 40) : '';
+
+  if (cleanWords.length === 0 && !cleanTitle) {
+    throw Object.assign(new Error('Aucun mot ou sujet fourni pour les conseils dessin.'), {
+      statusCode: 400,
+    });
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const subjectDesc =
+    cleanWords.length > 0
+      ? `Mots tirés à combiner dans un seul dessin : ${cleanWords.join(' + ')}`
+      : `Sujet de dessin choisi : « ${cleanTitle} »`;
+
+  const userPrompt = [
+    artistName
+      ? `L’enfant (${artistName}, ${ages.join(' / ')} ans) demande un petit coup de pouce pour démarrer son dessin.`
+      : `Un jeune dessinateur (${youngest === oldest ? `${youngest} ans` : `${youngest} à ${oldest} ans`}) demande un petit coup de pouce pour démarrer son dessin.`,
+    subjectDesc,
+    `Propose en français simple, vivant et encourageant :`,
+    `- sceneIdea : 1 idée de mise en scène drôle et très visuelle pour relier tous les éléments sur la feuille (1 à 2 phrases courtes).`,
+    `- step1 : Étape 1 très simple pour démarrer (quelles formes basiques tracer au centre de la feuille).`,
+    `- step2 : Étape 2 pour ajouter l’action, les autres mots et des expressions exagérées.`,
+    `- step3 : Étape 3 pour le décor, le mouvement (traits de vitesse, onomatopées, bulle BD) ou les couleurs.`,
+    `- funnyDetails : 3 petits détails rigolos ou clins d’œil faciles à ajouter au choix (courts, 1 petite phrase chacun).`,
+    `- carnageBoost : 1 conseil décomplexé « zéro gomme » pour oser et s’amuser même si le trait part de travers.`,
+  ].join('\n');
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    input: userPrompt,
+    system_instruction:
+      'Tu es un coach de dessin bienveillant, fun et créatif pour enfants et ados (esprit Atelier Carnage / zéro pression). Tu donnes des pistes concrètes, visuelles et faciles à dessiner au crayon ou feutre, jamais trop longues ni scolaires. Réponds uniquement en français.',
+    generation_config: {
+      thinking_level: 'minimal',
+    },
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          sceneIdea: { type: 'string' },
+          step1: { type: 'string' },
+          step2: { type: 'string' },
+          step3: { type: 'string' },
+          funnyDetails: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          carnageBoost: { type: 'string' },
+        },
+        required: ['sceneIdea', 'step1', 'step2', 'step3', 'funnyDetails', 'carnageBoost'],
+      },
+    },
+  });
+
+  const rawText = interaction.output_text?.trim();
+  if (!rawText) {
+    throw Object.assign(new Error('Gemini n’a renvoyé aucun conseil. Réessayez.'), {
+      statusCode: 502,
+    });
+  }
+
+  let parsed: {
+    sceneIdea?: string;
+    step1?: string;
+    step2?: string;
+    step3?: string;
+    funnyDetails?: string[];
+    carnageBoost?: string;
+  };
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw Object.assign(new Error('Réponse IA illisible. Réessayez dans un instant.'), {
+      statusCode: 502,
+    });
+  }
+
+  const funnyDetails = Array.isArray(parsed.funnyDetails)
+    ? parsed.funnyDetails
+        .map((d) => String(d ?? '').trim())
+        .filter((d) => d.length > 0)
+        .slice(0, 4)
+    : [];
+
+  return {
+    sceneIdea: String(
+      parsed.sceneIdea ||
+        'Place le personnage principal au milieu et fais-lui vivre une scène super mouvementée !'
+    ).trim(),
+    steps: [
+      String(
+        parsed.step1 ||
+          'Commence par de grands ronds et carrés simples pour placer la silhouette au centre.'
+      ).trim(),
+      String(
+        parsed.step2 ||
+          'Ajoute les autres éléments autour avec de grands yeux expressifs et du mouvement.'
+      ).trim(),
+      String(
+        parsed.step3 ||
+          'Termine avec un petit décor, des traits de vitesse et une bulle rigolote !'
+      ).trim(),
+    ],
+    funnyDetails:
+      funnyDetails.length > 0
+        ? funnyDetails
+        : [
+            'Ajoute une petite bulle « OUPS ! » ou « AÏE ! ».',
+            'Exagère la taille des yeux ou des sourcils pour rendre l’expression hilarante.',
+            'Glisse un petit animal spectateur choqué dans un coin.',
+          ],
+    carnageBoost: String(
+      parsed.carnageBoost ||
+        'Un trait raté ? Transforme-le en éclair, en nuage de fumée ou en moustache !'
+    ).trim(),
+  };
+}
+

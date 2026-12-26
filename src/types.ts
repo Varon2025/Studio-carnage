@@ -25,6 +25,14 @@ export type WordCategory =
   | 'manga'
   | 'bd'
   | 'jeux_video'
+  | 'cinema_series'
+  | 'mythologie'
+  | 'sport'
+  | 'musique'
+  | 'espace_scifi'
+  | 'magie_fantasy'
+  | 'maison_ecole'
+  | 'emotions_expressions'
   | 'action'
   | 'nourriture'
   | 'lieu'
@@ -46,9 +54,11 @@ export interface Artist {
   id: string;
   name: string;
   age: number;
+  role?: 'child' | 'parent';
   color: ArtistColorKey;
   active: boolean;
   pin?: string;
+  password?: string;
   totalPoints: number;
   roundsPlayed: number;
   trophies: {
@@ -59,7 +69,7 @@ export interface Artist {
 }
 
 export type FamilyProfileSession =
-  | { role: 'parent' }
+  | { role: 'parent'; artistId?: string; displayName?: string }
   | { role: 'child'; artistId: string };
 
 export interface FamilySecurityConfig {
@@ -186,3 +196,24 @@ export interface GeneratorSettings {
   rotatingIntervalSec?: number;
   rotatingPasses?: number;
 }
+
+export interface AcceptedMission {
+  id: string;
+  acceptedAtIso: string;
+  artistId: string | 'all';
+  artistName: string;
+  gameType: GameModeType;
+  prompt: DrawingPrompt;
+  challenges: ChallengeCard[];
+  status: 'active' | 'completed';
+  completedAtIso?: string;
+  drawSnapshot?: ActiveDraw;
+}
+
+export interface MissionUploadPrefill {
+  missionId: string;
+  artistId?: string;
+  title: string;
+  gameType: GameModeType;
+}
+

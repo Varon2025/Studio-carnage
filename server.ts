@@ -4,7 +4,10 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { generateAiIdeasWithGemini } from './server/geminiService.ts';
+import {
+  generateAiIdeasWithGemini,
+  generateDrawingTipsWithGemini,
+} from './server/geminiService.ts';
 import { attachTraitRapideServer } from './server/traitRapideServer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -37,6 +40,26 @@ async function startServer() {
         err instanceof Error && err.message
           ? err.message
           : 'Erreur lors de la génération avec Gemini.';
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/gemini/tips', async (req, res) => {
+    try {
+      const tips = await generateDrawingTipsWithGemini(req.body ?? {});
+      res.json({ tips });
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'statusCode' in err &&
+        typeof (err as { statusCode?: unknown }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 500;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Erreur lors de la génération des conseils dessin.';
       res.status(status).json({ error: message });
     }
   });

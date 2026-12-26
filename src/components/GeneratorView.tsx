@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookmarkCheck,
   BookMarked,
   BookOpen,
   Check,
@@ -23,9 +24,11 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
+  AcceptedMission,
   ActiveDraw,
   Artist,
   CarnageMode,
+  ChallengeCard,
   CustomWordBank,
   DrawingPrompt,
   GameModeType,
@@ -61,7 +64,9 @@ import { GameModeMenu } from './GameModeMenu';
 import { RoundSettingsDrawer } from './RoundSettingsDrawer';
 import { VersusChallengesGrid } from './VersusChallengesGrid';
 import { WordBankExplorerModal } from './WordBankExplorerModal';
+import { AcceptedMissionsBoard } from './AcceptedMissionsBoard';
 import { PWAInstallButton } from './PWAInstallButton';
+import { GeminiDrawingCoach } from './GeminiDrawingCoach';
 
 interface GeneratorViewProps {
   artists: Artist[];
@@ -69,7 +74,21 @@ interface GeneratorViewProps {
   draw: ActiveDraw;
   customWords: CustomWordBank;
   customPrompts: DrawingPrompt[];
+  acceptedMissions: AcceptedMission[];
+  activeChildId?: string | null;
   activeChildName?: string | null;
+  onAcceptMission: (payload: {
+    artistId: string | 'all';
+    artistName: string;
+    gameType: GameModeType;
+    prompt: DrawingPrompt;
+    challenges: ChallengeCard[];
+    drawSnapshot: ActiveDraw;
+  }) => void;
+  onResumeMission: (mission: AcceptedMission) => void;
+  onUploadDrawingForMission: (mission: AcceptedMission) => void;
+  onToggleMissionCompleted: (missionId: string) => void;
+  onDeleteMission: (missionId: string) => void;
   onAddCustomWord: (category: WordBankCategory, word: string) => void;
   onAddMultipleCustomWords: (items: SuggestedWordItem[]) => void;
   onRemoveCustomWord: (category: WordBankCategory, word: string) => void;
@@ -158,7 +177,14 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   draw,
   customWords,
   customPrompts,
+  acceptedMissions,
+  activeChildId = null,
   activeChildName = null,
+  onAcceptMission,
+  onResumeMission,
+  onUploadDrawingForMission,
+  onToggleMissionCompleted,
+  onDeleteMission,
   onAddCustomWord,
   onAddMultipleCustomWords,
   onRemoveCustomWord,
@@ -806,6 +832,21 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             </button>
           </section>
 
+          {/* Saved Missions & Accepted Challenges Board (persisted with date) */}
+          <AcceptedMissionsBoard
+            missions={acceptedMissions}
+            artists={artists}
+            activeChildId={activeChildId}
+            activeChildName={activeChildName}
+            onResumeMission={(mission) => {
+              onResumeMission(mission);
+              goToStep('challenges');
+            }}
+            onUploadDrawingForMission={onUploadDrawingForMission}
+            onToggleMissionCompleted={onToggleMissionCompleted}
+            onDeleteMission={onDeleteMission}
+          />
+
           {/* Direct 1-Tap Shortcut to the 4 Games */}
           <section aria-label="Accès rapide aux jeux" className="space-y-3 pt-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1173,7 +1214,13 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                   ))}
                 </div>
 
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <GeminiDrawingCoach
+                    words={duoWords.slice(0, expressWordCount).filter(Boolean)}
+                    ages={effectiveArtists.map((a) => a.age)}
+                    buttonLabel="Besoin d’un coup de pouce ? (Conseils Gemini)"
+                  />
+
                   <button
                     type="button"
                     onClick={handleMashupFromExpressWords}
@@ -1641,6 +1688,18 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                       </div>
                     </div>
 
+                    {ideaTab !== 'duo' && (
+                      <div className="pt-1">
+                        <GeminiDrawingCoach
+                          words={draw.sharedPrompt.twoWords}
+                          subjectTitle={draw.sharedPrompt.title}
+                          ages={effectiveArtists.map((a) => a.age)}
+                          buttonLabel="Besoin d’un coup de pouce pour dessiner ? (Gemini)"
+                          compact
+                        />
+                      </div>
+                    )}
+
                     {showSquiggle && (
                       <div className="pt-2">
                         <SquiggleStarter
@@ -1674,14 +1733,75 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => goToStep('challenges')}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[50px] text-sm font-bold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.99] rounded-xl transition-all cursor-pointer"
-              >
-                <span>Voir les défis ({playersHeadline})</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                {(() => {
+                  const targetArtistId = activeChildId ?? 'all';
+                  const targetArtistName = activeChildName ?? playersHeadline;
+                  const targetAssignment = activeChildId
+                    ? draw.assignments.find((a) => a.artistId === activeChildId)
+                    : draw.assignments[0];
+                  const targetPrompt = draw.sharedPrompt ?? targetAssignment?.prompt ?? null;
+                  const targetChallenges =
+                    draw.distributionMode === 'shared_identical'
+                      ? draw.sharedChallenges
+                      : targetAssignment?.challenges ?? draw.sharedChallenges;
+                  const alreadyAccepted = Boolean(
+                    targetPrompt &&
+                      acceptedMissions.some(
+                        (m) =>
+                          m.status === 'active' &&
+                          m.artistId === targetArtistId &&
+                          normalizeWordKey(m.prompt.title) === normalizeWordKey(targetPrompt.title)
+                      )
+                  );
+                  if (!targetPrompt) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAcceptMission({
+                          artistId: targetArtistId,
+                          artistName: targetArtistName,
+                          gameType: activeGame,
+                          prompt: targetPrompt,
+                          challenges: targetChallenges,
+                          drawSnapshot: draw,
+                        })
+                      }
+                      className={`inline-flex items-center justify-center gap-2 px-5 py-3.5 min-h-[50px] text-sm font-bold rounded-xl transition-all cursor-pointer ${
+                        alreadyAccepted
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300'
+                      }`}
+                    >
+                      {alreadyAccepted ? (
+                        <>
+                          <Check className="w-4 h-4" />
+                          <span>Mission gardée</span>
+                        </>
+                      ) : (
+                        <>
+                          <BookmarkCheck className="w-4 h-4" />
+                          <span>
+                            {activeChildName
+                              ? `Garder pour ${activeChildName}`
+                              : 'Garder cette mission'}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  );
+                })()}
+
+                <button
+                  type="button"
+                  onClick={() => goToStep('challenges')}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[50px] text-sm font-bold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.99] rounded-xl transition-all cursor-pointer"
+                >
+                  <span>Voir les défis ({playersHeadline})</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </section>
         </div>
@@ -1759,6 +1879,24 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               onToggleLockArtistChallenge={onToggleLockArtistChallenge}
               onRerollArtistChallenge={onRerollArtistChallenge}
               onRerollAllChallenges={onRerollAllChallenges}
+              onAcceptArtistMission={(artist, prompt, challenges) =>
+                onAcceptMission({
+                  artistId: artist.id,
+                  artistName: artist.name,
+                  gameType: activeGame,
+                  prompt,
+                  challenges,
+                  drawSnapshot: draw,
+                })
+              }
+              isArtistMissionAccepted={(artistId, promptTitle) =>
+                acceptedMissions.some(
+                  (m) =>
+                    m.status === 'active' &&
+                    m.artistId === artistId &&
+                    normalizeWordKey(m.prompt.title) === normalizeWordKey(promptTitle)
+                )
+              }
             />
           </section>
 
@@ -1773,22 +1911,74 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               <span>Réglages ({compactSettingsLabel})</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onStartContest}
-              className={`inline-flex items-center justify-center gap-2 px-7 py-3.5 min-h-[52px] text-base font-extrabold text-white active:scale-[0.99] rounded-xl transition-all cursor-pointer ${
-                activeGame === 'rotating_sheet'
-                  ? 'bg-red-600 hover:bg-red-700'
-                  : 'bg-blue-700 hover:bg-blue-800'
-              }`}
-            >
-              <Play className="w-5 h-5" />
-              <span>
-                {activeGame === 'rotating_sheet'
-                  ? `Lancer la Feuille Tournante (${Math.max(1, Math.round((rotatingIntervalSec * rotatingPasses) / 60))} min)`
-                  : `Lancer le chrono (${settings.defaultDurationMinutes} min)`}
-              </span>
-            </button>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              {(() => {
+                const duelPrompt = draw.sharedPrompt ?? draw.assignments[0]?.prompt ?? null;
+                const duelChallenges =
+                  draw.distributionMode === 'shared_identical'
+                    ? draw.sharedChallenges
+                    : draw.assignments.flatMap((a) => a.challenges).slice(0, 6);
+                const duelSaved = Boolean(
+                  duelPrompt &&
+                    acceptedMissions.some(
+                      (m) =>
+                        m.status === 'active' &&
+                        m.artistId === 'all' &&
+                        normalizeWordKey(m.prompt.title) === normalizeWordKey(duelPrompt.title)
+                    )
+                );
+                if (!duelPrompt) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAcceptMission({
+                        artistId: 'all',
+                        artistName: playersHeadline,
+                        gameType: activeGame,
+                        prompt: duelPrompt,
+                        challenges: duelChallenges,
+                        drawSnapshot: draw,
+                      })
+                    }
+                    className={`inline-flex items-center justify-center gap-2 px-5 py-3.5 min-h-[52px] text-sm font-bold rounded-xl transition-all cursor-pointer ${
+                      duelSaved
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300'
+                    }`}
+                  >
+                    {duelSaved ? (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Duel gardé en mémoire</span>
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkCheck className="w-4 h-4" />
+                        <span>Garder ce duel pour plus tard</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })()}
+
+              <button
+                type="button"
+                onClick={onStartContest}
+                className={`inline-flex items-center justify-center gap-2 px-7 py-3.5 min-h-[52px] text-base font-extrabold text-white active:scale-[0.99] rounded-xl transition-all cursor-pointer ${
+                  activeGame === 'rotating_sheet'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-blue-700 hover:bg-blue-800'
+                }`}
+              >
+                <Play className="w-5 h-5" />
+                <span>
+                  {activeGame === 'rotating_sheet'
+                    ? `Lancer la Feuille Tournante (${Math.max(1, Math.round((rotatingIntervalSec * rotatingPasses) / 60))} min)`
+                    : `Lancer le chrono (${settings.defaultDurationMinutes} min)`}
+                </span>
+              </button>
+            </div>
           </section>
         </div>
       )}

@@ -13,6 +13,10 @@ export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 // Private personal access: only the app owner's Google account can connect Google Drive
 export const ALLOWED_OWNER_EMAIL = 'varoncisco@gmail.com';
 
+// Non-sensitive browser flag remembering that the owner previously connected Google on this device
+// (NO access token is ever stored in localStorage/sessionStorage — token stays strictly in memory!)
+const OWNER_CONNECTED_HINT_KEY = 'atelier_carnage_google_owner_hint_v1';
+
 export interface DriveAuthUser {
   email: string | null;
   displayName?: string | null;
@@ -34,6 +38,7 @@ export class UnauthorizedAccountError extends Error {
 
 interface GisTokenResponse {
   access_token?: string;
+  expires_in?: number;
   error?: string;
   error_description?: string;
 }
@@ -70,46 +75,132 @@ provider.setCustomParameters({
 });
 
 let isSigningIn = false;
+// Access token is cached strictly in memory (never in localStorage or sessionStorage)
 let cachedAccessToken: string | null = null;
 let cachedGisUser: DriveAuthUser | null = null;
+let tokenRefreshTimerId: number | null = null;
+let activeRefreshListener: ((user: DriveAuthUser, token: string) => void) | null = null;
+
+function setOwnerConnectedHint(connected: boolean): void {
+  try {
+    if (connected) {
+      localStorage.setItem(OWNER_CONNECTED_HINT_KEY, '1');
+    } else {
+      localStorage.removeItem(OWNER_CONNECTED_HINT_KEY);
+    }
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export function hasPreviousGoogleConnectionHint(): boolean {
+  try {
+    return localStorage.getItem(OWNER_CONNECTED_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function clearTokenRefreshTimer(): void {
+  if (tokenRefreshTimerId !== null && typeof window !== 'undefined') {
+    window.clearTimeout(tokenRefreshTimerId);
+    tokenRefreshTimerId = null;
+  }
+}
+
+function getGisOAuth2() {
+  if (typeof window === 'undefined') return null;
+  return (window as GoogleIdentityWindow).google?.accounts?.oauth2 ?? null;
+}
+
+async function waitForGisOAuth2(maxWaitMs = 2200) {
+  const existing = getGisOAuth2();
+  if (existing?.initTokenClient) return existing;
+  if (typeof window === 'undefined') return null;
+
+  const start = Date.now();
+  while (Date.now() - start < maxWaitMs) {
+    await new Promise((r) => window.setTimeout(r, 120));
+    const ready = getGisOAuth2();
+    if (ready?.initTokenClient) return ready;
+  }
+  return null;
+}
 
 function shouldPreferDirectGoogleIdentity(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname;
   const isAiStudioOrLocal =
     host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app');
-  const gisReady = Boolean(
-    (window as GoogleIdentityWindow).google?.accounts?.oauth2?.initTokenClient
-  );
+  const gisReady = Boolean(getGisOAuth2()?.initTokenClient);
   // On external deployments like Vercel (*.vercel.app), Google Identity Services avoids
   // cross-domain Firebase iframe tracking blocks (auth/network-request-failed on Safari/Brave/Chrome).
   return !isAiStudioOrLocal && gisReady && Boolean(firebaseConfig.oAuthClientId);
 }
 
-async function signInWithGoogleIdentityServices(): Promise<{
-  user: DriveAuthUser;
-  accessToken: string;
-}> {
-  const oauth2 = (window as GoogleIdentityWindow).google?.accounts?.oauth2;
+function scheduleSilentTokenRefresh(expiresInSec?: number): void {
+  clearTokenRefreshTimer();
+  if (typeof window === 'undefined') return;
+  // Refresh ~6 minutes before expiry (default Google token = 3600s -> refresh at ~54 min)
+  const safeSeconds = Math.max(300, (expiresInSec ?? 3600) - 360);
+  tokenRefreshTimerId = window.setTimeout(() => {
+    void trySilentGoogleReconnect().then((res) => {
+      if (res && activeRefreshListener) {
+        activeRefreshListener(res.user, res.accessToken);
+      }
+    });
+  }, safeSeconds * 1000);
+}
+
+async function fetchAndVerifyOwnerProfile(accessToken: string): Promise<DriveAuthUser> {
+  const profileRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (!profileRes.ok) {
+    throw new Error('Impossible de vérifier le compte Google connecté.');
+  }
+
+  const profile = (await profileRes.json()) as { email?: string; name?: string };
+  if (!isAllowedOwnerEmail(profile.email)) {
+    getGisOAuth2()?.revoke?.(accessToken);
+    cachedAccessToken = null;
+    cachedGisUser = null;
+    setOwnerConnectedHint(false);
+    throw new UnauthorizedAccountError();
+  }
+
+  return {
+    email: profile.email ?? ALLOWED_OWNER_EMAIL,
+    displayName: profile.name ?? 'Parent',
+  };
+}
+
+async function requestGisAccessToken(
+  promptMode: '' | 'select_account',
+  timeoutMs: number
+): Promise<{ accessToken: string; expiresIn?: number }> {
+  const oauth2 = await waitForGisOAuth2(promptMode === '' ? 1800 : 2500);
   if (!oauth2?.initTokenClient || !firebaseConfig.oAuthClientId) {
     throw new Error('Google Identity Services indisponible dans ce navigateur.');
   }
 
-  const accessToken = await new Promise<string>((resolve, reject) => {
+  return new Promise<{ accessToken: string; expiresIn?: number }>((resolve, reject) => {
     let settled = false;
     const timeoutId = window.setTimeout(() => {
       if (settled) return;
       settled = true;
       const err = new Error('La connexion Google a expiré. Réessayez.');
-      (err as Error & { code?: string }).code = 'auth/popup-closed-by-user';
+      (err as Error & { code?: string }).code =
+        promptMode === '' ? 'gis/silent-timeout' : 'auth/popup-closed-by-user';
       reject(err);
-    }, 45000);
+    }, timeoutMs);
 
-    const finishResolve = (token: string) => {
+    const finishResolve = (val: { accessToken: string; expiresIn?: number }) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timeoutId);
-      resolve(token);
+      resolve(val);
     };
 
     const finishReject = (err: Error) => {
@@ -130,7 +221,7 @@ async function signInWithGoogleIdentityServices(): Promise<{
           finishReject(err);
           return;
         }
-        finishResolve(resp.access_token);
+        finishResolve({ accessToken: resp.access_token, expiresIn: resp.expires_in });
       },
       error_callback: (err) => {
         const mapped = new Error(err.message || 'Fenêtre Google fermée ou bloquée.');
@@ -144,41 +235,57 @@ async function signInWithGoogleIdentityServices(): Promise<{
       },
     });
 
-    client.requestAccessToken({ prompt: 'select_account', hint: ALLOWED_OWNER_EMAIL });
+    client.requestAccessToken({ prompt: promptMode, hint: ALLOWED_OWNER_EMAIL });
   });
+}
 
-  // Verify the authenticated account email strictly matches the private owner
-  const profileRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-
-  if (!profileRes.ok) {
-    throw new Error('Impossible de vérifier le compte Google connecté.');
-  }
-
-  const profile = (await profileRes.json()) as { email?: string; name?: string };
-  if (!isAllowedOwnerEmail(profile.email)) {
-    oauth2.revoke?.(accessToken);
-    cachedAccessToken = null;
-    cachedGisUser = null;
-    throw new UnauthorizedAccountError();
-  }
-
-  const user: DriveAuthUser = {
-    email: profile.email ?? ALLOWED_OWNER_EMAIL,
-    displayName: profile.name ?? 'Parent',
-  };
+async function signInWithGoogleIdentityServices(): Promise<{
+  user: DriveAuthUser;
+  accessToken: string;
+}> {
+  const { accessToken, expiresIn } = await requestGisAccessToken('select_account', 45000);
+  const user = await fetchAndVerifyOwnerProfile(accessToken);
 
   cachedAccessToken = accessToken;
   cachedGisUser = user;
+  setOwnerConnectedHint(true);
+  scheduleSilentTokenRefresh(expiresIn);
   return { user, accessToken };
+}
+
+/**
+ * Attempts a zero-click silent OAuth access token renewal via Google Identity Services
+ * when the owner already granted Drive permission on this browser.
+ * Returns null cleanly if user interaction is required.
+ */
+export async function trySilentGoogleReconnect(): Promise<{
+  user: DriveAuthUser;
+  accessToken: string;
+} | null> {
+  if (typeof window === 'undefined' || !firebaseConfig.oAuthClientId) return null;
+  if (isSigningIn) return null;
+
+  try {
+    const { accessToken, expiresIn } = await requestGisAccessToken('', 4500);
+    const user = await fetchAndVerifyOwnerProfile(accessToken);
+    cachedAccessToken = accessToken;
+    cachedGisUser = user;
+    setOwnerConnectedHint(true);
+    scheduleSilentTokenRefresh(expiresIn);
+    return { user, accessToken };
+  } catch {
+    return null;
+  }
 }
 
 export const initAuth = (
   onAuthSuccess?: (user: DriveAuthUser, token: string) => void,
   onAuthFailure?: (reason?: string) => void
 ) => {
-  return onAuthStateChanged(auth, async (user: User | null) => {
+  activeRefreshListener = onAuthSuccess ?? null;
+  let silentAttempted = false;
+
+  const unsubscribe = onAuthStateChanged(auth, async (user: User | null) => {
     if (cachedAccessToken && cachedGisUser) {
       if (onAuthSuccess) onAuthSuccess(cachedGisUser, cachedAccessToken);
       return;
@@ -196,15 +303,32 @@ export const initAuth = (
 
       if (cachedAccessToken) {
         if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        if (onAuthFailure) onAuthFailure();
+        return;
       }
-    } else {
+    }
+
+    // If user previously connected Google on this device (or Firebase remembers the user),
+    // try one silent GIS token refresh before showing the login button so they don't have to re-login!
+    if (!silentAttempted && !isSigningIn && (user || hasPreviousGoogleConnectionHint())) {
+      silentAttempted = true;
+      const silentResult = await trySilentGoogleReconnect();
+      if (silentResult) {
+        if (onAuthSuccess) onAuthSuccess(silentResult.user, silentResult.accessToken);
+        return;
+      }
+    }
+
+    if (!isSigningIn) {
       cachedAccessToken = null;
       if (onAuthFailure) onAuthFailure();
     }
   });
+
+  return () => {
+    activeRefreshListener = null;
+    clearTokenRefreshTimer();
+    unsubscribe();
+  };
 };
 
 export const googleSignIn = async (): Promise<{ user: DriveAuthUser; accessToken: string }> => {
@@ -220,6 +344,7 @@ export const googleSignIn = async (): Promise<{ user: DriveAuthUser; accessToken
 
     if (!isAllowedOwnerEmail(result.user.email)) {
       cachedAccessToken = null;
+      setOwnerConnectedHint(false);
       await auth.signOut().catch(() => {});
       throw new UnauthorizedAccountError();
     }
@@ -230,7 +355,12 @@ export const googleSignIn = async (): Promise<{ user: DriveAuthUser; accessToken
     }
 
     cachedAccessToken = credential.accessToken;
-    cachedGisUser = null;
+    cachedGisUser = {
+      email: result.user.email,
+      displayName: result.user.displayName,
+    };
+    setOwnerConnectedHint(true);
+    scheduleSilentTokenRefresh(3600);
     return { user: result.user, accessToken: cachedAccessToken };
   } finally {
     isSigningIn = false;
@@ -242,16 +372,19 @@ export const getAccessToken = async (): Promise<string | null> => {
 };
 
 export const clearAccessToken = () => {
+  clearTokenRefreshTimer();
   cachedAccessToken = null;
   cachedGisUser = null;
 };
 
 export const logout = async () => {
+  clearTokenRefreshTimer();
+  setOwnerConnectedHint(false);
   const tokenToRevoke = cachedAccessToken;
   cachedAccessToken = null;
   cachedGisUser = null;
-  if (tokenToRevoke && typeof window !== 'undefined') {
-    (window as GoogleIdentityWindow).google?.accounts?.oauth2?.revoke?.(tokenToRevoke);
+  if (tokenToRevoke) {
+    getGisOAuth2()?.revoke?.(tokenToRevoke);
   }
   await auth.signOut().catch(() => {});
 };

@@ -1,6 +1,6 @@
 import React from 'react';
-import { Dices, Lock, RefreshCw, Unlock } from 'lucide-react';
-import { ActiveDraw, Artist, ArtistAssignment, ChallengeCard } from '../types';
+import { BookmarkCheck, Check, Dices, Lock, RefreshCw, Unlock } from 'lucide-react';
+import { ActiveDraw, Artist, ArtistAssignment, ChallengeCard, DrawingPrompt } from '../types';
 import {
   ARTIST_COLOR_STYLES,
   CATEGORY_LABELS,
@@ -19,6 +19,12 @@ interface VersusChallengesGridProps {
   onToggleLockArtistChallenge: (artistId: string, challengeId: string) => void;
   onRerollArtistChallenge: (artistId: string, challengeIndex: number) => void;
   onRerollAllChallenges: () => void;
+  onAcceptArtistMission?: (
+    artist: Artist,
+    prompt: DrawingPrompt,
+    challenges: ChallengeCard[]
+  ) => void;
+  isArtistMissionAccepted?: (artistId: string, promptTitle: string) => boolean;
 }
 
 export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
@@ -31,6 +37,8 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
   onToggleLockArtistChallenge,
   onRerollArtistChallenge,
   onRerollAllChallenges,
+  onAcceptArtistMission,
+  isArtistMissionAccepted,
 }) => {
   const isSharedIdentical = draw.distributionMode === 'shared_identical';
 
@@ -221,6 +229,42 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
               Aucun défi activé — dessin libre ! Activez +1 à +3 défis dans Réglages.
             </p>
           </div>
+        )}
+
+        {/* Per-child Accept & Save Mission Button */}
+        {onAcceptArtistMission && (
+          (() => {
+            const effectivePrompt =
+              draw.distributionMode === 'custom_per_artist'
+                ? assignment.prompt
+                : draw.sharedPrompt ?? assignment.prompt;
+            const accepted = Boolean(
+              isArtistMissionAccepted?.(artist.id, effectivePrompt.title)
+            );
+            return (
+              <button
+                type="button"
+                onClick={() => onAcceptArtistMission(artist, effectivePrompt, challenges)}
+                className={`mt-1 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  accepted
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-white hover:bg-zinc-900 text-zinc-900 hover:text-white border border-zinc-300'
+                }`}
+              >
+                {accepted ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Mission gardée pour {artist.name}</span>
+                  </>
+                ) : (
+                  <>
+                    <BookmarkCheck className="w-4 h-4" />
+                    <span>Accepter & garder pour {artist.name}</span>
+                  </>
+                )}
+              </button>
+            );
+          })()
         )}
       </div>
     );

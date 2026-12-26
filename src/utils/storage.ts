@@ -1,4 +1,6 @@
 import {
+  AcceptedMission,
+  ActiveDraw,
   Artist,
   ContestRound,
   CustomWordBank,
@@ -16,6 +18,9 @@ const KEYS = {
   activeProfile: 'atelier_carnage_active_profile_v1',
   customWords: 'atelier_carnage_custom_words_v1',
   customPrompts: 'atelier_carnage_custom_prompts_v1',
+  acceptedMissions: 'atelier_carnage_accepted_missions_v1',
+  activeDraw: 'atelier_carnage_active_draw_v1',
+  parentsMigrated: 'atelier_carnage_parents_migrated_v1',
 };
 
 export const DEFAULT_SECURITY: FamilySecurityConfig = {
@@ -29,6 +34,7 @@ export const DEFAULT_ARTISTS: Artist[] = [
     id: 'artist-10',
     name: 'Owen',
     age: 10,
+    role: 'child',
     color: 'cobalt',
     active: true,
     totalPoints: 0,
@@ -39,8 +45,31 @@ export const DEFAULT_ARTISTS: Artist[] = [
     id: 'artist-13',
     name: 'Léonie',
     age: 13,
+    role: 'child',
     color: 'crimson',
     active: true,
+    totalPoints: 0,
+    roundsPlayed: 0,
+    trophies: { creativity: 0, laughter: 0, challenge: 0 },
+  },
+  {
+    id: 'artist-papa',
+    name: 'Papa',
+    age: 40,
+    role: 'parent',
+    color: 'emerald',
+    active: false,
+    totalPoints: 0,
+    roundsPlayed: 0,
+    trophies: { creativity: 0, laughter: 0, challenge: 0 },
+  },
+  {
+    id: 'artist-maman',
+    name: 'Maman',
+    age: 38,
+    role: 'parent',
+    color: 'violet',
+    active: false,
     totalPoints: 0,
     roundsPlayed: 0,
     trophies: { creativity: 0, laughter: 0, challenge: 0 },
@@ -63,19 +92,49 @@ export const DEFAULT_SETTINGS: GeneratorSettings = {
 export function loadArtists(): Artist[] {
   try {
     const raw = localStorage.getItem(KEYS.artists);
-    if (!raw) return DEFAULT_ARTISTS;
+    if (!raw) {
+      localStorage.setItem(KEYS.parentsMigrated, '1');
+      return DEFAULT_ARTISTS;
+    }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_ARTISTS;
+
     // Migrate untouched starter placeholders to Owen & Léonie
-    return parsed.map((artist: Artist) => {
-      if (artist.id === 'artist-10' && artist.name === 'Artiste 1') {
-        return { ...artist, name: 'Owen' };
+    let list: Artist[] = parsed.map((artist: Artist) => {
+      let next = artist;
+      if (next.id === 'artist-10' && next.name === 'Artiste 1') {
+        next = { ...next, name: 'Owen' };
       }
-      if (artist.id === 'artist-13' && artist.name === 'Artiste 2') {
-        return { ...artist, name: 'Léonie' };
+      if (next.id === 'artist-13' && next.name === 'Artiste 2') {
+        next = { ...next, name: 'Léonie' };
       }
-      return artist;
+      if (!next.role) {
+        const lower = next.name.trim().toLowerCase();
+        next = {
+          ...next,
+          role: lower === 'papa' || lower === 'maman' || next.age >= 18 ? 'parent' : 'child',
+        };
+      }
+      return next;
     });
+
+    // One-time migration: add Papa & Maman if not yet present
+    if (!localStorage.getItem(KEYS.parentsMigrated)) {
+      const names = new Set(list.map((a) => a.name.trim().toLowerCase()));
+      const additions: Artist[] = [];
+      if (!names.has('papa')) {
+        additions.push(DEFAULT_ARTISTS[2]);
+      }
+      if (!names.has('maman')) {
+        additions.push(DEFAULT_ARTISTS[3]);
+      }
+      if (additions.length > 0) {
+        list = [...list, ...additions];
+      }
+      localStorage.setItem(KEYS.parentsMigrated, '1');
+    }
+
+    return list;
   } catch {
     return DEFAULT_ARTISTS;
   }
@@ -166,7 +225,13 @@ export function loadActiveProfileSession(): FamilyProfileSession | null {
     const raw = sessionStorage.getItem(KEYS.activeProfile);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed?.role === 'parent') return { role: 'parent' };
+    if (parsed?.role === 'parent') {
+      return {
+        role: 'parent',
+        artistId: typeof parsed.artistId === 'string' ? parsed.artistId : undefined,
+        displayName: typeof parsed.displayName === 'string' ? parsed.displayName : undefined,
+      };
+    }
     if (parsed?.role === 'child' && typeof parsed.artistId === 'string') {
       return { role: 'child', artistId: parsed.artistId };
     }
@@ -240,6 +305,55 @@ export function loadCustomPrompts(): DrawingPrompt[] {
 export function saveCustomPrompts(prompts: DrawingPrompt[]): void {
   try {
     localStorage.setItem(KEYS.customPrompts, JSON.stringify(prompts));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadAcceptedMissions(): AcceptedMission[] {
+  try {
+    const raw = localStorage.getItem(KEYS.acceptedMissions);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is AcceptedMission =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as AcceptedMission).id === 'string' &&
+        typeof (item as AcceptedMission).acceptedAtIso === 'string' &&
+        Boolean((item as AcceptedMission).prompt?.title)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveAcceptedMissions(missions: AcceptedMission[]): void {
+  try {
+    localStorage.setItem(KEYS.acceptedMissions, JSON.stringify(missions));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadSavedActiveDraw(): ActiveDraw | null {
+  try {
+    const raw = localStorage.getItem(KEYS.activeDraw);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ActiveDraw;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.assignments)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveDraw(draw: ActiveDraw): void {
+  try {
+    localStorage.setItem(KEYS.activeDraw, JSON.stringify(draw));
   } catch {
     // Ignore storage quota issues
   }

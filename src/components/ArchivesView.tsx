@@ -27,6 +27,7 @@ import {
   ContestRound,
   DrawingOriginKey,
   FamilyProfileSession,
+  MissionUploadPrefill,
   SavedDrawingPhoto,
 } from '../types';
 import { compressImageFile } from '../utils/storage';
@@ -56,6 +57,9 @@ interface ArchivesViewProps {
   authNotice: string | null;
   autoOpenUploader?: boolean;
   onAutoOpenUploaderConsumed?: () => void;
+  missionPrefill?: MissionUploadPrefill | null;
+  onMissionPrefillConsumed?: () => void;
+  onMissionDrawingUploaded?: (missionId: string) => void;
   onOpenProfileSwitcher: () => void;
   onGoogleLogin: () => void;
   onGoogleLogout: () => void;
@@ -107,6 +111,9 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
   authNotice,
   autoOpenUploader = false,
   onAutoOpenUploaderConsumed,
+  missionPrefill = null,
+  onMissionPrefillConsumed,
+  onMissionDrawingUploaded,
   onOpenProfileSwitcher,
   onGoogleLogin,
   onGoogleLogout,
@@ -118,6 +125,8 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
 }) => {
   const isParent = activeSession.role === 'parent';
   const activeChildId = activeSession.role === 'child' ? activeSession.artistId : null;
+  const activePlayerId =
+    activeSession.role === 'child' ? activeSession.artistId : activeSession.artistId ?? null;
   const activeChildArtist = activeChildId
     ? artists.find((a) => a.id === activeChildId) ?? null
     : null;
@@ -132,25 +141,48 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadOrigin, setUploadOrigin] = useState<DrawingOriginKey>('free_drawing');
   const [uploadArtistId, setUploadArtistId] = useState<string>(
-    activeChildId ?? artists[0]?.id ?? 'collective'
+    activePlayerId ?? artists[0]?.id ?? 'collective'
   );
 
   useEffect(() => {
-    if (activeChildId) {
-      setUploadArtistId(activeChildId);
+    if (activePlayerId) {
+      setUploadArtistId(activePlayerId);
     }
-  }, [activeChildId]);
+  }, [activePlayerId]);
+
+  const [linkedMissionId, setLinkedMissionId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (missionPrefill) {
+      setShowUploader(true);
+      setUploadTitle(missionPrefill.title);
+      setUploadOrigin(missionPrefill.gameType);
+      setLinkedMissionId(missionPrefill.missionId);
+      if (missionPrefill.artistId) {
+        setUploadArtistId(missionPrefill.artistId);
+      } else if (activeChildId) {
+        setUploadArtistId(activeChildId);
+      }
+      onMissionPrefillConsumed?.();
+      return;
+    }
+
     if (autoOpenUploader) {
       setShowUploader(true);
       setUploadOrigin('free_drawing');
+      setLinkedMissionId(null);
       if (activeChildId) {
         setUploadArtistId(activeChildId);
       }
       onAutoOpenUploaderConsumed?.();
     }
-  }, [autoOpenUploader, activeChildId, onAutoOpenUploaderConsumed]);
+  }, [
+    missionPrefill,
+    autoOpenUploader,
+    activeChildId,
+    onMissionPrefillConsumed,
+    onAutoOpenUploaderConsumed,
+  ]);
 
   const [uploadNote, setUploadNote] = useState('');
   const [uploadPhotos, setUploadPhotos] = useState<SavedDrawingPhoto[]>([]);
@@ -417,6 +449,10 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     };
 
     onSaveFreeDrawing(entry);
+    if (linkedMissionId) {
+      onMissionDrawingUploaded?.(linkedMissionId);
+      setLinkedMissionId(null);
+    }
     setUploadTitle('');
     setUploadOrigin('free_drawing');
     setUploadNote('');
@@ -947,27 +983,15 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
                     Envoyer directement sur votre Google Drive ?
                   </p>
                   <p className="text-xs text-zinc-600">
-                    {isParent
-                      ? 'Connectez votre compte propriétaire pour enregistrer automatiquement dans le dossier « dessins ».'
-                      : 'Un parent peut connecter Google Drive depuis l’espace Parent pour activer la sauvegarde cloud.'}
+                    Connectez le compte familial Google pour classer automatiquement chaque dessin
+                    dans <span className="font-mono font-semibold">dessins / Prénom</span>.
                   </p>
                 </div>
-                {isParent ? (
-                  <GoogleSignInButton
-                    onClick={onGoogleLogin}
-                    disabled={isLoggingIn}
-                    label={isLoggingIn ? 'Connexion...' : 'Connecter Google Drive'}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onOpenProfileSwitcher}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-zinc-800 bg-white border border-zinc-300 hover:bg-zinc-100 rounded-lg cursor-pointer"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    Mode Parent
-                  </button>
-                )}
+                <GoogleSignInButton
+                  onClick={onGoogleLogin}
+                  disabled={isLoggingIn}
+                  label={isLoggingIn ? 'Connexion...' : 'Connecter Google Drive'}
+                />
               </div>
             )}
           </div>
@@ -1099,9 +1123,9 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
                 Retrouvez tous les dessins dans votre dossier Google Drive « dessins »
               </h3>
               <p className="text-sm text-zinc-600 leading-relaxed">
-                {isParent
-                  ? 'En connectant votre compte Google propriétaire, chaque photo prise en fin de concours ou en dessin libre est enregistrée directement dans un dossier dédié nommé « dessins » sur votre Drive.'
-                  : 'La connexion au dossier Google Drive familial « dessins » est gérée depuis l’espace Parent. En attendant, tes dessins sont sauvegardés sur cet appareil !'}
+                Connectez le compte familial Google une seule fois : chaque dessin pris en photo par
+                Owen, Léonie, Papa, Maman ou un invité est automatiquement rangé dans{' '}
+                <span className="font-mono font-semibold">dessins / Prénom</span> avec la date.
               </p>
               {authNotice && (
                 <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs font-medium text-amber-950 whitespace-pre-line">
@@ -1110,22 +1134,11 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
               )}
             </div>
             <div className="shrink-0">
-              {isParent ? (
-                <GoogleSignInButton
-                  onClick={onGoogleLogin}
-                  disabled={isLoggingIn}
-                  label={isLoggingIn ? 'Connexion en cours...' : 'Se connecter avec Google'}
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={onOpenProfileSwitcher}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-white bg-zinc-900 hover:bg-zinc-800 rounded-xl cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  Ouvrir l’espace Parent
-                </button>
-              )}
+              <GoogleSignInButton
+                onClick={onGoogleLogin}
+                disabled={isLoggingIn}
+                label={isLoggingIn ? 'Connexion en cours...' : 'Se connecter avec Google'}
+              />
             </div>
           </div>
         ) : isLoadingDrive && driveFiles.length === 0 ? (
