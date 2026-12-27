@@ -52,6 +52,7 @@ import {
   EXTRA_MASHUP_TWISTS,
 } from './extraPrompts';
 import { EXTRA_CHALLENGE_CARDS } from './extraChallenges';
+import { SIMPLE_BONUS_CHALLENGES } from './simpleBonusChallenges';
 
 export {
   CATEGORY_COUNT,
@@ -1315,6 +1316,7 @@ export const CHALLENGE_CARDS: ChallengeCard[] = [
     tiers: ['10-12', '13-15', '16+'],
   },
   ...EXTRA_CHALLENGE_CARDS,
+  ...SIMPLE_BONUS_CHALLENGES,
 ];
 
 export const TOTAL_CHALLENGE_COUNT = CHALLENGE_CARDS.length;
@@ -1669,6 +1671,102 @@ export function isChallengeTitleInBase(
   const key = normalizeWordKey(title);
   if (!key) return false;
   return getAllChallenges(customChallenges).some((c) => normalizeWordKey(c.title) === key);
+}
+
+export const CHALLENGE_TRIO_TIERS: readonly IntensityLevel[] = ['cool', 'pimente', 'carnage'];
+
+export function pickChallengeForIntensity(
+  age: number,
+  intensity: IntensityLevel,
+  excludeIds: string[] = [],
+  existingCategories: ChallengeCategory[] = []
+): ChallengeCard {
+  const allChallenges = getAllChallenges();
+  let pool = allChallenges.filter(
+    (c) =>
+      c.intensity === intensity &&
+      c.minAge <= age &&
+      c.maxAge >= age &&
+      !excludeIds.includes(c.id)
+  );
+
+  if (pool.length === 0) {
+    pool = allChallenges.filter((c) => c.intensity === intensity && !excludeIds.includes(c.id));
+  }
+  if (pool.length === 0) {
+    pool = allChallenges.filter((c) => c.intensity === intensity);
+  }
+  if (pool.length === 0) {
+    pool = allChallenges;
+  }
+
+  const shuffled = shuffle(pool);
+  const usedCats = new Set<ChallengeCategory>(existingCategories);
+  const diverseMatch = shuffled.find((card) => !usedCats.has(card.category));
+  return diverseMatch ?? shuffled[0];
+}
+
+export function pickChallengeTrioForAge(
+  age: number,
+  excludeIds: string[] = [],
+  lockedCards: ChallengeCard[] = []
+): ChallengeCard[] {
+  const trio: ChallengeCard[] = [];
+  const usedIds = new Set<string>(excludeIds);
+  const usedCats: ChallengeCategory[] = [];
+
+  for (const tier of CHALLENGE_TRIO_TIERS) {
+    const lockedMatch = lockedCards.find((c) => c.intensity === tier);
+    if (lockedMatch) {
+      trio.push(lockedMatch);
+      usedIds.add(lockedMatch.id);
+      usedCats.push(lockedMatch.category);
+      continue;
+    }
+    const picked = pickChallengeForIntensity(age, tier, Array.from(usedIds), usedCats);
+    if (picked) {
+      trio.push(picked);
+      usedIds.add(picked.id);
+      usedCats.push(picked.category);
+    }
+  }
+
+  return trio;
+}
+
+export function getDefaultSelectedChallengeIds(
+  challenges: ChallengeCard[],
+  preferredIntensity: IntensityLevel = 'pimente'
+): string[] {
+  if (challenges.length === 0) return [];
+  const match = challenges.find((c) => c.intensity === preferredIntensity) ?? challenges[0];
+  return match ? [match.id] : [];
+}
+
+export function getSelectedChallengesFromPool(
+  challenges: ChallengeCard[],
+  selectedIds?: string[]
+): ChallengeCard[] {
+  if (challenges.length === 0) return [];
+  if (!selectedIds || selectedIds.length === 0) {
+    return challenges.slice(0, Math.min(2, challenges.length));
+  }
+  const idSet = new Set(selectedIds);
+  const matched = challenges.filter((c) => idSet.has(c.id)).slice(0, 2);
+  return matched.length > 0 ? matched : challenges.slice(0, 1);
+}
+
+export function getSelectedChallengesForAssignment(
+  draw: ActiveDraw,
+  assignment?: ArtistAssignment | null
+): ChallengeCard[] {
+  if (draw.distributionMode === 'shared_identical') {
+    return getSelectedChallengesFromPool(draw.sharedChallenges, draw.selectedSharedChallengeIds);
+  }
+  if (assignment) {
+    return getSelectedChallengesFromPool(assignment.challenges, assignment.selectedChallengeIds);
+  }
+  return getSelectedChallengesFromPool(draw.sharedChallenges, draw.selectedSharedChallengeIds);
 }
 
 export function pickChallengesForAge(
@@ -2069,6 +2167,7 @@ export function createActiveDraw(
   let sharedPromptChoices: DrawingPrompt[] = [];
   let lockedSharedPrompt = false;
   let sharedChallenges: ChallengeCard[] = [];
+  let selectedSharedChallengeIds: string[] = [];
   let lockedSharedChallengeIds: string[] = [];
 
   if (settings.distributionMode === 'shared_adapted' || settings.distributionMode === 'shared_identical') {
@@ -2097,17 +2196,21 @@ export function createActiveDraw(
     const keptLocked = (previousDraw?.sharedChallenges ?? []).filter((c) =>
       previousDraw?.lockedSharedChallengeIds.includes(c.id)
     );
-    const trimmedLocked = keptLocked.slice(0, settings.challengeCount);
-    const needed = Math.max(0, settings.challengeCount - trimmedLocked.length);
-    const extra = pickChallengesForAge(
+    sharedChallenges = pickChallengeTrioForAge(
       youngest,
-      needed,
-      settings.intensity,
-      [...trimmedLocked.map((c) => c.id), ...(previousDraw?.sharedChallenges.map((c) => c.id) ?? [])],
-      trimmedLocked.map((c) => c.category)
+      previousDraw?.sharedChallenges.map((c) => c.id) ?? [],
+      keptLocked
     );
-    sharedChallenges = [...trimmedLocked, ...extra];
-    lockedSharedChallengeIds = trimmedLocked.map((c) => c.id);
+    lockedSharedChallengeIds = keptLocked
+      .filter((c) => sharedChallenges.some((s) => s.id === c.id))
+      .map((c) => c.id);
+    const preservedSelected = (previousDraw?.selectedSharedChallengeIds ?? []).filter((id) =>
+      sharedChallenges.some((c) => c.id === id)
+    );
+    selectedSharedChallengeIds =
+      preservedSelected.length > 0
+        ? preservedSelected.slice(0, 2)
+        : getDefaultSelectedChallengeIds(sharedChallenges, settings.intensity);
   }
 
   const usedCustomPromptIds = [...prevPromptIds];
@@ -2130,32 +2233,39 @@ export function createActiveDraw(
     }
 
     let challenges: ChallengeCard[];
+    let selectedChallengeIds: string[] = [];
     let lockedChallengeIds: string[] = [];
 
     if (settings.distributionMode === 'shared_identical') {
       challenges = sharedChallenges;
+      selectedChallengeIds = selectedSharedChallengeIds;
       lockedChallengeIds = lockedSharedChallengeIds;
     } else {
       const keptLocked = (prevAssignment?.challenges ?? []).filter((c) =>
         prevAssignment?.lockedChallengeIds.includes(c.id)
       );
-      const trimmedLocked = keptLocked.slice(0, settings.challengeCount);
-      const needed = Math.max(0, settings.challengeCount - trimmedLocked.length);
-      const extra = pickChallengesForAge(
+      challenges = pickChallengeTrioForAge(
         artist.age,
-        needed,
-        settings.intensity,
-        [...trimmedLocked.map((c) => c.id), ...(prevAssignment?.challenges.map((c) => c.id) ?? [])],
-        trimmedLocked.map((c) => c.category)
+        prevAssignment?.challenges.map((c) => c.id) ?? [],
+        keptLocked
       );
-      challenges = [...trimmedLocked, ...extra];
-      lockedChallengeIds = trimmedLocked.map((c) => c.id);
+      lockedChallengeIds = keptLocked
+        .filter((c) => challenges.some((s) => s.id === c.id))
+        .map((c) => c.id);
+      const preservedSelected = (prevAssignment?.selectedChallengeIds ?? []).filter((id) =>
+        challenges.some((c) => c.id === id)
+      );
+      selectedChallengeIds =
+        preservedSelected.length > 0
+          ? preservedSelected.slice(0, 2)
+          : getDefaultSelectedChallengeIds(challenges, settings.intensity);
     }
 
     return {
       artistId: artist.id,
       prompt,
       challenges,
+      selectedChallengeIds,
       lockedPrompt,
       lockedChallengeIds,
     };
@@ -2168,6 +2278,7 @@ export function createActiveDraw(
     sharedPromptChoices,
     lockedSharedPrompt,
     sharedChallenges,
+    selectedSharedChallengeIds,
     lockedSharedChallengeIds,
     assignments,
     squiggleSeed: Math.floor(Math.random() * 1000000),

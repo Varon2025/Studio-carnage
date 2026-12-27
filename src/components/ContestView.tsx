@@ -41,6 +41,7 @@ import {
   ARTIST_COLOR_STYLES,
   CATEGORY_LABELS,
   getAgeTierMeta,
+  getSelectedChallengesForAssignment,
   MODE_LABELS,
   pickMidRoundEvent,
 } from '../data/carnageData';
@@ -513,12 +514,13 @@ export const ContestView: React.FC<ContestViewProps> = ({
       promptSummary,
       participantSummaries: draw.assignments.map((a) => {
         const art = artists.find((x) => x.id === a.artistId);
+        const chosenChallenges = getSelectedChallengesForAssignment(draw, a);
         return {
           artistId: a.artistId,
           artistName: art?.name ?? 'Artiste',
           artistAge: art?.age ?? 10,
           promptTitle: a.prompt.title,
-          challengeTitles: a.challenges.map((c) => c.title),
+          challengeTitles: chosenChallenges.map((c) => c.title),
         };
       }),
       eventsTriggered: triggeredEvents.map((e) => e.title),
@@ -1487,56 +1489,64 @@ export const ContestView: React.FC<ContestViewProps> = ({
                   </div>
                 )}
 
-                {assignment.challenges.length > 0 ? (
-                  <div className="space-y-2.5">
-                    <p className="text-xs font-medium text-zinc-500">
-                      Cochez les défis au fur et à mesure :
-                    </p>
-                    {assignment.challenges.map((challenge) => {
-                      const checkKey = `${artist.id}-${challenge.id}`;
-                      const checked = Boolean(checkedChallenges[checkKey]);
-                      return (
-                        <button
-                          key={challenge.id}
-                          type="button"
-                          onClick={() => toggleChallengeCheck(checkKey)}
-                          className={`w-full text-left flex items-start gap-3 p-3 rounded-xl border transition-colors cursor-pointer ${
-                            checked
-                              ? 'bg-emerald-50 border-emerald-200'
-                              : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100/70'
-                          }`}
-                        >
-                          <span
-                            className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                {(() => {
+                  const chosenChallenges = getSelectedChallengesForAssignment(draw, assignment);
+                  if (chosenChallenges.length === 0) {
+                    return (
+                      <p className="text-sm text-zinc-500">
+                        Dessin libre sans contrainte supplémentaire.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="space-y-2.5">
+                      <p className="text-xs font-medium text-zinc-500">
+                        Cochez les défis choisis ({chosenChallenges.length}) au fur et à mesure :
+                      </p>
+                      {chosenChallenges.map((challenge) => {
+                        const checkKey = `${artist.id}-${challenge.id}`;
+                        const checked = Boolean(checkedChallenges[checkKey]);
+                        return (
+                          <button
+                            key={challenge.id}
+                            type="button"
+                            onClick={() => toggleChallengeCheck(checkKey)}
+                            className={`w-full text-left flex items-start gap-3 p-3 rounded-xl border transition-colors cursor-pointer ${
                               checked
-                                ? 'bg-emerald-600 border-emerald-600 text-white'
-                                : 'bg-white border-zinc-300'
+                                ? 'bg-emerald-50 border-emerald-200'
+                                : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100/70'
                             }`}
                           >
-                            {checked && <Check className="w-3.5 h-3.5" />}
-                          </span>
-                          <div className="min-w-0">
-                            <p
-                              className={`text-sm font-bold ${
-                                checked ? 'text-emerald-900 line-through' : 'text-zinc-900'
+                            <span
+                              className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                checked
+                                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                                  : 'bg-white border-zinc-300'
                               }`}
                             >
-                              {challenge.title}
-                            </p>
-                            <p className="text-xs text-zinc-600 mt-0.5 leading-relaxed">
-                              {challenge.detail}
-                            </p>
-                            <p className="text-[11px] text-zinc-500 mt-1">
-                              {CATEGORY_LABELS[challenge.category]}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-sm text-zinc-500">Dessin libre sans contrainte supplémentaire.</p>
-                )}
+                              {checked && <Check className="w-3.5 h-3.5" />}
+                            </span>
+                            <div className="min-w-0">
+                              <p
+                                className={`text-sm font-bold ${
+                                  checked ? 'text-emerald-900 line-through' : 'text-zinc-900'
+                                }`}
+                              >
+                                {challenge.title}
+                              </p>
+                              <p className="text-xs text-zinc-600 mt-0.5 leading-relaxed">
+                                {challenge.detail}
+                              </p>
+                              <p className="text-[11px] text-zinc-500 mt-1">
+                                {CATEGORY_LABELS[challenge.category]}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}

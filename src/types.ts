@@ -139,6 +139,7 @@ export interface ArtistAssignment {
   artistId: string;
   prompt: DrawingPrompt;
   challenges: ChallengeCard[];
+  selectedChallengeIds?: string[];
   lockedPrompt: boolean;
   lockedChallengeIds: string[];
 }
@@ -150,6 +151,7 @@ export interface ActiveDraw {
   sharedPromptChoices: DrawingPrompt[];
   lockedSharedPrompt: boolean;
   sharedChallenges: ChallengeCard[];
+  selectedSharedChallengeIds?: string[];
   lockedSharedChallengeIds: string[];
   graphicStyle?: GraphicStyleCard | null;
   assignments: ArtistAssignment[];

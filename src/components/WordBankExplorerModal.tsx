@@ -238,7 +238,7 @@ export const WordBankExplorerModal: React.FC<WordBankExplorerModalProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             {firestoreConnected && fullCatalogSynced && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
                 <Cloud className="w-3.5 h-3.5 text-emerald-600" />
                 <span>100 % sur Firebase</span>
               </span>

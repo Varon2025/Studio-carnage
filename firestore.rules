@@ -282,7 +282,7 @@ service cloud.firestore {
 
     function isValidCatalogChallengesList(items) {
       return items is list
-        && items.size() <= 400
+        && items.size() <= 600
         && (
           items.size() == 0
           || (

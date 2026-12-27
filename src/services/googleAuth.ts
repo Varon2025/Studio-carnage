@@ -236,27 +236,54 @@ async function requestGisAccessToken(
   });
 }
 
-async function bridgeTokenToFirebaseAuth(accessToken: string): Promise<boolean> {
+function formatFirebaseAuthError(err: unknown): string {
+  if (err instanceof UnauthorizedAccountError) {
+    return err.message;
+  }
+  const code = (err as { code?: string })?.code ?? '';
+  if (code === 'auth/popup-blocked') {
+    return 'La fenêtre de connexion Google a été bloquée par ton navigateur. Autorise les fenêtres pop-up puis réessaie.';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Connexion annulée avant la fin. Clique à nouveau pour activer la synchro Firebase.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'ce domaine';
+    return `Domaine « ${host} » non autorisé dans Firebase Auth (Console Firebase → Authentication → Settings → Authorized domains).`;
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Connexion réseau impossible vers Firebase. Vérifie ta connexion internet et réessaie.';
+  }
+  const msg = err instanceof Error ? err.message : '';
+  return msg
+    ? `Échec de connexion Firebase : ${msg}`
+    : 'Impossible d’activer Firebase pour le moment. Réessaie la connexion Google.';
+}
+
+async function bridgeTokenToFirebaseAuth(accessToken: string): Promise<{ ok: boolean; error?: string }> {
   if (auth.currentUser && auth.currentUser.emailVerified && isAllowedOwnerEmail(auth.currentUser.email)) {
-    return true;
+    return { ok: true };
   }
   try {
     const firebaseCred = GoogleAuthProvider.credential(null, accessToken);
     const result = await signInWithCredential(auth, firebaseCred);
-    return Boolean(result.user?.uid && result.user.emailVerified);
+    if (result.user?.uid && result.user.emailVerified) {
+      return { ok: true };
+    }
+    return { ok: false, error: 'Le compte Google n’a pas retourné d’email vérifié pour Firebase.' };
   } catch (err) {
     console.warn('[FirebaseAuth] GIS -> Firebase Auth bridge failed:', err);
-    return false;
+    return { ok: false, error: formatFirebaseAuthError(err) };
   }
 }
 
-export async function ensureFirebaseCloudAuth(): Promise<boolean> {
+export async function ensureFirebaseCloudAuth(): Promise<{ ok: boolean; error?: string }> {
   if (auth.currentUser && auth.currentUser.emailVerified && isAllowedOwnerEmail(auth.currentUser.email)) {
-    return true;
+    return { ok: true };
   }
   if (cachedAccessToken) {
     const bridged = await bridgeTokenToFirebaseAuth(cachedAccessToken);
-    if (bridged) return true;
+    if (bridged.ok) return { ok: true };
   }
   try {
     const result = await signInWithPopup(auth, provider);
@@ -273,10 +300,13 @@ export async function ensureFirebaseCloudAuth(): Promise<boolean> {
       };
       setOwnerConnectedHint(true);
     }
-    return Boolean(result.user.uid && result.user.emailVerified);
+    if (result.user.uid && result.user.emailVerified) {
+      return { ok: true };
+    }
+    return { ok: false, error: 'Compte connecté mais email non vérifié pour Firestore.' };
   } catch (err) {
     console.warn('[FirebaseAuth] ensureFirebaseCloudAuth popup failed:', err);
-    return false;
+    return { ok: false, error: formatFirebaseAuthError(err) };
   }
 }
 

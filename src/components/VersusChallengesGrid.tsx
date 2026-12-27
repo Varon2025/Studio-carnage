@@ -1,10 +1,18 @@
 import React from 'react';
 import { BookmarkCheck, Check, Dices, Lock, RefreshCw, Unlock } from 'lucide-react';
-import { ActiveDraw, Artist, ArtistAssignment, ChallengeCard, DrawingPrompt } from '../types';
+import {
+  ActiveDraw,
+  Artist,
+  ArtistAssignment,
+  ChallengeCard,
+  DrawingPrompt,
+  IntensityLevel,
+} from '../types';
 import {
   ARTIST_COLOR_STYLES,
   CATEGORY_LABELS,
   getAgeTierMeta,
+  getSelectedChallengesFromPool,
   INTENSITY_LABELS,
   MODE_LABELS,
 } from '../data/carnageData';
@@ -12,10 +20,12 @@ import {
 interface VersusChallengesGridProps {
   artists: Artist[];
   draw: ActiveDraw;
+  onToggleSelectSharedChallenge: (challengeId: string) => void;
   onToggleLockSharedChallenge: (challengeId: string) => void;
   onRerollSharedChallenge: (challengeIndex: number) => void;
   onToggleLockArtistPrompt: (artistId: string) => void;
   onRerollArtistPrompt: (artistId: string) => void;
+  onToggleSelectArtistChallenge: (artistId: string, challengeId: string) => void;
   onToggleLockArtistChallenge: (artistId: string, challengeId: string) => void;
   onRerollArtistChallenge: (artistId: string, challengeIndex: number) => void;
   onRerollAllChallenges: () => void;
@@ -27,13 +37,48 @@ interface VersusChallengesGridProps {
   isArtistMissionAccepted?: (artistId: string, promptTitle: string) => boolean;
 }
 
+const TIER_STYLES: Record<
+  IntensityLevel,
+  {
+    badgeSelected: string;
+    badgeIdle: string;
+    cardSelected: string;
+    cardIdle: string;
+    checkBg: string;
+  }
+> = {
+  cool: {
+    badgeSelected: 'bg-emerald-600 text-white',
+    badgeIdle: 'bg-emerald-100 text-emerald-800',
+    cardSelected: 'bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-500/20',
+    cardIdle: 'bg-white border-zinc-200 hover:border-emerald-300',
+    checkBg: 'bg-emerald-600 border-emerald-600 text-white',
+  },
+  pimente: {
+    badgeSelected: 'bg-amber-600 text-white',
+    badgeIdle: 'bg-amber-100 text-amber-900',
+    cardSelected: 'bg-amber-50/90 border-amber-500 ring-2 ring-amber-500/20',
+    cardIdle: 'bg-white border-zinc-200 hover:border-amber-300',
+    checkBg: 'bg-amber-600 border-amber-600 text-white',
+  },
+  carnage: {
+    badgeSelected: 'bg-red-600 text-white',
+    badgeIdle: 'bg-red-100 text-red-800',
+    cardSelected: 'bg-red-50/90 border-red-500 ring-2 ring-red-500/20',
+    cardIdle: 'bg-white border-zinc-200 hover:border-red-300',
+    checkBg: 'bg-red-600 border-red-600 text-white',
+  },
+};
+
 export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
   artists,
   draw,
+  onToggleSelectSharedChallenge,
   onToggleLockSharedChallenge,
   onRerollSharedChallenge,
   onToggleLockArtistPrompt,
   onRerollArtistPrompt,
+  onToggleSelectArtistChallenge,
   onToggleLockArtistChallenge,
   onRerollArtistChallenge,
   onRerollAllChallenges,
@@ -55,75 +100,119 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
     challenge: ChallengeCard,
     idx: number,
     artistId: string,
-    isLocked: boolean
-  ) => (
-    <div
-      key={`${artistId}-${challenge.id}-${idx}`}
-      className="animate-card-pop bg-white border border-zinc-200 rounded-xl p-3.5 sm:p-4 space-y-1.5"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[11px] text-zinc-500 flex items-center gap-1.5 min-w-0 truncate">
-          <span className="truncate">{CATEGORY_LABELS[challenge.category]}</span>
-          <span aria-hidden="true">·</span>
-          <span
-            className={
-              challenge.intensity === 'carnage'
-                ? 'text-red-600 font-semibold shrink-0'
-                : challenge.intensity === 'pimente'
-                  ? 'text-amber-700 font-semibold shrink-0'
-                  : 'text-zinc-600 font-medium shrink-0'
-            }
-          >
-            {INTENSITY_LABELS[challenge.intensity].label}
-          </span>
-        </p>
+    isLocked: boolean,
+    isSelected: boolean
+  ) => {
+    const tierStyle = TIER_STYLES[challenge.intensity] ?? TIER_STYLES.pimente;
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              isSharedIdentical
-                ? onToggleLockSharedChallenge(challenge.id)
-                : onToggleLockArtistChallenge(artistId, challenge.id)
+    return (
+      <div
+        key={`${artistId}-${challenge.id}-${idx}`}
+        role="button"
+        tabIndex={0}
+        aria-pressed={isSelected}
+        onClick={() =>
+          isSharedIdentical
+            ? onToggleSelectSharedChallenge(challenge.id)
+            : onToggleSelectArtistChallenge(artistId, challenge.id)
+        }
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (isSharedIdentical) {
+              onToggleSelectSharedChallenge(challenge.id);
+            } else {
+              onToggleSelectArtistChallenge(artistId, challenge.id);
             }
-            aria-label={isLocked ? 'Déverrouiller ce défi' : 'Verrouiller ce défi'}
-            title={isLocked ? 'Défi gardé' : 'Garder ce défi'}
-            className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              isLocked
-                ? 'bg-blue-700 text-white'
-                : 'text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100'
-            }`}
-          >
-            {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-          </button>
+          }
+        }}
+        className={`animate-card-pop rounded-xl border-2 p-3.5 sm:p-4 space-y-2 transition-all cursor-pointer select-none ${
+          isSelected ? tierStyle.cardSelected : tierStyle.cardIdle
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                isSelected ? tierStyle.checkBg : 'bg-white border-zinc-300'
+              }`}
+            >
+              {isSelected && <Check className="w-3.5 h-3.5" />}
+            </span>
 
-          <button
-            type="button"
-            onClick={() =>
-              isSharedIdentical
-                ? onRerollSharedChallenge(idx)
-                : onRerollArtistChallenge(artistId, idx)
-            }
-            aria-label="Relancer ce défi"
-            title="Changer ce défi"
-            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold uppercase tracking-wide shrink-0 ${
+                isSelected ? tierStyle.badgeSelected : tierStyle.badgeIdle
+              }`}
+            >
+              {INTENSITY_LABELS[challenge.intensity].label}
+            </span>
+
+            <span className="text-[11px] text-zinc-500 truncate">
+              {CATEGORY_LABELS[challenge.category]}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isSharedIdentical) {
+                  onToggleLockSharedChallenge(challenge.id);
+                } else {
+                  onToggleLockArtistChallenge(artistId, challenge.id);
+                }
+              }}
+              aria-label={isLocked ? 'Déverrouiller ce défi' : 'Verrouiller ce défi'}
+              title={isLocked ? 'Défi verrouillé' : 'Verrouiller ce défi'}
+              className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                isLocked
+                  ? 'bg-blue-700 text-white'
+                  : 'text-zinc-500 hover:text-zinc-900 hover:bg-white/80'
+              }`}
+            >
+              {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isSharedIdentical) {
+                  onRerollSharedChallenge(idx);
+                } else {
+                  onRerollArtistChallenge(artistId, idx);
+                }
+              }}
+              aria-label={`Relancer ce défi ${INTENSITY_LABELS[challenge.intensity].label}`}
+              title={`Autre défi ${INTENSITY_LABELS[challenge.intensity].label}`}
+              className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-white/80 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="pl-7 space-y-1">
+          <h4 className="font-display font-bold text-sm sm:text-base text-zinc-950 leading-snug">
+            {challenge.title}
+          </h4>
+          <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">{challenge.detail}</p>
         </div>
       </div>
-
-      <h4 className="font-display font-bold text-sm sm:text-base text-zinc-950 leading-snug">
-        {challenge.title}
-      </h4>
-      <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">{challenge.detail}</p>
-    </div>
-  );
+    );
+  };
 
   const renderArtistColumn = (artist: Artist, assignment: ArtistAssignment, playerNumber: number) => {
     const colorStyle = ARTIST_COLOR_STYLES[artist.color];
     const tierMeta = getAgeTierMeta(artist.age);
     const challenges = isSharedIdentical ? draw.sharedChallenges : assignment.challenges;
+    const rawSelectedIds = isSharedIdentical
+      ? draw.selectedSharedChallengeIds
+      : assignment.selectedChallengeIds;
+    const selectedChallenges = getSelectedChallengesFromPool(challenges, rawSelectedIds);
+    const selectedIdSet = new Set(selectedChallenges.map((c) => c.id));
     const lockedIds = isSharedIdentical
       ? draw.lockedSharedChallengeIds
       : assignment.lockedChallengeIds;
@@ -159,7 +248,7 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
           </div>
 
           {isSharedIdentical && resolvedEntries.length > 1 && (
-            <span className="text-[11px] font-semibold text-zinc-500 shrink-0">Même défi</span>
+            <span className="text-[11px] font-semibold text-zinc-500 shrink-0">Mêmes défis</span>
           )}
         </div>
 
@@ -207,7 +296,17 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
           </div>
         )}
 
-        {/* Challenges list */}
+        {/* Trio selector instruction bar */}
+        <div className="flex items-center justify-between gap-2 px-1">
+          <p className="text-xs font-bold text-zinc-800">
+            Choisis 1 ou 2 défis parmi les 3 :
+          </p>
+          <span className="font-mono text-xs font-extrabold text-blue-700 tabular-nums shrink-0">
+            {selectedChallenges.length}/2 {selectedChallenges.length > 1 ? 'choisis' : 'choisi'}
+          </span>
+        </div>
+
+        {/* 3 Challenges Trio (Cool · Pimenté · Carnage) */}
         {challenges.length > 0 ? (
           <div className="space-y-2.5 flex-1">
             {challenges.map((challenge, idx) =>
@@ -215,14 +314,15 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
                 challenge,
                 idx,
                 artist.id,
-                lockedIds.includes(challenge.id)
+                lockedIds.includes(challenge.id),
+                selectedIdSet.has(challenge.id)
               )
             )}
           </div>
         ) : (
           <div className="bg-white/80 border border-dashed border-zinc-300 rounded-xl p-4 text-center flex-1 flex items-center justify-center">
             <p className="text-xs sm:text-sm text-zinc-500">
-              Aucun défi activé — dessin libre ! Activez +1 à +3 défis dans Réglages.
+              Clique sur « Nouveau tirage des défis » pour tirer Cool, Pimenté et Carnage.
             </p>
           </div>
         )}
@@ -240,7 +340,7 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
             return (
               <button
                 type="button"
-                onClick={() => onAcceptArtistMission(artist, effectivePrompt, challenges)}
+                onClick={() => onAcceptArtistMission(artist, effectivePrompt, selectedChallenges)}
                 className={`mt-1 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                   accepted
                     ? 'bg-emerald-600 text-white'
@@ -255,7 +355,10 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
                 ) : (
                   <>
                     <BookmarkCheck className="w-4 h-4" />
-                    <span>Accepter & garder pour {artist.name}</span>
+                    <span>
+                      Accepter pour {artist.name} ({selectedChallenges.length}{' '}
+                      {selectedChallenges.length > 1 ? 'défis' : 'défi'})
+                    </span>
                   </>
                 )}
               </button>
@@ -320,7 +423,7 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
           className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-sm font-semibold text-zinc-900 bg-white hover:bg-zinc-100 border border-zinc-300 rounded-xl transition-colors cursor-pointer"
         >
           <Dices className="w-4 h-4 text-blue-700" />
-          Nouveau tirage des défis (sans changer l’idée)
+          Nouveau tirage Cool / Pimenté / Carnage
         </button>
       </div>
     </div>

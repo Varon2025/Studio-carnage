@@ -26,16 +26,19 @@ import {
 import {
   ARTIST_COLOR_STYLES,
   CHALLENGE_CARDS,
+  CHALLENGE_TRIO_TIERS,
   createActiveDraw,
   DRAWING_PROMPTS,
   getActiveBaseChallenges,
   getActiveBasePrompts,
   getActiveWordBanksByCategory,
+  getDefaultSelectedChallengeIds,
   getMergedCategoryWords,
   isChallengeTitleInBase,
   isPromptTitleInBase,
   normalizeWordKey,
-  pickChallengesForAge,
+  pickChallengeForIntensity,
+  pickChallengeTrioForAge,
   pickGraphicStyle,
   pickMultiplePromptsForAges,
   pickPromptForAges,
@@ -162,6 +165,11 @@ export default function App() {
     prompts: boolean;
   }>({ words: false, challenges: false, prompts: false });
   const [catalogMigrating, setCatalogMigrating] = useState(false);
+  const [catalogFeedback, setCatalogFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [isReconnectingCloud, setIsReconnectingCloud] = useState(false);
 
   // Google Drive auth state — access token kept strictly in memory
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -178,6 +186,13 @@ export default function App() {
 
   const fullCatalogSynced =
     catalogSyncStatus.words && catalogSyncStatus.challenges && catalogSyncStatus.prompts;
+
+  const pendingNewChallengesCount = (() => {
+    if (!catalogSyncStatus.challenges) return 0;
+    const activeBase = getActiveBaseChallenges();
+    const activeKeys = new Set(activeBase.map((c) => normalizeWordKey(c.title)));
+    return CHALLENGE_CARDS.filter((c) => !activeKeys.has(normalizeWordKey(c.title))).length;
+  })();
 
   // Track Firebase Auth UID for Firestore family database sync
   useEffect(() => {
@@ -704,12 +719,46 @@ export default function App() {
   };
 
   const handleReconnectCloud = useCallback(async () => {
+    if (isReconnectingCloud) return;
+    setIsReconnectingCloud(true);
     setCloudSyncError(null);
-    const ok = await ensureFirebaseCloudAuth();
-    if (!ok) {
+    setCatalogFeedback(null);
+    try {
+      const res = await ensureFirebaseCloudAuth();
+      if (res.ok) {
+        if (auth.currentUser?.uid) {
+          setFirebaseUid(auth.currentUser.uid);
+        }
+        setCatalogFeedback({
+          type: 'success',
+          message: 'Synchro Firebase activée ! Tes fiches et ta base familiale sont reliées au cloud.',
+        });
+        return;
+      }
+
+      // If Firebase Auth popup failed for a domain/popup reason, surface the exact message clearly
+      if (res.error && res.error.includes('non autorisé')) {
+        setCloudSyncError(res.error);
+        return;
+      }
+
       await handleGoogleLogin();
+      if (auth.currentUser?.uid && auth.currentUser.emailVerified) {
+        setFirebaseUid(auth.currentUser.uid);
+        setCatalogFeedback({
+          type: 'success',
+          message: 'Synchro Firebase activée ! Tes fiches sont maintenant partagées entre tes appareils.',
+        });
+      } else {
+        setCloudSyncError(
+          res.error ||
+            'Connexion Google Drive réussie, mais Firebase Auth n’a pas pu s’activer sur cet appareil. Vérifie que les pop-ups sont autorisés.'
+        );
+      }
+    } finally {
+      setIsReconnectingCloud(false);
     }
-  }, [handleGoogleLogin]);
+  }, [handleGoogleLogin, isReconnectingCloud]);
 
   const handleUpdateMissionTips = (missionId: string, tips: MissionGeminiTips) => {
     const currentMission = acceptedMissions.find((m) => m.id === missionId);
@@ -893,35 +942,59 @@ export default function App() {
   };
 
   const handleSeedFullCatalog = useCallback(async () => {
-    if (!firebaseUid || catalogMigrating) return;
+    if (catalogMigrating) return;
     setCatalogMigrating(true);
+    setCatalogFeedback(null);
     try {
+      let targetUid = firebaseUid || (auth.currentUser?.emailVerified ? auth.currentUser.uid : null);
+      if (!targetUid) {
+        const authRes = await ensureFirebaseCloudAuth();
+        if (authRes.ok && auth.currentUser?.uid) {
+          targetUid = auth.currentUser.uid;
+          setFirebaseUid(targetUid);
+        } else {
+          setCatalogFeedback({
+            type: 'error',
+            message:
+              authRes.error ||
+              'Connecte d’abord ton compte Google pour enregistrer le catalogue sur Firebase.',
+          });
+          return;
+        }
+      }
+
       const mergedWordsByCategory = {} as Record<WordBankCategory, string[]>;
       for (const cat of WORD_BANK_CATEGORY_KEYS) {
         mergedWordsByCategory[cat] = getMergedCategoryWords(cat, customWords);
       }
 
       const customChallengeIds = new Set(customChallenges.map((c) => c.id));
+      const existingCloudChallenges = catalogSyncStatus.challenges ? getActiveBaseChallenges() : [];
       const seenChallengeTitles = new Set<string>();
       const mergedChallenges: ChallengeCard[] = [];
-      for (const ch of [...customChallenges, ...CHALLENGE_CARDS]) {
+      for (const ch of [...customChallenges, ...existingCloudChallenges, ...CHALLENGE_CARDS]) {
         const key = normalizeWordKey(ch.title);
-        if (seenChallengeTitles.has(key)) continue;
+        if (!key || seenChallengeTitles.has(key)) continue;
         seenChallengeTitles.add(key);
         mergedChallenges.push(ch);
       }
 
       const customPromptIds = new Set(customPrompts.map((p) => p.id));
+      const existingCloudPrompts = catalogSyncStatus.prompts ? getActiveBasePrompts() : [];
       const seenPromptTitles = new Set<string>();
       const mergedPrompts: DrawingPrompt[] = [];
-      for (const p of [...customPrompts.filter((cp) => !cp.comicPanels), ...DRAWING_PROMPTS]) {
+      for (const p of [
+        ...customPrompts.filter((cp) => !cp.comicPanels),
+        ...existingCloudPrompts,
+        ...DRAWING_PROMPTS,
+      ]) {
         const key = normalizeWordKey(p.title);
-        if (seenPromptTitles.has(key)) continue;
+        if (!key || seenPromptTitles.has(key)) continue;
         seenPromptTitles.add(key);
         mergedPrompts.push(p);
       }
 
-      await seedFullCatalogToFirestore(firebaseUid, {
+      const counts = await seedFullCatalogToFirestore(targetUid, {
         mergedWordsByCategory,
         mergedChallenges,
         customChallengeIds,
@@ -934,13 +1007,34 @@ export default function App() {
       setFirestorePromptsOverride(mergedPrompts);
       setCatalogSyncStatus({ words: true, challenges: true, prompts: true });
       setCatalogRevision((r) => r + 1);
+      setCatalogFeedback({
+        type: 'success',
+        message: `Enregistré sur Firebase : ${counts.wordsCount.toLocaleString('fr-FR')} mots, ${counts.challengesCount} défis et ${counts.promptsCount} sujets synchronisés !`,
+      });
       playDrawSound(settings.soundEnabled);
     } catch (err) {
       console.error('[Firestore] Full catalog migration failed:', err);
+      const rawMsg = err instanceof Error ? err.message : '';
+      let readable = 'Impossible d’enregistrer le catalogue sur Firebase pour le moment.';
+      if (rawMsg.toLowerCase().includes('permission') || rawMsg.toLowerCase().includes('denied')) {
+        readable = 'Accès refusé par les règles Firestore. Reconnecte ton compte Google puis réessaie.';
+      } else if (rawMsg.toLowerCase().includes('network') || rawMsg.toLowerCase().includes('unavailable')) {
+        readable = 'Réseau indisponible : impossible de joindre Firebase pour l’instant.';
+      }
+      setCatalogFeedback({ type: 'error', message: readable });
     } finally {
       setCatalogMigrating(false);
     }
-  }, [firebaseUid, catalogMigrating, customWords, customChallenges, customPrompts, settings.soundEnabled]);
+  }, [
+    firebaseUid,
+    catalogMigrating,
+    catalogSyncStatus.challenges,
+    catalogSyncStatus.prompts,
+    customWords,
+    customChallenges,
+    customPrompts,
+    settings.soundEnabled,
+  ]);
 
   const handleAddCustomWord = (category: WordBankCategory, rawWord: string) => {
     const clean = rawWord.trim();
@@ -1429,6 +1523,60 @@ export default function App() {
     playRerollSound(settings.soundEnabled);
   };
 
+  const toggleSelectionIds = (
+    pool: ChallengeCard[],
+    currentIds: string[] | undefined,
+    challengeId: string
+  ): string[] => {
+    const validCurrent = (currentIds ?? []).filter((id) => pool.some((c) => c.id === id));
+    const base =
+      validCurrent.length > 0
+        ? validCurrent.slice(0, 2)
+        : pool.slice(0, Math.min(2, pool.length)).map((c) => c.id);
+
+    if (base.includes(challengeId)) {
+      // Keep at least 1 challenge selected (user chooses 1 or 2)
+      if (base.length <= 1) return base;
+      return base.filter((id) => id !== challengeId);
+    }
+    if (base.length >= 2) {
+      // Smooth swap: drop the oldest selected and add the newly clicked card
+      return [base[1], challengeId];
+    }
+    return [...base, challengeId];
+  };
+
+  const handleToggleSelectSharedChallenge = (challengeId: string) => {
+    setDraw((prev) => {
+      const nextSelected = toggleSelectionIds(
+        prev.sharedChallenges,
+        prev.selectedSharedChallengeIds,
+        challengeId
+      );
+      return {
+        ...prev,
+        selectedSharedChallengeIds: nextSelected,
+        assignments: prev.assignments.map((a) => ({
+          ...a,
+          selectedChallengeIds: nextSelected,
+        })),
+      };
+    });
+  };
+
+  const handleToggleSelectArtistChallenge = (artistId: string, challengeId: string) => {
+    setDraw((prev) => ({
+      ...prev,
+      assignments: prev.assignments.map((a) => {
+        if (a.artistId !== artistId) return a;
+        return {
+          ...a,
+          selectedChallengeIds: toggleSelectionIds(a.challenges, a.selectedChallengeIds, challengeId),
+        };
+      }),
+    }));
+  };
+
   const handleToggleLockSharedChallenge = (challengeId: string) => {
     setDraw((prev) => {
       const exists = prev.lockedSharedChallengeIds.includes(challengeId);
@@ -1445,14 +1593,15 @@ export default function App() {
 
     setDraw((prev) => {
       const current = prev.sharedChallenges[challengeIndex];
+      const targetIntensity =
+        current?.intensity ?? CHALLENGE_TRIO_TIERS[challengeIndex] ?? 'pimente';
       const excludeIds = prev.sharedChallenges.map((c) => c.id);
       const otherCats = prev.sharedChallenges
         .filter((_, idx) => idx !== challengeIndex)
         .map((c) => c.category);
-      const [replacement] = pickChallengesForAge(
+      const replacement = pickChallengeForIntensity(
         youngest,
-        1,
-        settings.intensity,
+        targetIntensity,
         excludeIds,
         otherCats
       );
@@ -1460,13 +1609,27 @@ export default function App() {
       const nextShared = prev.sharedChallenges.map((c, idx) =>
         idx === challengeIndex ? replacement : c
       );
+      const nextSelected = (prev.selectedSharedChallengeIds ?? []).map((id) =>
+        id === current?.id ? replacement.id : id
+      );
       return {
         ...prev,
         sharedChallenges: nextShared,
+        selectedSharedChallengeIds:
+          nextSelected.length > 0
+            ? nextSelected
+            : getDefaultSelectedChallengeIds(nextShared, settings.intensity),
         lockedSharedChallengeIds: prev.lockedSharedChallengeIds.filter(
           (id) => id !== current?.id
         ),
-        assignments: prev.assignments.map((a) => ({ ...a, challenges: nextShared })),
+        assignments: prev.assignments.map((a) => ({
+          ...a,
+          challenges: nextShared,
+          selectedChallengeIds:
+            nextSelected.length > 0
+              ? nextSelected
+              : getDefaultSelectedChallengeIds(nextShared, settings.intensity),
+        })),
       };
     });
     playRerollSound(settings.soundEnabled);
@@ -1528,21 +1691,32 @@ export default function App() {
       assignments: prev.assignments.map((a) => {
         if (a.artistId !== artistId) return a;
         const current = a.challenges[challengeIndex];
+        const targetIntensity =
+          current?.intensity ?? CHALLENGE_TRIO_TIERS[challengeIndex] ?? 'pimente';
         const excludeIds = a.challenges.map((c) => c.id);
         const otherCats = a.challenges
           .filter((_, idx) => idx !== challengeIndex)
           .map((c) => c.category);
-        const [replacement] = pickChallengesForAge(
+        const replacement = pickChallengeForIntensity(
           artist.age,
-          1,
-          settings.intensity,
+          targetIntensity,
           excludeIds,
           otherCats
         );
         if (!replacement) return a;
+        const nextChallenges = a.challenges.map((c, idx) =>
+          idx === challengeIndex ? replacement : c
+        );
+        const nextSelected = (a.selectedChallengeIds ?? []).map((id) =>
+          id === current?.id ? replacement.id : id
+        );
         return {
           ...a,
-          challenges: a.challenges.map((c, idx) => (idx === challengeIndex ? replacement : c)),
+          challenges: nextChallenges,
+          selectedChallengeIds:
+            nextSelected.length > 0
+              ? nextSelected
+              : getDefaultSelectedChallengeIds(nextChallenges, settings.intensity),
           lockedChallengeIds: a.lockedChallengeIds.filter((id) => id !== current?.id),
         };
       }),
@@ -1560,24 +1734,31 @@ export default function App() {
         const keptLocked = prev.sharedChallenges.filter((c) =>
           prev.lockedSharedChallengeIds.includes(c.id)
         );
-        const trimmedLocked = keptLocked.slice(0, settings.challengeCount);
-        const needed = Math.max(0, settings.challengeCount - trimmedLocked.length);
-        const extra = pickChallengesForAge(
+        const nextShared = pickChallengeTrioForAge(
           youngest,
-          needed,
-          settings.intensity,
-          [...trimmedLocked.map((c) => c.id), ...prev.sharedChallenges.map((c) => c.id)],
-          trimmedLocked.map((c) => c.category)
+          prev.sharedChallenges.map((c) => c.id),
+          keptLocked
         );
-        const nextShared = [...trimmedLocked, ...extra];
+        const nextLockedIds = keptLocked
+          .filter((c) => nextShared.some((s) => s.id === c.id))
+          .map((c) => c.id);
+        const preservedSelected = (prev.selectedSharedChallengeIds ?? []).filter((id) =>
+          nextShared.some((c) => c.id === id)
+        );
+        const nextSelected =
+          preservedSelected.length > 0
+            ? preservedSelected.slice(0, 2)
+            : getDefaultSelectedChallengeIds(nextShared, settings.intensity);
         return {
           ...prev,
           sharedChallenges: nextShared,
-          lockedSharedChallengeIds: trimmedLocked.map((c) => c.id),
+          selectedSharedChallengeIds: nextSelected,
+          lockedSharedChallengeIds: nextLockedIds,
           assignments: prev.assignments.map((a) => ({
             ...a,
             challenges: nextShared,
-            lockedChallengeIds: trimmedLocked.map((c) => c.id),
+            selectedChallengeIds: nextSelected,
+            lockedChallengeIds: nextLockedIds,
           })),
         };
       }
@@ -1590,19 +1771,26 @@ export default function App() {
           const keptLocked = assignment.challenges.filter((c) =>
             assignment.lockedChallengeIds.includes(c.id)
           );
-          const trimmedLocked = keptLocked.slice(0, settings.challengeCount);
-          const needed = Math.max(0, settings.challengeCount - trimmedLocked.length);
-          const extra = pickChallengesForAge(
+          const nextChallenges = pickChallengeTrioForAge(
             age,
-            needed,
-            settings.intensity,
-            [...trimmedLocked.map((c) => c.id), ...assignment.challenges.map((c) => c.id)],
-            trimmedLocked.map((c) => c.category)
+            assignment.challenges.map((c) => c.id),
+            keptLocked
           );
+          const nextLockedIds = keptLocked
+            .filter((c) => nextChallenges.some((s) => s.id === c.id))
+            .map((c) => c.id);
+          const preservedSelected = (assignment.selectedChallengeIds ?? []).filter((id) =>
+            nextChallenges.some((c) => c.id === id)
+          );
+          const nextSelected =
+            preservedSelected.length > 0
+              ? preservedSelected.slice(0, 2)
+              : getDefaultSelectedChallengeIds(nextChallenges, settings.intensity);
           return {
             ...assignment,
-            challenges: [...trimmedLocked, ...extra],
-            lockedChallengeIds: trimmedLocked.map((c) => c.id),
+            challenges: nextChallenges,
+            selectedChallengeIds: nextSelected,
+            lockedChallengeIds: nextLockedIds,
           };
         }),
       };
@@ -1878,7 +2066,15 @@ export default function App() {
             firestoreConnected={Boolean(firebaseUid)}
             catalogRevision={catalogRevision}
             fullCatalogSynced={fullCatalogSynced}
+            pendingNewChallengesCount={pendingNewChallengesCount}
             catalogMigrating={catalogMigrating}
+            catalogFeedback={catalogFeedback}
+            onDismissCatalogFeedback={() => setCatalogFeedback(null)}
+            isReconnectingCloud={isReconnectingCloud}
+            cloudSyncError={cloudSyncError}
+            onReconnectCloud={() => {
+              void handleReconnectCloud();
+            }}
             onSeedFullCatalog={() => {
               void handleSeedFullCatalog();
             }}
@@ -1911,10 +2107,12 @@ export default function App() {
             onApplyWordMashupChoices={handleApplyWordMashupChoices}
             onToggleLockSharedPrompt={handleToggleLockSharedPrompt}
             onRerollSharedPrompt={handleRerollSharedPrompt}
+            onToggleSelectSharedChallenge={handleToggleSelectSharedChallenge}
             onToggleLockSharedChallenge={handleToggleLockSharedChallenge}
             onRerollSharedChallenge={handleRerollSharedChallenge}
             onToggleLockArtistPrompt={handleToggleLockArtistPrompt}
             onRerollArtistPrompt={handleRerollArtistPrompt}
+            onToggleSelectArtistChallenge={handleToggleSelectArtistChallenge}
             onToggleLockArtistChallenge={handleToggleLockArtistChallenge}
             onRerollArtistChallenge={handleRerollArtistChallenge}
             onRerollAllChallenges={handleRerollAllChallenges}
@@ -1978,6 +2176,7 @@ export default function App() {
             artists={artists}
             activeChildId={activeChild?.id ?? null}
             firestoreConnected={Boolean(firebaseUid)}
+            isReconnectingCloud={isReconnectingCloud}
             cloudSyncError={cloudSyncError}
             onReconnectCloud={() => {
               void handleReconnectCloud();

@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Link2,
+  Loader2,
   Maximize2,
   Palette,
   Play,
@@ -32,6 +33,7 @@ interface MissionsResumeViewProps {
   artists: Artist[];
   activeChildId?: string | null;
   firestoreConnected: boolean;
+  isReconnectingCloud?: boolean;
   cloudSyncError?: string | null;
   onReconnectCloud?: () => void;
   onOpenMissionBrief: (mission: AcceptedMission) => void;
@@ -62,6 +64,7 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
   artists,
   activeChildId = null,
   firestoreConnected,
+  isReconnectingCloud = false,
   cloudSyncError = null,
   onReconnectCloud,
   onOpenMissionBrief,
@@ -177,11 +180,16 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
           {onReconnectCloud && (
             <button
               type="button"
+              disabled={isReconnectingCloud}
               onClick={onReconnectCloud}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
             >
-              <Cloud className="w-3.5 h-3.5" />
-              <span>Activer la synchro cloud</span>
+              {isReconnectingCloud ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Cloud className="w-3.5 h-3.5" />
+              )}
+              <span>{isReconnectingCloud ? 'Connexion Firebase…' : 'Activer la synchro cloud'}</span>
             </button>
           )}
         </section>

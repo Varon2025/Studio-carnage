@@ -55,6 +55,7 @@ import {
   generateWordMashupChoices,
   getAllChallenges,
   getMergedTotalWordCount,
+  getSelectedChallengesForAssignment,
   INTENSITY_LABELS,
   isPromptTitleInBase,
   MODE_LABELS,
@@ -93,7 +94,13 @@ interface GeneratorViewProps {
   firestoreConnected?: boolean;
   catalogRevision?: number;
   fullCatalogSynced?: boolean;
+  pendingNewChallengesCount?: number;
   catalogMigrating?: boolean;
+  catalogFeedback?: { type: 'success' | 'error'; message: string } | null;
+  onDismissCatalogFeedback?: () => void;
+  isReconnectingCloud?: boolean;
+  cloudSyncError?: string | null;
+  onReconnectCloud?: () => void;
   onSeedFullCatalog?: () => void;
   draftReferenceImages: ReferenceImageItem[];
   onChangeDraftReferenceImages: (refs: ReferenceImageItem[]) => void;
@@ -139,10 +146,12 @@ interface GeneratorViewProps {
   onApplyWordMashupChoices: (choices: DrawingPrompt[]) => void;
   onToggleLockSharedPrompt: () => void;
   onRerollSharedPrompt: () => void;
+  onToggleSelectSharedChallenge: (challengeId: string) => void;
   onToggleLockSharedChallenge: (challengeId: string) => void;
   onRerollSharedChallenge: (challengeIndex: number) => void;
   onToggleLockArtistPrompt: (artistId: string) => void;
   onRerollArtistPrompt: (artistId: string) => void;
+  onToggleSelectArtistChallenge: (artistId: string, challengeId: string) => void;
   onToggleLockArtistChallenge: (artistId: string, challengeId: string) => void;
   onRerollArtistChallenge: (artistId: string, challengeIndex: number) => void;
   onRerollAllChallenges: () => void;
@@ -227,7 +236,13 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   firestoreConnected = false,
   catalogRevision = 0,
   fullCatalogSynced = false,
+  pendingNewChallengesCount = 0,
   catalogMigrating = false,
+  catalogFeedback = null,
+  onDismissCatalogFeedback,
+  isReconnectingCloud = false,
+  cloudSyncError = null,
+  onReconnectCloud,
   onSeedFullCatalog,
   draftReferenceImages,
   onChangeDraftReferenceImages,
@@ -258,10 +273,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   onApplyWordMashupChoices,
   onToggleLockSharedPrompt,
   onRerollSharedPrompt,
+  onToggleSelectSharedChallenge,
   onToggleLockSharedChallenge,
   onRerollSharedChallenge,
   onToggleLockArtistPrompt,
   onRerollArtistPrompt,
+  onToggleSelectArtistChallenge,
   onToggleLockArtistChallenge,
   onRerollArtistChallenge,
   onRerollAllChallenges,
@@ -1055,37 +1072,114 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             onCreateArtistForSlot={onCreateArtistForSlot}
           />
 
-          {/* Optional 1-click Full Catalog Migration Banner to Firebase */}
-          {firestoreConnected && !fullCatalogSynced && onSeedFullCatalog && (
-            <section className="bg-blue-50/80 border border-blue-200 rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
-                  <CloudUpload className="w-4 h-4" />
+          {/* Clear Firebase Sync / Migration Feedback Banner */}
+          {catalogFeedback && (
+            <section
+              className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 ${
+                catalogFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                  : 'bg-red-50 border-red-300 text-red-950'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                {catalogFeedback.type === 'success' ? (
+                  <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+                ) : (
+                  <Cloud className="w-4 h-4 text-red-600 shrink-0" />
+                )}
+                <p className="text-xs font-bold leading-relaxed">{catalogFeedback.message}</p>
+              </div>
+              {onDismissCatalogFeedback && (
+                <button
+                  type="button"
+                  onClick={onDismissCatalogFeedback}
+                  aria-label="Fermer le message"
+                  className="p-1.5 rounded-lg hover:bg-black/5 transition-colors cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </section>
+          )}
+
+          {/* Cloud Reconnect Banner if Firebase Auth isn't active yet on this device */}
+          {!firestoreConnected && onReconnectCloud && (
+            <section className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <span className="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
+                  <Cloud className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-zinc-950">
-                    Basculer tout le catalogue sur Firebase (mots, défis & sujets)
+                  <p className="text-xs font-extrabold text-amber-950">
+                    Synchro Firebase non active sur cet appareil
                   </p>
-                  <p className="text-xs text-zinc-600">
-                    1 clic pour copier les {liveTotalWordCount.toLocaleString('fr-FR')} mots, {liveTotalChallengeCount} défis et tous les sujets dans ta base Firestore (3 documents seulement, tout devient modifiable et supprimable).
+                  <p className="text-xs text-amber-900/80 leading-relaxed">
+                    {cloudSyncError ||
+                      'Active la connexion Firebase pour partager tes fiches missions, tes mots et tes défis entre PC et téléphone.'}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                disabled={catalogMigrating}
-                onClick={onSeedFullCatalog}
-                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+                disabled={isReconnectingCloud}
+                onClick={onReconnectCloud}
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
               >
-                {catalogMigrating ? (
+                {isReconnectingCloud ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <Cloud className="w-4 h-4" />
                 )}
-                <span>{catalogMigrating ? 'Synchronisation en cours…' : 'Tout basculer sur Firebase'}</span>
+                <span>
+                  {isReconnectingCloud ? 'Connexion Firebase…' : 'Activer la synchro Firebase'}
+                </span>
               </button>
             </section>
           )}
+
+          {/* Optional 1-click Full Catalog Migration or Update Banner to Firebase */}
+          {firestoreConnected &&
+            (!fullCatalogSynced || pendingNewChallengesCount > 0) &&
+            onSeedFullCatalog && (
+              <section className="bg-blue-50/80 border border-blue-200 rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
+                    <CloudUpload className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-zinc-950">
+                      {fullCatalogSynced && pendingNewChallengesCount > 0
+                        ? `Nouveaux défis prêts (+${pendingNewChallengesCount} défis simples à envoyer sur Firebase)`
+                        : 'Basculer tout le catalogue sur Firebase (mots, défis & sujets)'}
+                    </p>
+                    <p className="text-xs text-zinc-600">
+                      {fullCatalogSynced && pendingNewChallengesCount > 0
+                        ? `1 clic pour ajouter les ${pendingNewChallengesCount} nouveaux défis simples dans ta base Firebase sans effacer tes ajouts.`
+                        : `1 clic pour copier les ${liveTotalWordCount.toLocaleString('fr-FR')} mots, ${liveTotalChallengeCount} défis et tous les sujets dans ta base Firestore.`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={catalogMigrating}
+                  onClick={onSeedFullCatalog}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+                >
+                  {catalogMigrating ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Cloud className="w-4 h-4" />
+                  )}
+                  <span>
+                    {catalogMigrating
+                      ? 'Envoi sur Firebase…'
+                      : fullCatalogSynced && pendingNewChallengesCount > 0
+                        ? `Mettre à jour Firebase (+${pendingNewChallengesCount})`
+                        : 'Tout basculer sur Firebase'}
+                  </span>
+                </button>
+              </section>
+            )}
 
           {/* Main Action Cards: JOUER · BASE FAMILIALE · MON BOOK · CHARGER UN DESSIN (+ JEUX EN FAMILLE when 2+ players) */}
           <section
@@ -2514,10 +2608,10 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                       ? draw.assignments.find((a) => a.artistId === targetArtistId)
                       : draw.assignments[0];
                   const targetPrompt = draw.sharedPrompt ?? targetAssignment?.prompt ?? null;
-                  const targetChallenges =
-                    draw.distributionMode === 'shared_identical'
-                      ? draw.sharedChallenges
-                      : targetAssignment?.challenges ?? draw.sharedChallenges;
+                  const targetChallenges = getSelectedChallengesForAssignment(
+                    draw,
+                    targetAssignment
+                  );
                   const alreadyAccepted = Boolean(
                     targetPrompt &&
                       acceptedMissions.some(
@@ -2694,9 +2788,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                     : `Les défis : ${playersHeadline}`}
                 </h2>
                 <p className="text-xs text-zinc-500">
-                  {isSoloMode
-                    ? 'Verrouillez, changez ou ajoutez un défi, puis validez pour enregistrer la fiche et recevoir les conseils Gemini !'
-                    : 'Verrouillez ou changez un défi individuellement avant d’enregistrer la mission ou lancer le chrono'}
+                  3 défis proposés (Cool · Pimenté · Carnage) — clique sur 1 ou 2 défis à garder avant de valider ou lancer le chrono !
                 </p>
               </div>
 
@@ -2723,10 +2815,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             <VersusChallengesGrid
               artists={artists}
               draw={draw}
+              onToggleSelectSharedChallenge={onToggleSelectSharedChallenge}
               onToggleLockSharedChallenge={onToggleLockSharedChallenge}
               onRerollSharedChallenge={onRerollSharedChallenge}
               onToggleLockArtistPrompt={onToggleLockArtistPrompt}
               onRerollArtistPrompt={onRerollArtistPrompt}
+              onToggleSelectArtistChallenge={onToggleSelectArtistChallenge}
               onToggleLockArtistChallenge={onToggleLockArtistChallenge}
               onRerollArtistChallenge={onRerollArtistChallenge}
               onRerollAllChallenges={onRerollAllChallenges}
@@ -2793,12 +2887,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                   draw.sharedPrompt ?? soloAssign?.prompt ?? draw.assignments[0]?.prompt ?? null;
                 const missionChallenges =
                   isSoloMode && soloAssign
-                    ? draw.distributionMode === 'shared_identical'
-                      ? draw.sharedChallenges
-                      : soloAssign.challenges
+                    ? getSelectedChallengesForAssignment(draw, soloAssign)
                     : draw.distributionMode === 'shared_identical'
-                      ? draw.sharedChallenges
-                      : draw.assignments.flatMap((a) => a.challenges).slice(0, 6);
+                      ? getSelectedChallengesForAssignment(draw, draw.assignments[0])
+                      : draw.assignments
+                          .flatMap((a) => getSelectedChallengesForAssignment(draw, a))
+                          .slice(0, 6);
 
                 if (!missionPrompt) return null;
                 return (
@@ -2841,12 +2935,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                     draw.sharedPrompt ?? soloAssign?.prompt ?? draw.assignments[0]?.prompt ?? null;
                   const missionChallenges =
                     isSoloMode && soloAssign
-                      ? draw.distributionMode === 'shared_identical'
-                        ? draw.sharedChallenges
-                        : soloAssign.challenges
+                      ? getSelectedChallengesForAssignment(draw, soloAssign)
                       : draw.distributionMode === 'shared_identical'
-                        ? draw.sharedChallenges
-                        : draw.assignments.flatMap((a) => a.challenges).slice(0, 6);
+                        ? getSelectedChallengesForAssignment(draw, draw.assignments[0])
+                        : draw.assignments
+                            .flatMap((a) => getSelectedChallengesForAssignment(draw, a))
+                            .slice(0, 6);
 
                   if (missionPrompt) {
                     onAcceptMission({

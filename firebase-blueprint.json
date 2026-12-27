@@ -667,7 +667,7 @@
         },
         "items": {
           "type": "array",
-          "description": "Bounded list (max 400) of challenge cards."
+          "description": "Bounded list (max 600) of challenge cards."
         },
         "createdAt": {
           "type": "string",
