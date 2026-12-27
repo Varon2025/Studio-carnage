@@ -565,21 +565,9 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            (
-              catalogId == 'words'
-              && isValidCatalogWordsDoc(incoming(), userId)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['categories', 'version', 'updatedAt'])
-            )
-            || (
-              catalogId == 'challenges'
-              && isValidCatalogChallengesDoc(incoming(), userId)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'version', 'updatedAt'])
-            )
-            || (
-              catalogId == 'prompts'
-              && isValidCatalogPromptsDoc(incoming(), userId)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'version', 'updatedAt'])
-            )
+            (catalogId == 'words' && isValidCatalogWordsDoc(incoming(), userId))
+            || (catalogId == 'challenges' && isValidCatalogChallengesDoc(incoming(), userId))
+            || (catalogId == 'prompts' && isValidCatalogPromptsDoc(incoming(), userId))
           );
 
         allow delete: if false;
@@ -914,8 +902,7 @@ service cloud.firestore {
           && incoming().playerId == existing().playerId
           && incoming().playerName == existing().playerName
           && incoming().submittedAt == existing().submittedAt
-          && exists(roomPath(roomCode))
-          && incoming().diff(existing()).affectedKeys().hasOnly(['strokes', 'tokenNumber', 'finishedManually']);
+          && exists(roomPath(roomCode));
 
         allow delete: if isVerified()
           && isValidRoomCode(roomCode)
