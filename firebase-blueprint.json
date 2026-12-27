@@ -246,6 +246,360 @@
         "strokes",
         "submittedAt"
       ]
+    },
+    "FamilyStudioProfile": {
+      "title": "FamilyStudioProfile",
+      "description": "Family artists roster (names, ages, colors, active flags, scores) synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Owner Firebase Auth UID."
+        },
+        "artists": {
+          "type": "array",
+          "description": "Bounded list (max 10) of family artist profiles."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["ownerUid", "artists", "createdAt", "updatedAt"]
+    },
+    "FamilyCustomWord": {
+      "title": "FamilyCustomWord",
+      "description": "Custom word added to a category in the family word bank.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique word document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Owner Firebase Auth UID."
+        },
+        "word": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display text of the custom word."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "animal",
+            "adjectif",
+            "objet",
+            "personnage",
+            "celebrites",
+            "tendances",
+            "manga",
+            "bd",
+            "jeux_video",
+            "cinema_series",
+            "mythologie",
+            "sport",
+            "musique",
+            "espace_scifi",
+            "magie_fantasy",
+            "maison_ecole",
+            "emotions_expressions",
+            "action",
+            "nourriture",
+            "lieu",
+            "vehicule",
+            "costume",
+            "nature",
+            "style"
+          ],
+          "description": "Word bank category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "word", "category", "createdAt", "updatedAt"]
+    },
+    "FamilyCustomChallenge": {
+      "title": "FamilyCustomChallenge",
+      "description": "Custom or Gemini-generated drawing challenge card saved in the family database.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "enum": ["geste", "matiere", "secret", "style"]
+        },
+        "intensity": {
+          "type": "string",
+          "enum": ["cool", "pimente", "carnage"]
+        },
+        "minAge": {
+          "type": "integer"
+        },
+        "maxAge": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "title",
+        "detail",
+        "category",
+        "intensity",
+        "minAge",
+        "maxAge",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FamilyCustomPrompt": {
+      "title": "FamilyCustomPrompt",
+      "description": "Custom or Gemini-generated drawing subject saved in the family library.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "spark": {
+          "type": "string",
+          "maxLength": 450
+        },
+        "carnageTip": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["delire", "gribouillis", "detournement", "bd"]
+        },
+        "minAge": {
+          "type": "integer"
+        },
+        "maxAge": {
+          "type": "integer"
+        },
+        "isMashup": {
+          "type": "boolean"
+        },
+        "isAiGenerated": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "title",
+        "spark",
+        "carnageTip",
+        "mode",
+        "minAge",
+        "maxAge",
+        "isMashup",
+        "isAiGenerated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FamilyDrawingMission": {
+      "title": "FamilyDrawingMission",
+      "description": "Validated drawing session entry recording player(s), subject, theme/style, challenges, Gemini advice, and reference images.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "acceptedAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "artistId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "artistName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "gameType": {
+          "type": "string",
+          "enum": ["classic", "rotating_sheet", "word_clash", "comic_3_panels"]
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["all", "delire", "gribouillis", "detournement", "bd"]
+        },
+        "graphicStyleTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "graphicStyleInstruction": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "promptTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "promptSpark": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "promptCarnageTip": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "promptMode": {
+          "type": "string",
+          "enum": ["delire", "gribouillis", "detournement", "bd"]
+        },
+        "promptWords": {
+          "type": "array",
+          "description": "Up to 8 drawing words."
+        },
+        "promptComicPanels": {
+          "type": "array",
+          "description": "Optional 3 comic panel descriptions."
+        },
+        "challenges": {
+          "type": "array",
+          "description": "Up to 6 selected challenge summary objects."
+        },
+        "expectedSummary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "geminiTips": {
+          "type": "object",
+          "description": "Optional Gemini advice summary persisted with the mission."
+        },
+        "referenceImages": {
+          "type": "array",
+          "description": "Up to 10 reference image items (direct URL, Pinterest link, or lightweight compressed image thumbnail)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"]
+        },
+        "completedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "acceptedAtIso",
+        "artistId",
+        "artistName",
+        "gameType",
+        "themeMode",
+        "graphicStyleTitle",
+        "graphicStyleInstruction",
+        "promptTitle",
+        "promptSpark",
+        "promptCarnageTip",
+        "promptMode",
+        "promptWords",
+        "promptComicPanels",
+        "challenges",
+        "expectedSummary",
+        "referenceImages",
+        "status",
+        "completedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -266,6 +620,36 @@
         "$ref": "#/entities/TraitRapideSubmission"
       },
       "description": "Per-round submitted drawings for a specific Trait Rapide room."
+    },
+    "/users/{userId}/studio/{docId}": {
+      "schema": {
+        "$ref": "#/entities/FamilyStudioProfile"
+      },
+      "description": "Owner family studio profile (artists roster and scores)."
+    },
+    "/users/{userId}/customWords/{wordId}": {
+      "schema": {
+        "$ref": "#/entities/FamilyCustomWord"
+      },
+      "description": "Custom words added by the family across all 24 categories."
+    },
+    "/users/{userId}/customChallenges/{challengeId}": {
+      "schema": {
+        "$ref": "#/entities/FamilyCustomChallenge"
+      },
+      "description": "Custom or Gemini-generated drawing challenges saved by the family."
+    },
+    "/users/{userId}/customPrompts/{promptId}": {
+      "schema": {
+        "$ref": "#/entities/FamilyCustomPrompt"
+      },
+      "description": "Custom or Gemini-generated drawing ideas saved by the family."
+    },
+    "/users/{userId}/missions/{missionId}": {
+      "schema": {
+        "$ref": "#/entities/FamilyDrawingMission"
+      },
+      "description": "Validated drawing missions with subject, theme, challenges, Gemini tips, and reference images."
     }
   }
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, Cloud, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   AcceptedMission,
   ActiveDraw,
@@ -16,7 +17,9 @@ import {
   FamilySecurityConfig,
   GameModeType,
   GeneratorSettings,
+  MissionGeminiTips,
   MissionUploadPrefill,
+  ReferenceImageItem,
   SuggestedWordItem,
   WordBankCategory,
 } from './types';
@@ -64,12 +67,31 @@ import {
   UnauthorizedAccountError,
 } from './services/googleAuth';
 import { DriveAuthError, uploadDrawingToDrive } from './services/googleDrive';
+import { auth } from './services/firebaseClient';
+import {
+  buildMissionExpectedSummary,
+  deleteCustomChallengeFromFirestore,
+  deleteCustomPromptFromFirestore,
+  deleteCustomWordFromFirestore,
+  deleteMissionFromFirestore,
+  sanitizeFirestoreId,
+  saveStudioArtistsToFirestore,
+  subscribeFamilyStudioData,
+  updateMissionReferencesInFirestore,
+  updateMissionStatusInFirestore,
+  updateMissionTipsInFirestore,
+  upsertCustomChallengeToFirestore,
+  upsertCustomPromptToFirestore,
+  upsertCustomWordToFirestore,
+  upsertMissionToFirestore,
+} from './services/familyStudioFirestore';
 import { GeneratorView } from './components/GeneratorView';
 import { ContestView } from './components/ContestView';
 import { ArtistsView } from './components/ArtistsView';
 import { ArchivesView } from './components/ArchivesView';
 import { FamilyGamesView } from './components/FamilyGamesView';
 import { FamilyLoginScreen } from './components/FamilyLoginScreen';
+import { MissionBriefPanel } from './components/MissionBriefPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Dices }[] = [
@@ -111,6 +133,9 @@ export default function App() {
   const [missionUploadPrefill, setMissionUploadPrefill] = useState<MissionUploadPrefill | null>(
     null
   );
+  const [activeBriefMissionId, setActiveBriefMissionId] = useState<string | null>(null);
+  const [draftReferenceImages, setDraftReferenceImages] = useState<ReferenceImageItem[]>([]);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
 
   // Google Drive auth state — access token kept strictly in memory
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -120,6 +145,119 @@ export default function App() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const autoSyncingIdsRef = useRef<Set<string>>(new Set());
+  const localSeededUidRef = useRef<string | null>(null);
+
+  // Track Firebase Auth UID for Firestore family database sync
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      if (fbUser && fbUser.emailVerified) {
+        setFirebaseUid(fbUser.uid);
+      } else {
+        setFirebaseUid(null);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Subscribe to Firestore family collections once Firebase user is verified
+  useEffect(() => {
+    if (!firebaseUid) return;
+    const uid = firebaseUid;
+
+    const unsub = subscribeFamilyStudioData(uid, {
+      onArtists: (remoteArtists) => {
+        setArtists((prev) =>
+          remoteArtists.map((remote) => {
+            const localMatch = prev.find((l) => l.id === remote.id);
+            return {
+              ...remote,
+              pin: localMatch?.pin,
+              password: localMatch?.password,
+            };
+          })
+        );
+      },
+      onCustomWords: (remoteBank) => {
+        setCustomWords((localBank) => {
+          const merged: CustomWordBank = { ...remoteBank };
+          // Merge any local words not yet pushed and sync them once
+          if (localSeededUidRef.current !== uid) {
+            (Object.keys(localBank) as WordBankCategory[]).forEach((cat) => {
+              const localList = localBank[cat] ?? [];
+              const remoteList = merged[cat] ?? [];
+              localList.forEach((word) => {
+                if (!remoteList.some((w) => normalizeWordKey(w) === normalizeWordKey(word))) {
+                  merged[cat] = [...(merged[cat] ?? []), word];
+                  void upsertCustomWordToFirestore(uid, cat, word).catch(() => {});
+                }
+              });
+            });
+          }
+          return merged;
+        });
+      },
+      onCustomChallenges: (remoteChallenges) => {
+        setCustomChallenges((localChallenges) => {
+          const map = new Map<string, ChallengeCard>();
+          remoteChallenges.forEach((c) => map.set(c.id, c));
+          if (localSeededUidRef.current !== uid) {
+            localChallenges.forEach((c) => {
+              const safeId = sanitizeFirestoreId(c.id, 'challenge');
+              if (!map.has(safeId) && !map.has(c.id)) {
+                map.set(c.id, c);
+                void upsertCustomChallengeToFirestore(uid, c).catch(() => {});
+              }
+            });
+          }
+          return Array.from(map.values());
+        });
+      },
+      onCustomPrompts: (remotePrompts) => {
+        setCustomPrompts((localPrompts) => {
+          const map = new Map<string, DrawingPrompt>();
+          remotePrompts.forEach((p) => map.set(p.id, p));
+          if (localSeededUidRef.current !== uid) {
+            localPrompts.forEach((p) => {
+              const safeId = sanitizeFirestoreId(p.id, 'prompt');
+              if (!map.has(safeId) && !map.has(p.id)) {
+                map.set(p.id, p);
+                void upsertCustomPromptToFirestore(uid, p).catch(() => {});
+              }
+            });
+          }
+          return Array.from(map.values());
+        });
+      },
+      onMissions: (remoteMissions) => {
+        setAcceptedMissions((localMissions) => {
+          const map = new Map<string, AcceptedMission>();
+          remoteMissions.forEach((m) => {
+            const localMatch = localMissions.find((l) => sanitizeFirestoreId(l.id, 'mission') === m.id || l.id === m.id);
+            map.set(m.id, {
+              ...m,
+              drawSnapshot: localMatch?.drawSnapshot,
+            });
+          });
+          if (localSeededUidRef.current !== uid) {
+            localSeededUidRef.current = uid;
+            localMissions.forEach((local) => {
+              const safeId = sanitizeFirestoreId(local.id, 'mission');
+              if (!map.has(safeId) && !map.has(local.id)) {
+                const normalized = { ...local, id: safeId };
+                map.set(safeId, normalized);
+                void upsertMissionToFirestore(uid, normalized).catch(() => {});
+              }
+            });
+          }
+          return Array.from(map.values()).sort((a, b) =>
+            b.acceptedAtIso.localeCompare(a.acceptedAtIso)
+          );
+        });
+      },
+    });
+
+    return () => unsub();
+  }, [firebaseUid]);
 
   useEffect(() => {
     saveSecurityConfig(security);
@@ -292,6 +430,21 @@ export default function App() {
   const handleSelectSession = (session: FamilyProfileSession) => {
     setActiveSession(session);
     setShowProfileSwitcher(false);
+    // If a single child logs in, start cleanly with ONLY that child active (no forced Owen VS Léonie!)
+    if (session.role === 'child') {
+      const targetExists = artists.some((a) => a.id === session.artistId);
+      if (targetExists) {
+        const soloUpdated = artists.map((a) => ({
+          ...a,
+          active: a.id === session.artistId,
+        }));
+        setArtists(soloUpdated);
+        setDraw((prev) => createActiveDraw(soloUpdated, settings, prev));
+        if (firebaseUid) {
+          void saveStudioArtistsToFirestore(firebaseUid, soloUpdated).catch(() => {});
+        }
+      }
+    }
     playRerollSound(settings.soundEnabled);
   };
 
@@ -335,47 +488,127 @@ export default function App() {
     prompt: DrawingPrompt;
     challenges: ChallengeCard[];
     drawSnapshot: ActiveDraw;
-  }) => {
+    referenceImages?: ReferenceImageItem[];
+    openBrief?: boolean;
+  }): AcceptedMission => {
     const nowIso = new Date().toISOString();
     const titleKey = normalizeWordKey(payload.prompt.title);
-    setAcceptedMissions((prev) => {
-      const existingIdx = prev.findIndex(
-        (m) =>
-          m.status === 'active' &&
-          m.artistId === payload.artistId &&
-          normalizeWordKey(m.prompt.title) === titleKey
-      );
-      if (existingIdx !== -1) {
-        // Refresh challenges & timestamp if re-accepted
-        const updated = [...prev];
-        updated[existingIdx] = {
-          ...updated[existingIdx],
+    const refs = payload.referenceImages ?? draftReferenceImages;
+    const expectedSummary = buildMissionExpectedSummary({
+      artistName: payload.artistName,
+      isSolo: payload.artistId !== 'all',
+      promptTitle: payload.prompt.title,
+      themeMode: settings.mode,
+      graphicStyleTitle: payload.drawSnapshot.graphicStyle?.title,
+      challenges: payload.challenges,
+      words: payload.prompt.twoWords,
+    });
+
+    const existingMission = acceptedMissions.find(
+      (m) =>
+        m.status === 'active' &&
+        m.artistId === payload.artistId &&
+        normalizeWordKey(m.prompt.title) === titleKey
+    );
+
+    const savedMission: AcceptedMission = existingMission
+      ? {
+          ...existingMission,
           acceptedAtIso: nowIso,
+          artistName: payload.artistName,
           gameType: payload.gameType,
+          themeMode: settings.mode,
+          graphicStyle: payload.drawSnapshot.graphicStyle ?? null,
           prompt: payload.prompt,
           challenges: payload.challenges,
+          expectedSummary,
+          referenceImages: refs.length > 0 ? refs : existingMission.referenceImages ?? [],
           drawSnapshot: payload.drawSnapshot,
+          syncedToFirestore: Boolean(firebaseUid) || existingMission.syncedToFirestore,
+        }
+      : {
+          id: sanitizeFirestoreId(
+            `mission_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000)}`,
+            'mission'
+          ),
+          acceptedAtIso: nowIso,
+          artistId: payload.artistId,
+          artistName: payload.artistName,
+          gameType: payload.gameType,
+          themeMode: settings.mode,
+          graphicStyle: payload.drawSnapshot.graphicStyle ?? null,
+          prompt: payload.prompt,
+          challenges: payload.challenges,
+          expectedSummary,
+          geminiTips: null,
+          referenceImages: refs,
+          status: 'active',
+          drawSnapshot: payload.drawSnapshot,
+          syncedToFirestore: Boolean(firebaseUid),
         };
-        return updated;
+
+    setAcceptedMissions((prev) => {
+      const idx = prev.findIndex((m) => m.id === savedMission.id);
+      if (idx !== -1) {
+        const next = [...prev];
+        next[idx] = savedMission;
+        return next;
       }
-      const nextMission: AcceptedMission = {
-        id: `mission-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        acceptedAtIso: nowIso,
-        artistId: payload.artistId,
-        artistName: payload.artistName,
-        gameType: payload.gameType,
-        prompt: payload.prompt,
-        challenges: payload.challenges,
-        status: 'active',
-        drawSnapshot: payload.drawSnapshot,
-      };
-      return [nextMission, ...prev];
+      return [savedMission, ...prev];
     });
+
+    if (firebaseUid) {
+      void upsertMissionToFirestore(firebaseUid, savedMission).catch(() => {});
+    }
+
+    if (payload.openBrief !== false) {
+      setActiveBriefMissionId(savedMission.id);
+    }
+
     playDrawSound(settings.soundEnabled);
+    return savedMission;
+  };
+
+  const handleUpdateMissionTips = (missionId: string, tips: MissionGeminiTips) => {
+    setAcceptedMissions((prev) =>
+      prev.map((m) => (m.id === missionId ? { ...m, geminiTips: tips } : m))
+    );
+    if (firebaseUid) {
+      void updateMissionTipsInFirestore(firebaseUid, missionId, tips).catch(() => {});
+    }
+  };
+
+  const handleUpdateMissionReferences = (
+    missionId: string,
+    referenceImages: ReferenceImageItem[]
+  ) => {
+    setAcceptedMissions((prev) =>
+      prev.map((m) => (m.id === missionId ? { ...m, referenceImages } : m))
+    );
+    setDraftReferenceImages(referenceImages);
+    if (firebaseUid) {
+      void updateMissionReferencesInFirestore(firebaseUid, missionId, referenceImages).catch(
+        () => {}
+      );
+    }
   };
 
   const handleResumeMission = (mission: AcceptedMission) => {
-    setSettings((prev) => ({ ...prev, gameType: mission.gameType }));
+    setSettings((prev) => ({
+      ...prev,
+      gameType: mission.gameType,
+      mode: mission.themeMode ?? prev.mode,
+    }));
+    if (mission.referenceImages) {
+      setDraftReferenceImages(mission.referenceImages);
+    }
+    if (mission.artistId !== 'all' && artists.some((a) => a.id === mission.artistId)) {
+      const soloArtists = artists.map((a) => ({
+        ...a,
+        active: a.id === mission.artistId,
+      }));
+      setArtists(soloArtists);
+    }
     if (mission.drawSnapshot) {
       setDraw(mission.drawSnapshot);
     } else {
@@ -384,6 +617,7 @@ export default function App() {
         sharedPrompt: mission.prompt,
         sharedPromptChoices: [mission.prompt],
         sharedChallenges: mission.challenges,
+        graphicStyle: mission.graphicStyle ?? prev.graphicStyle ?? null,
         assignments: prev.assignments.map((a) =>
           mission.artistId === 'all' || a.artistId === mission.artistId
             ? { ...a, prompt: mission.prompt, challenges: mission.challenges }
@@ -395,6 +629,7 @@ export default function App() {
   };
 
   const handleUploadDrawingForMission = (mission: AcceptedMission) => {
+    setActiveBriefMissionId(null);
     setMissionUploadPrefill({
       missionId: mission.id,
       artistId: mission.artistId !== 'all' ? mission.artistId : undefined,
@@ -406,33 +641,45 @@ export default function App() {
   };
 
   const handleMarkMissionCompleted = (missionId: string) => {
+    const completedAtIso = new Date().toISOString();
     setAcceptedMissions((prev) =>
       prev.map((m) =>
-        m.id === missionId
-          ? { ...m, status: 'completed', completedAtIso: new Date().toISOString() }
-          : m
+        m.id === missionId ? { ...m, status: 'completed', completedAtIso } : m
       )
     );
+    if (firebaseUid) {
+      void updateMissionStatusInFirestore(firebaseUid, missionId, 'completed', completedAtIso).catch(
+        () => {}
+      );
+    }
   };
 
   const handleToggleMissionCompleted = (missionId: string) => {
+    const target = acceptedMissions.find((m) => m.id === missionId);
+    const nextStatus: 'active' | 'completed' =
+      target?.status === 'completed' ? 'active' : 'completed';
+    const completedAtIso = nextStatus === 'completed' ? new Date().toISOString() : undefined;
     setAcceptedMissions((prev) =>
       prev.map((m) =>
-        m.id === missionId
-          ? {
-              ...m,
-              status: m.status === 'completed' ? 'active' : 'completed',
-              completedAtIso:
-                m.status === 'completed' ? undefined : new Date().toISOString(),
-            }
-          : m
+        m.id === missionId ? { ...m, status: nextStatus, completedAtIso } : m
       )
     );
+    if (firebaseUid) {
+      void updateMissionStatusInFirestore(firebaseUid, missionId, nextStatus, completedAtIso).catch(
+        () => {}
+      );
+    }
     playRerollSound(settings.soundEnabled);
   };
 
   const handleDeleteMission = (missionId: string) => {
     setAcceptedMissions((prev) => prev.filter((m) => m.id !== missionId));
+    if (activeBriefMissionId === missionId) {
+      setActiveBriefMissionId(null);
+    }
+    if (firebaseUid) {
+      void deleteMissionFromFirestore(firebaseUid, missionId).catch(() => {});
+    }
   };
 
   const handleAddCustomWord = (category: WordBankCategory, rawWord: string) => {
@@ -447,11 +694,15 @@ export default function App() {
         [category]: [clean, ...existing],
       };
     });
+    if (firebaseUid) {
+      void upsertCustomWordToFirestore(firebaseUid, category, clean).catch(() => {});
+    }
     playRerollSound(settings.soundEnabled);
   };
 
   const handleAddMultipleCustomWords = (items: SuggestedWordItem[]) => {
     if (items.length === 0) return;
+    const toSync: SuggestedWordItem[] = [];
     setCustomWords((prev) => {
       const next: CustomWordBank = { ...prev };
       let changed = false;
@@ -462,11 +713,17 @@ export default function App() {
         const existing = next[item.category] ?? [];
         if (!existing.some((w) => normalizeWordKey(w) === key)) {
           next[item.category] = [clean, ...existing];
+          toSync.push({ category: item.category, word: clean });
           changed = true;
         }
       }
       return changed ? next : prev;
     });
+    if (firebaseUid) {
+      toSync.forEach((item) => {
+        void upsertCustomWordToFirestore(firebaseUid, item.category, item.word).catch(() => {});
+      });
+    }
     playDrawSound(settings.soundEnabled);
   };
 
@@ -485,64 +742,85 @@ export default function App() {
         [category]: next,
       };
     });
+    if (firebaseUid) {
+      void deleteCustomWordFromFirestore(firebaseUid, category, wordToRemove).catch(() => {});
+    }
   };
 
   const handleSaveCustomPrompt = (prompt: DrawingPrompt) => {
     const comicTitles = COMIC_3_PANEL_PROMPTS.map((p) => p.title);
-    setCustomPrompts((prev) => {
-      if (isPromptTitleInBase(prompt.title, prev, comicTitles)) return prev;
-      const savedCopy: DrawingPrompt = {
-        ...prompt,
-        id: prompt.id.startsWith('custom-') ? prompt.id : `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      };
-      return [savedCopy, ...prev];
-    });
+    if (isPromptTitleInBase(prompt.title, customPrompts, comicTitles)) return;
+    const savedCopy: DrawingPrompt = {
+      ...prompt,
+      id: prompt.id.startsWith('custom-')
+        ? sanitizeFirestoreId(prompt.id, 'custom')
+        : sanitizeFirestoreId(`custom_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000)}`, 'custom'),
+    };
+    setCustomPrompts((prev) => [savedCopy, ...prev]);
+    if (firebaseUid) {
+      void upsertCustomPromptToFirestore(firebaseUid, savedCopy).catch(() => {});
+    }
     playRerollSound(settings.soundEnabled);
   };
 
   const handleRemoveCustomPrompt = (promptId: string) => {
     setCustomPrompts((prev) => prev.filter((p) => p.id !== promptId));
+    if (firebaseUid) {
+      void deleteCustomPromptFromFirestore(firebaseUid, promptId).catch(() => {});
+    }
   };
 
   const handleAddCustomChallenge = (challenge: ChallengeCard) => {
-    setCustomChallenges((prev) => {
-      if (isChallengeTitleInBase(challenge.title, prev)) return prev;
-      const savedCopy: ChallengeCard = {
-        ...challenge,
-        id: challenge.id.startsWith('custom-ch-')
-          ? challenge.id
-          : `custom-ch-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      };
-      return [savedCopy, ...prev];
-    });
+    if (isChallengeTitleInBase(challenge.title, customChallenges)) return;
+    const savedCopy: ChallengeCard = {
+      ...challenge,
+      id: challenge.id.startsWith('custom-ch-')
+        ? sanitizeFirestoreId(challenge.id, 'custom_ch')
+        : sanitizeFirestoreId(`custom_ch_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000)}`, 'custom_ch'),
+    };
+    setCustomChallenges((prev) => [savedCopy, ...prev]);
+    if (firebaseUid) {
+      void upsertCustomChallengeToFirestore(firebaseUid, savedCopy).catch(() => {});
+    }
     playRerollSound(settings.soundEnabled);
   };
 
   const handleAddMultipleCustomChallenges = (challenges: ChallengeCard[]) => {
     if (challenges.length === 0) return;
+    const added: ChallengeCard[] = [];
     setCustomChallenges((prev) => {
       let next = [...prev];
       let changed = false;
-      const stamp = Date.now();
+      const stamp = Date.now().toString(36);
       challenges.forEach((ch, idx) => {
         if (!isChallengeTitleInBase(ch.title, next)) {
-          next = [
-            {
-              ...ch,
-              id: ch.id.startsWith('custom-ch-') ? ch.id : `custom-ch-${stamp}-${idx}`,
-            },
-            ...next,
-          ];
+          const copy: ChallengeCard = {
+            ...ch,
+            id: sanitizeFirestoreId(
+              ch.id.startsWith('custom-ch-') ? ch.id : `custom_ch_${stamp}_${idx}`,
+              'custom_ch'
+            ),
+          };
+          next = [copy, ...next];
+          added.push(copy);
           changed = true;
         }
       });
       return changed ? next : prev;
     });
+    if (firebaseUid) {
+      added.forEach((ch) => {
+        void upsertCustomChallengeToFirestore(firebaseUid, ch).catch(() => {});
+      });
+    }
     playDrawSound(settings.soundEnabled);
   };
 
   const handleRemoveCustomChallenge = (challengeId: string) => {
     setCustomChallenges((prev) => prev.filter((c) => c.id !== challengeId));
+    if (firebaseUid) {
+      void deleteCustomChallengeFromFirestore(firebaseUid, challengeId).catch(() => {});
+    }
   };
 
   const triggerNewDraw = useCallback(
@@ -574,6 +852,29 @@ export default function App() {
     }
   };
 
+  const handleSelectSoloArtist = (artistId: string) => {
+    if (!artists.some((a) => a.id === artistId)) return;
+    const updated = artists.map((a) => ({ ...a, active: a.id === artistId }));
+    setArtists(updated);
+    setDraw((prev) => createActiveDraw(updated, settings, prev));
+    if (firebaseUid) {
+      void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
+    }
+    playRerollSound(settings.soundEnabled);
+  };
+
+  const handleSelectArtistsGroup = (artistIds: string[]) => {
+    const idSet = new Set(artistIds);
+    const updated = artists.map((a) => ({ ...a, active: idSet.has(a.id) }));
+    if (!updated.some((a) => a.active)) return;
+    setArtists(updated);
+    setDraw((prev) => createActiveDraw(updated, settings, prev));
+    if (firebaseUid) {
+      void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
+    }
+    playRerollSound(settings.soundEnabled);
+  };
+
   const handleToggleArtistActive = (artistId: string) => {
     const activeCount = artists.filter((a) => a.active).length;
     const target = artists.find((a) => a.id === artistId);
@@ -584,6 +885,9 @@ export default function App() {
     const updated = artists.map((a) => (a.id === artistId ? { ...a, active: !a.active } : a));
     setArtists(updated);
     setDraw((prev) => createActiveDraw(updated, settings, prev));
+    if (firebaseUid) {
+      void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
+    }
     playRerollSound(settings.soundEnabled);
   };
 
@@ -594,6 +898,9 @@ export default function App() {
       updated[0] = { ...updated[0], active: true };
     }
     setArtists(updated);
+    if (firebaseUid) {
+      void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
+    }
     if (patch.age !== undefined || patch.active !== undefined) {
       setDraw((prev) => createActiveDraw(updated, settings, prev));
     }
@@ -623,6 +930,9 @@ export default function App() {
     const updated = [...artists, newArtist];
     setArtists(updated);
     setDraw((prev) => createActiveDraw(updated, settings, prev));
+    if (firebaseUid) {
+      void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
+    }
     playDrawSound(settings.soundEnabled);
     return newArtist;
   };
@@ -635,17 +945,22 @@ export default function App() {
     }
     setArtists(updated);
     setDraw((prev) => createActiveDraw(updated, settings, prev));
+    if (firebaseUid) {
+      void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
+    }
   };
 
   const handleResetScores = () => {
-    setArtists((prev) =>
-      prev.map((a) => ({
-        ...a,
-        totalPoints: 0,
-        roundsPlayed: 0,
-        trophies: { creativity: 0, laughter: 0, challenge: 0 },
-      }))
-    );
+    const updated = artists.map((a) => ({
+      ...a,
+      totalPoints: 0,
+      roundsPlayed: 0,
+      trophies: { creativity: 0, laughter: 0, challenge: 0 },
+    }));
+    setArtists(updated);
+    if (firebaseUid) {
+      void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
+    }
   };
 
   // Individual card lock / reroll handlers
@@ -1136,7 +1451,11 @@ export default function App() {
             acceptedMissions={acceptedMissions}
             activeChildId={activeChild?.id ?? null}
             activeChildName={activeChild?.name ?? null}
+            firestoreConnected={Boolean(firebaseUid)}
+            draftReferenceImages={draftReferenceImages}
+            onChangeDraftReferenceImages={setDraftReferenceImages}
             onAcceptMission={handleAcceptMission}
+            onOpenMissionBrief={(mission) => setActiveBriefMissionId(mission.id)}
             onResumeMission={handleResumeMission}
             onUploadDrawingForMission={handleUploadDrawingForMission}
             onToggleMissionCompleted={handleToggleMissionCompleted}
@@ -1151,6 +1470,8 @@ export default function App() {
             onRemoveCustomChallenge={handleRemoveCustomChallenge}
             onUpdateSettings={handleUpdateSettings}
             onToggleArtistActive={handleToggleArtistActive}
+            onSelectSoloArtist={handleSelectSoloArtist}
+            onSelectArtistsGroup={handleSelectArtistsGroup}
             onUpdateArtist={handleUpdateArtist}
             onNewDraw={() => triggerNewDraw(artists, settings, true)}
             onSelectSharedPrompt={handleSelectSharedPrompt}
@@ -1210,6 +1531,8 @@ export default function App() {
             artists={artists}
             draw={draw}
             settings={settings}
+            referenceImages={draftReferenceImages}
+            onChangeReferenceImages={setDraftReferenceImages}
             autoStartNonce={expressAutoStartNonce}
             onConsumeAutoStart={() => setExpressAutoStartNonce(0)}
             driveToken={driveToken}
@@ -1308,6 +1631,31 @@ export default function App() {
           })}
         </div>
       </nav>
+      {/* Mission Brief Modal (Expected Summary + Gemini Advice + Reference Images) */}
+      {(() => {
+        const activeBriefMission = activeBriefMissionId
+          ? acceptedMissions.find((m) => m.id === activeBriefMissionId) ?? null
+          : null;
+        if (!activeBriefMission) return null;
+        return (
+          <MissionBriefPanel
+            mission={activeBriefMission}
+            artists={artists}
+            firestoreConnected={Boolean(firebaseUid)}
+            onClose={() => setActiveBriefMissionId(null)}
+            onLaunchContest={(mission) => {
+              handleResumeMission(mission);
+              setActiveBriefMissionId(null);
+              setView('contest');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onUploadDrawing={handleUploadDrawingForMission}
+            onSaveMissionTips={handleUpdateMissionTips}
+            onSaveMissionReferences={handleUpdateMissionReferences}
+          />
+        );
+      })()}
+
       {/* Discreet Offline PWA Banner */}
       <OfflineIndicator />
     </div>

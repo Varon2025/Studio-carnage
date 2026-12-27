@@ -33,6 +33,7 @@ import {
   FunAward,
   GeneratorSettings,
   MidRoundEvent,
+  ReferenceImageItem,
   RoundAward,
   SavedDrawingPhoto,
 } from '../types';
@@ -63,11 +64,14 @@ import {
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { SquiggleStarter } from './SquiggleStarter';
 import { GeminiPhotoAwardsPanel } from './GeminiPhotoAwardsPanel';
+import { ReferenceImagesPanel } from './ReferenceImagesPanel';
 
 interface ContestViewProps {
   artists: Artist[];
   draw: ActiveDraw;
   settings: GeneratorSettings;
+  referenceImages?: ReferenceImageItem[];
+  onChangeReferenceImages?: (refs: ReferenceImageItem[]) => void;
   autoStartNonce?: number;
   onConsumeAutoStart?: () => void;
   driveToken: string | null;
@@ -119,6 +123,8 @@ export const ContestView: React.FC<ContestViewProps> = ({
   artists,
   draw,
   settings,
+  referenceImages = [],
+  onChangeReferenceImages,
   autoStartNonce = 0,
   onConsumeAutoStart,
   driveToken,
@@ -1381,6 +1387,22 @@ export const ContestView: React.FC<ContestViewProps> = ({
               )
             )}
           </div>
+        )}
+
+        {onChangeReferenceImages && (
+          <ReferenceImagesPanel
+            references={referenceImages}
+            onChange={onChangeReferenceImages}
+            suggestedTerms={
+              draw.sharedPrompt?.twoWords && draw.sharedPrompt.twoWords.length > 0
+                ? draw.sharedPrompt.twoWords
+                : draw.sharedPrompt?.title
+                  ? [draw.sharedPrompt.title]
+                  : []
+            }
+            subjectTitle={draw.sharedPrompt?.title ?? ''}
+            compact
+          />
         )}
 
         {(draw.sharedPrompt?.hasSquiggleStarter ||

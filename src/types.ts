@@ -221,17 +221,38 @@ export interface GeneratorSettings {
   rotatingPasses?: number;
 }
 
+export interface ReferenceImageItem {
+  id: string;
+  label: string;
+  kind: 'url' | 'image' | 'pinterest';
+  url: string;
+  dataUrl: string;
+}
+
+export interface MissionGeminiTips {
+  sceneIdea: string;
+  steps: [string, string, string];
+  funnyDetails: string[];
+  carnageBoost: string;
+}
+
 export interface AcceptedMission {
   id: string;
   acceptedAtIso: string;
   artistId: string | 'all';
   artistName: string;
   gameType: GameModeType;
+  themeMode?: CarnageMode;
+  graphicStyle?: GraphicStyleCard | null;
   prompt: DrawingPrompt;
   challenges: ChallengeCard[];
+  expectedSummary?: string;
+  geminiTips?: MissionGeminiTips | null;
+  referenceImages?: ReferenceImageItem[];
   status: 'active' | 'completed';
   completedAtIso?: string;
   drawSnapshot?: ActiveDraw;
+  syncedToFirestore?: boolean;
 }
 
 export interface MissionUploadPrefill {
@@ -240,4 +261,5 @@ export interface MissionUploadPrefill {
   title: string;
   gameType: GameModeType;
 }
+
 

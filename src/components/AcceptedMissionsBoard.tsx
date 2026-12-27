@@ -5,12 +5,17 @@ import {
   Calendar,
   CheckCircle2,
   Circle,
+  Cloud,
+  FileText,
+  Image as ImageIcon,
   ImagePlus,
+  Lightbulb,
+  Palette,
   Play,
   Trash2,
 } from 'lucide-react';
 import { AcceptedMission, Artist } from '../types';
-import { ARTIST_COLOR_STYLES, INTENSITY_LABELS } from '../data/carnageData';
+import { ARTIST_COLOR_STYLES, INTENSITY_LABELS, MODE_LABELS } from '../data/carnageData';
 import { GAME_MODE_CARDS } from '../data/gameModesData';
 
 interface AcceptedMissionsBoardProps {
@@ -18,6 +23,7 @@ interface AcceptedMissionsBoardProps {
   artists: Artist[];
   activeChildId: string | null;
   activeChildName: string | null;
+  onOpenMissionBrief: (mission: AcceptedMission) => void;
   onResumeMission: (mission: AcceptedMission) => void;
   onUploadDrawingForMission: (mission: AcceptedMission) => void;
   onToggleMissionCompleted: (missionId: string) => void;
@@ -48,6 +54,7 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
   artists,
   activeChildId,
   activeChildName,
+  onOpenMissionBrief,
   onResumeMission,
   onUploadDrawingForMission,
   onToggleMissionCompleted,
@@ -90,7 +97,7 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
 
   return (
     <section
-      aria-label="Missions et défis acceptés"
+      aria-label="Missions et défis enregistrés"
       className="bg-white border-2 border-blue-200 rounded-3xl p-5 sm:p-6 space-y-5"
     >
       {/* Header + Filters */}
@@ -98,12 +105,12 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
         <div className="space-y-1">
           <p className="text-xs font-bold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
             <BookmarkCheck className="w-4 h-4" />
-            <span>Gardées en mémoire · Même après fermeture</span>
+            <span>Base familiale · Fiches missions, conseils Gemini & références</span>
           </p>
           <h2 className="font-display font-extrabold text-xl sm:text-2xl text-zinc-950">
             {activeChildName && ownerFilter === activeChildId
               ? `Missions & défis de ${activeChildName}`
-              : 'Carnet des missions acceptées'}
+              : 'Carnet des missions enregistrées'}
           </h2>
         </div>
 
@@ -190,6 +197,12 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
             const gameMeta =
               GAME_MODE_CARDS.find((g) => g.id === mission.gameType) ?? GAME_MODE_CARDS[0];
             const isCompleted = mission.status === 'completed';
+            const refCount = mission.referenceImages?.length ?? 0;
+            const hasTips = Boolean(mission.geminiTips);
+            const themeLabel =
+              mission.themeMode && mission.themeMode !== 'all'
+                ? MODE_LABELS[mission.themeMode].short
+                : MODE_LABELS[mission.prompt.mode].short;
 
             return (
               <article
@@ -203,7 +216,7 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                 }`}
               >
                 <div className="space-y-3">
-                  {/* Top Row: Owner + Date + Delete */}
+                  {/* Top Row: Owner + Date + Status + Delete */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
@@ -216,9 +229,17 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                           : mission.artistName.slice(0, 1).toUpperCase()}
                       </span>
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-zinc-950 truncate">
-                          {mission.artistName}
-                          <span className="font-normal text-zinc-500"> · {gameMeta.title}</span>
+                        <p className="text-xs font-bold text-zinc-950 truncate flex items-center gap-1.5">
+                          <span>{mission.artistName}</span>
+                          <span className="font-normal text-zinc-500">
+                            · {mission.artistId === 'all' ? 'Collectif' : 'Solo'} · {gameMeta.title}
+                          </span>
+                          {mission.syncedToFirestore && (
+                            <Cloud
+                              className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                              aria-label="Synchronisée dans la base Firestore"
+                            />
+                          )}
                         </p>
                         <p className="text-[11px] text-zinc-500 flex items-center gap-1">
                           <Calendar className="w-3 h-3 shrink-0" />
@@ -265,7 +286,7 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                     </div>
                   </div>
 
-                  {/* Mission Prompt Title */}
+                  {/* Mission Prompt Title & Theme/Style/Meta */}
                   <div className="space-y-1.5">
                     <h3
                       className={`font-display font-extrabold text-lg text-zinc-950 leading-snug ${
@@ -279,6 +300,31 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                         {mission.prompt.spark}
                       </p>
                     )}
+
+                    {/* Compact metadata line: Theme, Graphic Style, Gemini Tips, References */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-zinc-200 font-semibold text-zinc-700">
+                        <Palette className="w-3 h-3 text-violet-600" />
+                        <span>
+                          {themeLabel}
+                          {mission.graphicStyle ? ` · ${mission.graphicStyle.title}` : ''}
+                        </span>
+                      </span>
+                      {hasTips && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 font-semibold text-amber-900">
+                          <Lightbulb className="w-3 h-3 text-amber-600" />
+                          <span>Conseils Gemini</span>
+                        </span>
+                      )}
+                      {refCount > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 font-semibold text-rose-800">
+                          <ImageIcon className="w-3 h-3 text-rose-600" />
+                          <span>
+                            {refCount} réf{refCount > 1 ? 's' : ''}
+                          </span>
+                        </span>
+                      )}
+                    </div>
 
                     {/* 3-Panel Comic Recap if applicable */}
                     {mission.prompt.comicPanels && (
@@ -303,7 +349,7 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                   {mission.challenges.length > 0 && (
                     <div className="space-y-1.5 pt-1">
                       <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                        Défis acceptés ({mission.challenges.length})
+                        Défi{mission.challenges.length > 1 ? 's' : ''} ({mission.challenges.length})
                       </p>
                       <div className="space-y-1.5">
                         {mission.challenges.map((ch, idx) => (
@@ -327,12 +373,21 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                   )}
                 </div>
 
-                {/* Action Footer: Resume OR Upload Drawing */}
+                {/* Action Footer: Fiche Mission + Resume + Upload Drawing */}
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-200/70">
                   <button
                     type="button"
+                    onClick={() => onOpenMissionBrief(mission)}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Fiche & Réfs</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => onResumeMission(mission)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold transition-colors cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5" />
                     <span>Reprendre</span>
@@ -341,10 +396,10 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                   <button
                     type="button"
                     onClick={() => onUploadDrawingForMission(mission)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold transition-colors cursor-pointer"
                   >
                     <ImagePlus className="w-3.5 h-3.5" />
-                    <span>Charger mon dessin</span>
+                    <span>Dessin</span>
                   </button>
                 </div>
               </article>

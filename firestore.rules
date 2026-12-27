@@ -23,6 +23,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -41,6 +45,36 @@ service cloud.firestore {
 
     function isValidGameOverReason(reason) {
       return reason in ['', 'score_20', 'three_guesser_turns'];
+    }
+
+    function isValidWordCategory(cat) {
+      return cat in [
+        'animal', 'adjectif', 'objet', 'personnage', 'celebrites', 'tendances',
+        'manga', 'bd', 'jeux_video', 'cinema_series', 'mythologie', 'sport',
+        'musique', 'espace_scifi', 'magie_fantasy', 'maison_ecole',
+        'emotions_expressions', 'action', 'nourriture', 'lieu', 'vehicule',
+        'costume', 'nature', 'style'
+      ];
+    }
+
+    function isValidChallengeCategory(cat) {
+      return cat in ['geste', 'matiere', 'secret', 'style'];
+    }
+
+    function isValidChallengeIntensity(lvl) {
+      return lvl in ['cool', 'pimente', 'carnage'];
+    }
+
+    function isValidPromptMode(mode) {
+      return mode in ['delire', 'gribouillis', 'detournement', 'bd'];
+    }
+
+    function isValidThemeMode(mode) {
+      return mode in ['all', 'delire', 'gribouillis', 'detournement', 'bd'];
+    }
+
+    function isValidGameType(gt) {
+      return gt in ['classic', 'rotating_sheet', 'word_clash', 'comic_3_panels'];
     }
 
     function isValidManualFinisherIds(listVal) {
@@ -74,7 +108,7 @@ service cloud.firestore {
         );
     }
 
-    // --- Validation Blueprints (Anti-Update-Gap) ---
+    // --- Validation Blueprints: Trait Rapide ---
     function isValidRoom(data, roomCode) {
       return data.keys().hasAll([
           'code', 'hostUid', 'hostPlayerId', 'phase', 'roundNumber', 'guesserCursor',
@@ -161,6 +195,181 @@ service cloud.firestore {
         && data.submittedAt is timestamp;
     }
 
+    // --- Validation Blueprints: Family Studio Database ---
+    function isValidArtistList(artists) {
+      return artists is list
+        && artists.size() >= 1
+        && artists.size() <= 10
+        && artists[0] is map
+        && artists[0].keys().hasAll(['id', 'name', 'age', 'color', 'active', 'totalPoints', 'roundsPlayed', 'trophies'])
+        && artists[0].keys().hasOnly(['id', 'name', 'age', 'role', 'color', 'active', 'totalPoints', 'roundsPlayed', 'trophies'])
+        && artists[0].id is string && artists[0].id.size() >= 1 && artists[0].id.size() <= 64
+        && artists[0].name is string && artists[0].name.size() >= 1 && artists[0].name.size() <= 30
+        && artists[0].age is int && artists[0].age >= 3 && artists[0].age <= 110
+        && artists[0].color is string && artists[0].color.size() <= 20
+        && artists[0].active is bool
+        && artists[0].totalPoints is int && artists[0].totalPoints >= 0 && artists[0].totalPoints <= 100000
+        && artists[0].roundsPlayed is int && artists[0].roundsPlayed >= 0 && artists[0].roundsPlayed <= 10000;
+    }
+
+    function isValidStudioProfile(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'artists', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'artists', 'createdAt', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && isValidArtistList(data.artists)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomWord(data, wordId, userId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'word', 'category', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'word', 'category', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == wordId && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.word is string && data.word.size() >= 1 && data.word.size() <= 60
+        && data.category is string && isValidWordCategory(data.category)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomChallenge(data, challengeId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'title', 'detail', 'category', 'intensity', 'minAge', 'maxAge', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'title', 'detail', 'category', 'intensity', 'minAge', 'maxAge', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == challengeId && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 300
+        && data.category is string && isValidChallengeCategory(data.category)
+        && data.intensity is string && isValidChallengeIntensity(data.intensity)
+        && data.minAge is int && data.minAge >= 4 && data.minAge <= 99
+        && data.maxAge is int && data.maxAge >= 4 && data.maxAge <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomPrompt(data, promptId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'title', 'spark', 'carnageTip', 'mode', 'minAge', 'maxAge',
+          'isMashup', 'isAiGenerated', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'title', 'spark', 'carnageTip', 'mode', 'minAge', 'maxAge',
+          'isMashup', 'isAiGenerated', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == promptId && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.spark is string && data.spark.size() <= 450
+        && data.carnageTip is string && data.carnageTip.size() <= 320
+        && data.mode is string && isValidPromptMode(data.mode)
+        && data.minAge is int && data.minAge >= 4 && data.minAge <= 99
+        && data.maxAge is int && data.maxAge >= 4 && data.maxAge <= 120
+        && data.isMashup is bool
+        && data.isAiGenerated is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMissionStringList(listVal, maxItems, maxChars) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= maxChars));
+    }
+
+    function isValidMissionChallenges(listVal) {
+      return listVal is list
+        && listVal.size() <= 6
+        && (
+          listVal.size() == 0
+          || (
+            listVal[0] is map
+            && listVal[0].keys().hasAll(['id', 'title', 'detail', 'category', 'intensity'])
+            && listVal[0].keys().hasOnly(['id', 'title', 'detail', 'category', 'intensity'])
+            && listVal[0].id is string && listVal[0].id.size() >= 1 && listVal[0].id.size() <= 64
+            && listVal[0].title is string && listVal[0].title.size() >= 1 && listVal[0].title.size() <= 100
+            && listVal[0].detail is string && listVal[0].detail.size() <= 300
+            && listVal[0].category is string && isValidChallengeCategory(listVal[0].category)
+            && listVal[0].intensity is string && isValidChallengeIntensity(listVal[0].intensity)
+          )
+        );
+    }
+
+    function isValidMissionGeminiTips(data) {
+      return !('geminiTips' in data)
+        || data.geminiTips == null
+        || (
+          data.geminiTips is map
+          && data.geminiTips.keys().hasAll(['sceneIdea', 'steps', 'funnyDetails', 'carnageBoost'])
+          && data.geminiTips.keys().hasOnly(['sceneIdea', 'steps', 'funnyDetails', 'carnageBoost'])
+          && data.geminiTips.sceneIdea is string && data.geminiTips.sceneIdea.size() <= 500
+          && isValidMissionStringList(data.geminiTips.steps, 4, 300)
+          && isValidMissionStringList(data.geminiTips.funnyDetails, 5, 220)
+          && data.geminiTips.carnageBoost is string && data.geminiTips.carnageBoost.size() <= 300
+        );
+    }
+
+    function isValidMissionReferences(listVal) {
+      return listVal is list
+        && listVal.size() <= 10
+        && (
+          listVal.size() == 0
+          || (
+            listVal[0] is map
+            && listVal[0].keys().hasAll(['id', 'label', 'kind', 'url', 'dataUrl'])
+            && listVal[0].keys().hasOnly(['id', 'label', 'kind', 'url', 'dataUrl'])
+            && listVal[0].id is string && listVal[0].id.size() >= 1 && listVal[0].id.size() <= 64
+            && listVal[0].label is string && listVal[0].label.size() <= 80
+            && listVal[0].kind is string && listVal[0].kind in ['url', 'image', 'pinterest']
+            && listVal[0].url is string && listVal[0].url.size() <= 1000
+            && listVal[0].dataUrl is string && listVal[0].dataUrl.size() <= 80000
+          )
+        );
+    }
+
+    function isValidMission(data, missionId, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'acceptedAtIso', 'artistId', 'artistName', 'gameType',
+          'themeMode', 'graphicStyleTitle', 'graphicStyleInstruction',
+          'promptTitle', 'promptSpark', 'promptCarnageTip', 'promptMode',
+          'promptWords', 'promptComicPanels', 'challenges', 'expectedSummary',
+          'referenceImages', 'status', 'completedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'acceptedAtIso', 'artistId', 'artistName', 'gameType',
+          'themeMode', 'graphicStyleTitle', 'graphicStyleInstruction',
+          'promptTitle', 'promptSpark', 'promptCarnageTip', 'promptMode',
+          'promptWords', 'promptComicPanels', 'challenges', 'expectedSummary',
+          'geminiTips', 'referenceImages', 'status', 'completedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == missionId && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.acceptedAtIso is string && data.acceptedAtIso.size() >= 1 && data.acceptedAtIso.size() <= 40
+        && data.artistId is string && data.artistId.size() >= 1 && data.artistId.size() <= 64
+        && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 80
+        && data.gameType is string && isValidGameType(data.gameType)
+        && data.themeMode is string && isValidThemeMode(data.themeMode)
+        && data.graphicStyleTitle is string && data.graphicStyleTitle.size() <= 80
+        && data.graphicStyleInstruction is string && data.graphicStyleInstruction.size() <= 240
+        && data.promptTitle is string && data.promptTitle.size() >= 1 && data.promptTitle.size() <= 200
+        && data.promptSpark is string && data.promptSpark.size() <= 500
+        && data.promptCarnageTip is string && data.promptCarnageTip.size() <= 320
+        && data.promptMode is string && isValidPromptMode(data.promptMode)
+        && isValidMissionStringList(data.promptWords, 8, 80)
+        && isValidMissionStringList(data.promptComicPanels, 3, 240)
+        && isValidMissionChallenges(data.challenges)
+        && data.expectedSummary is string && data.expectedSummary.size() <= 600
+        && isValidMissionGeminiTips(data)
+        && isValidMissionReferences(data.referenceImages)
+        && data.status is string && data.status in ['active', 'completed']
+        && data.completedAtIso is string && data.completedAtIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function roomPath(roomCode) {
       return /databases/$(database)/documents/traitRapideRooms/$(roomCode);
     }
@@ -175,7 +384,157 @@ service cloud.firestore {
         && get(playerPath(roomCode, guesserId)).data.uid == request.auth.uid;
     }
 
-    // --- Collection: /traitRapideRooms/{roomCode} ---
+    // =========================================================================
+    // FAMILY STUDIO COLLECTIONS: /users/{userId}/...
+    // =========================================================================
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /studio/{docId} {
+        allow get: if isOwner(userId) && docId == 'profile';
+        allow list: if false;
+
+        allow create: if isOwner(userId)
+          && docId == 'profile'
+          && isValidStudioProfile(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && docId == 'profile'
+          && isValidStudioProfile(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['artists', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      match /customWords/{wordId} {
+        allow get: if isOwner(userId) && isValidId(wordId) && existing().ownerUid == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(wordId)
+          && isValidCustomWord(incoming(), wordId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidId(wordId)
+          && isValidCustomWord(incoming(), wordId, userId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['word', 'category', 'updatedAt']);
+
+        allow delete: if isOwner(userId)
+          && isValidId(wordId)
+          && existing().ownerUid == request.auth.uid;
+      }
+
+      match /customChallenges/{challengeId} {
+        allow get: if isOwner(userId) && isValidId(challengeId) && existing().ownerUid == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(challengeId)
+          && isValidCustomChallenge(incoming(), challengeId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidId(challengeId)
+          && isValidCustomChallenge(incoming(), challengeId, userId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'detail', 'category', 'intensity', 'minAge', 'maxAge', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId)
+          && isValidId(challengeId)
+          && existing().ownerUid == request.auth.uid;
+      }
+
+      match /customPrompts/{promptId} {
+        allow get: if isOwner(userId) && isValidId(promptId) && existing().ownerUid == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(promptId)
+          && isValidCustomPrompt(incoming(), promptId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidId(promptId)
+          && isValidCustomPrompt(incoming(), promptId, userId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'spark', 'carnageTip', 'mode', 'minAge', 'maxAge', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId)
+          && isValidId(promptId)
+          && existing().ownerUid == request.auth.uid;
+      }
+
+      match /missions/{missionId} {
+        allow get: if isOwner(userId) && isValidId(missionId) && existing().ownerUid == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(missionId)
+          && isValidMission(incoming(), missionId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidId(missionId)
+          && isValidMission(incoming(), missionId, userId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Toggle mission status (complete or reopen)
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAtIso', 'updatedAt'])
+            ||
+            // Action 2: Attach or update Gemini advice tips & summary
+            incoming().diff(existing()).affectedKeys().hasOnly(['geminiTips', 'expectedSummary', 'updatedAt'])
+            ||
+            // Action 3: Add / reorder / remove reference images
+            incoming().diff(existing()).affectedKeys().hasOnly(['referenceImages', 'updatedAt'])
+            ||
+            // Action 4: Refresh an active mission's challenges/theme/prompt
+            (
+              existing().status == 'active'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'acceptedAtIso', 'artistId', 'artistName', 'gameType', 'themeMode',
+                'graphicStyleTitle', 'graphicStyleInstruction', 'promptTitle', 'promptSpark',
+                'promptCarnageTip', 'promptMode', 'promptWords', 'promptComicPanels',
+                'challenges', 'expectedSummary', 'geminiTips', 'referenceImages', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isOwner(userId)
+          && isValidId(missionId)
+          && existing().ownerUid == request.auth.uid;
+      }
+    }
+
+    // =========================================================================
+    // TRAIT RAPIDE MULTIPLAYER ROOMS: /traitRapideRooms/{roomCode}
+    // =========================================================================
     match /traitRapideRooms/{roomCode} {
       // Never allow listing/scraping rooms
       allow list: if false;

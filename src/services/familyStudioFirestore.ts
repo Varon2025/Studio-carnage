@@ -1,0 +1,893 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import {
+  AcceptedMission,
+  AgeTier,
+  Artist,
+  CarnageMode,
+  ChallengeCard,
+  ChallengeCategory,
+  CustomWordBank,
+  DrawingPrompt,
+  GameModeType,
+  IntensityLevel,
+  MissionGeminiTips,
+  ReferenceImageItem,
+  WordBankCategory,
+} from '../types';
+import { MODE_LABELS } from '../data/carnageData';
+import { db, handleFirestoreError, OperationType } from './firebaseClient';
+
+const VALID_WORD_CATEGORIES = new Set<WordBankCategory>([
+  'animal',
+  'adjectif',
+  'objet',
+  'personnage',
+  'celebrites',
+  'tendances',
+  'manga',
+  'bd',
+  'jeux_video',
+  'cinema_series',
+  'mythologie',
+  'sport',
+  'musique',
+  'espace_scifi',
+  'magie_fantasy',
+  'maison_ecole',
+  'emotions_expressions',
+  'action',
+  'nourriture',
+  'lieu',
+  'vehicule',
+  'costume',
+  'nature',
+  'style',
+]);
+
+const VALID_CHALLENGE_CATEGORIES = new Set<ChallengeCategory>([
+  'geste',
+  'matiere',
+  'secret',
+  'style',
+]);
+
+const VALID_INTENSITIES = new Set<IntensityLevel>(['cool', 'pimente', 'carnage']);
+
+const VALID_PROMPT_MODES = new Set<Exclude<CarnageMode, 'all'>>([
+  'delire',
+  'gribouillis',
+  'detournement',
+  'bd',
+]);
+
+const VALID_THEME_MODES = new Set<CarnageMode>([
+  'all',
+  'delire',
+  'gribouillis',
+  'detournement',
+  'bd',
+]);
+
+const VALID_GAME_TYPES = new Set<GameModeType>([
+  'classic',
+  'rotating_sheet',
+  'word_clash',
+  'comic_3_panels',
+]);
+
+function computeTiers(minAge: number, maxAge: number): AgeTier[] {
+  const tiers: AgeTier[] = [];
+  if (minAge <= 9) tiers.push('6-9');
+  if (minAge <= 12 && maxAge >= 10) tiers.push('10-12');
+  if (minAge <= 15 && maxAge >= 13) tiers.push('13-15');
+  if (maxAge >= 16) tiers.push('16+');
+  return tiers.length > 0 ? tiers : ['10-12', '13-15'];
+}
+
+export function sanitizeFirestoreId(raw: string, fallbackPrefix = 'item'): string {
+  const cleaned = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60);
+  if (cleaned.length >= 1) return cleaned;
+  return `${fallbackPrefix}_${Date.now().toString(36)}`;
+}
+
+function stableShortHash(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function makeCustomWordDocId(category: WordBankCategory, word: string): string {
+  const normalized = word.trim().toLowerCase();
+  const slug = sanitizeFirestoreId(normalized, 'w').slice(0, 26);
+  const hash = stableShortHash(`${category}:${normalized}`);
+  return `w_${category}_${slug}_${hash}`.slice(0, 64);
+}
+
+function clampInt(val: number, min: number, max: number, fallback: number): number {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function buildMissionExpectedSummary(params: {
+  artistName: string;
+  isSolo: boolean;
+  promptTitle: string;
+  themeMode?: CarnageMode;
+  graphicStyleTitle?: string;
+  challenges: { title: string }[];
+  words?: string[];
+}): string {
+  const parts: string[] = [];
+  parts.push(
+    params.isSolo
+      ? `Dessin solo pour ${params.artistName} : « ${params.promptTitle} »`
+      : `Session ${params.artistName} : « ${params.promptTitle} »`
+  );
+  if (params.words && params.words.length > 0) {
+    parts.push(`Mots à intégrer : ${params.words.join(' + ')}`);
+  }
+  if (params.themeMode && params.themeMode !== 'all') {
+    parts.push(`Thème : ${MODE_LABELS[params.themeMode].label}`);
+  }
+  if (params.graphicStyleTitle) {
+    parts.push(`Style : ${params.graphicStyleTitle}`);
+  }
+  if (params.challenges.length > 0) {
+    parts.push(`Défi(s) : ${params.challenges.map((c) => c.title).join(', ')}`);
+  } else {
+    parts.push('Dessin libre sans contrainte');
+  }
+  return parts.join(' • ').slice(0, 590);
+}
+
+function sanitizeArtistForFirestore(artist: Artist) {
+  const base: {
+    id: string;
+    name: string;
+    age: number;
+    role?: 'child' | 'parent';
+    color: Artist['color'];
+    active: boolean;
+    totalPoints: number;
+    roundsPlayed: number;
+    trophies: { creativity: number; laughter: number; challenge: number };
+  } = {
+    id: sanitizeFirestoreId(artist.id, 'artist'),
+    name: (artist.name || 'Artiste').trim().slice(0, 30) || 'Artiste',
+    age: clampInt(artist.age, 3, 110, 10),
+    color: artist.color || 'cobalt',
+    active: Boolean(artist.active),
+    totalPoints: clampInt(artist.totalPoints, 0, 100000, 0),
+    roundsPlayed: clampInt(artist.roundsPlayed, 0, 10000, 0),
+    trophies: {
+      creativity: clampInt(artist.trophies?.creativity ?? 0, 0, 10000, 0),
+      laughter: clampInt(artist.trophies?.laughter ?? 0, 0, 10000, 0),
+      challenge: clampInt(artist.trophies?.challenge ?? 0, 0, 10000, 0),
+    },
+  };
+  if (artist.role === 'child' || artist.role === 'parent') {
+    base.role = artist.role;
+  }
+  return base;
+}
+
+function sanitizeTipsForFirestore(tips: MissionGeminiTips | null | undefined): MissionGeminiTips | null {
+  if (!tips) return null;
+  const steps: [string, string, string] = [
+    String(tips.steps?.[0] ?? '').trim().slice(0, 290),
+    String(tips.steps?.[1] ?? '').trim().slice(0, 290),
+    String(tips.steps?.[2] ?? '').trim().slice(0, 290),
+  ];
+  const funnyDetails = Array.isArray(tips.funnyDetails)
+    ? tips.funnyDetails
+        .map((d) => String(d ?? '').trim().slice(0, 210))
+        .filter(Boolean)
+        .slice(0, 5)
+    : [];
+  return {
+    sceneIdea: String(tips.sceneIdea ?? '').trim().slice(0, 490),
+    steps,
+    funnyDetails,
+    carnageBoost: String(tips.carnageBoost ?? '').trim().slice(0, 290),
+  };
+}
+
+function sanitizeReferencesForFirestore(
+  refs: ReferenceImageItem[] | undefined
+): ReferenceImageItem[] {
+  if (!Array.isArray(refs)) return [];
+  return refs.slice(0, 10).map((item, idx) => {
+    const kind: ReferenceImageItem['kind'] =
+      item.kind === 'image' || item.kind === 'pinterest' ? item.kind : 'url';
+    return {
+      id: sanitizeFirestoreId(item.id || `ref_${idx}`, 'ref'),
+      label: String(item.label || `Référence ${idx + 1}`).trim().slice(0, 78),
+      kind,
+      url: String(item.url || '').trim().slice(0, 990),
+      dataUrl: String(item.dataUrl || '').trim().slice(0, 78000),
+    };
+  });
+}
+
+function sanitizeChallengesForMission(challenges: ChallengeCard[]) {
+  return (Array.isArray(challenges) ? challenges : []).slice(0, 6).map((c, idx) => ({
+    id: sanitizeFirestoreId(c.id || `ch_${idx}`, 'ch'),
+    title: String(c.title || 'Défi').trim().slice(0, 98) || 'Défi',
+    detail: String(c.detail || '').trim().slice(0, 295),
+    category: VALID_CHALLENGE_CATEGORIES.has(c.category) ? c.category : 'secret',
+    intensity: VALID_INTENSITIES.has(c.intensity) ? c.intensity : 'pimente',
+  }));
+}
+
+export async function saveStudioArtistsToFirestore(
+  uid: string,
+  artists: Artist[]
+): Promise<void> {
+  if (!uid || artists.length === 0) return;
+  const path = `users/${uid}/studio/profile`;
+  const ref = doc(db, 'users', uid, 'studio', 'profile');
+  const cleanArtists = artists.slice(0, 10).map(sanitizeArtistForFirestore);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        artists: cleanArtists,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerUid: uid,
+        artists: cleanArtists,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function upsertCustomWordToFirestore(
+  uid: string,
+  category: WordBankCategory,
+  word: string
+): Promise<void> {
+  const cleanWord = word.trim().slice(0, 60);
+  if (!uid || !cleanWord || !VALID_WORD_CATEGORIES.has(category)) return;
+  const wordId = makeCustomWordDocId(category, cleanWord);
+  const path = `users/${uid}/customWords/${wordId}`;
+  const ref = doc(db, 'users', uid, 'customWords', wordId);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        word: cleanWord,
+        category,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: wordId,
+        ownerUid: uid,
+        word: cleanWord,
+        category,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomWordFromFirestore(
+  uid: string,
+  category: WordBankCategory,
+  word: string
+): Promise<void> {
+  const cleanWord = word.trim().slice(0, 60);
+  if (!uid || !cleanWord) return;
+  const wordId = makeCustomWordDocId(category, cleanWord);
+  const path = `users/${uid}/customWords/${wordId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'customWords', wordId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertCustomChallengeToFirestore(
+  uid: string,
+  challenge: ChallengeCard
+): Promise<void> {
+  if (!uid || !challenge.title.trim()) return;
+  const challengeId = sanitizeFirestoreId(challenge.id, 'challenge');
+  const path = `users/${uid}/customChallenges/${challengeId}`;
+  const ref = doc(db, 'users', uid, 'customChallenges', challengeId);
+  const payload = {
+    title: challenge.title.trim().slice(0, 100),
+    detail: (challenge.detail || challenge.title).trim().slice(0, 300),
+    category: VALID_CHALLENGE_CATEGORIES.has(challenge.category)
+      ? challenge.category
+      : 'secret',
+    intensity: VALID_INTENSITIES.has(challenge.intensity) ? challenge.intensity : 'pimente',
+    minAge: clampInt(challenge.minAge, 4, 99, 6),
+    maxAge: clampInt(challenge.maxAge, 4, 120, 99),
+  };
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: challengeId,
+        ownerUid: uid,
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomChallengeFromFirestore(
+  uid: string,
+  challengeIdRaw: string
+): Promise<void> {
+  if (!uid || !challengeIdRaw) return;
+  const challengeId = sanitizeFirestoreId(challengeIdRaw, 'challenge');
+  const path = `users/${uid}/customChallenges/${challengeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'customChallenges', challengeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertCustomPromptToFirestore(
+  uid: string,
+  prompt: DrawingPrompt
+): Promise<void> {
+  if (!uid || !prompt.title.trim()) return;
+  const promptId = sanitizeFirestoreId(prompt.id, 'prompt');
+  const path = `users/${uid}/customPrompts/${promptId}`;
+  const ref = doc(db, 'users', uid, 'customPrompts', promptId);
+  const mode: Exclude<CarnageMode, 'all'> = VALID_PROMPT_MODES.has(prompt.mode)
+    ? prompt.mode
+    : 'delire';
+  const payload = {
+    title: prompt.title.trim().slice(0, 180),
+    spark: (prompt.spark || '').trim().slice(0, 450),
+    carnageTip: (prompt.carnageTip || '').trim().slice(0, 320),
+    mode,
+    minAge: clampInt(prompt.minAge, 4, 99, 6),
+    maxAge: clampInt(prompt.maxAge, 4, 120, 99),
+  };
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: promptId,
+        ownerUid: uid,
+        ...payload,
+        isMashup: Boolean(prompt.isMashup),
+        isAiGenerated: Boolean(prompt.isAiGenerated),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomPromptFromFirestore(
+  uid: string,
+  promptIdRaw: string
+): Promise<void> {
+  if (!uid || !promptIdRaw) return;
+  const promptId = sanitizeFirestoreId(promptIdRaw, 'prompt');
+  const path = `users/${uid}/customPrompts/${promptId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'customPrompts', promptId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertMissionToFirestore(
+  uid: string,
+  mission: AcceptedMission
+): Promise<void> {
+  if (!uid || !mission.id) return;
+  const missionId = sanitizeFirestoreId(mission.id, 'mission');
+  const path = `users/${uid}/missions/${missionId}`;
+  const ref = doc(db, 'users', uid, 'missions', missionId);
+
+  const gameType: GameModeType = VALID_GAME_TYPES.has(mission.gameType)
+    ? mission.gameType
+    : 'classic';
+  const themeMode: CarnageMode =
+    mission.themeMode && VALID_THEME_MODES.has(mission.themeMode)
+      ? mission.themeMode
+      : 'all';
+  const promptMode: Exclude<CarnageMode, 'all'> = VALID_PROMPT_MODES.has(mission.prompt.mode)
+    ? mission.prompt.mode
+    : 'delire';
+
+  const promptWords = Array.isArray(mission.prompt.twoWords)
+    ? mission.prompt.twoWords
+        .map((w) => String(w || '').trim().slice(0, 78))
+        .filter(Boolean)
+        .slice(0, 8)
+    : [];
+
+  const promptComicPanels = Array.isArray(mission.prompt.comicPanels)
+    ? mission.prompt.comicPanels
+        .map((p) => String(p || '').trim().slice(0, 235))
+        .filter(Boolean)
+        .slice(0, 3)
+    : [];
+
+  const cleanChallenges = sanitizeChallengesForMission(mission.challenges);
+  const cleanTips = sanitizeTipsForFirestore(mission.geminiTips);
+  const cleanRefs = sanitizeReferencesForFirestore(mission.referenceImages);
+  const expectedSummary = (
+    mission.expectedSummary ||
+    buildMissionExpectedSummary({
+      artistName: mission.artistName,
+      isSolo: mission.artistId !== 'all',
+      promptTitle: mission.prompt.title,
+      themeMode,
+      graphicStyleTitle: mission.graphicStyle?.title,
+      challenges: cleanChallenges,
+      words: promptWords,
+    })
+  ).slice(0, 595);
+
+  const updatableActiveFields = {
+    acceptedAtIso: (mission.acceptedAtIso || new Date().toISOString()).slice(0, 40),
+    artistId: String(mission.artistId || 'all').slice(0, 64),
+    artistName: (mission.artistName || 'Famille').trim().slice(0, 80),
+    gameType,
+    themeMode,
+    graphicStyleTitle: (mission.graphicStyle?.title || '').trim().slice(0, 80),
+    graphicStyleInstruction: (mission.graphicStyle?.instruction || '').trim().slice(0, 240),
+    promptTitle: (mission.prompt.title || 'Dessin libre').trim().slice(0, 200),
+    promptSpark: (mission.prompt.spark || '').trim().slice(0, 500),
+    promptCarnageTip: (mission.prompt.carnageTip || '').trim().slice(0, 320),
+    promptMode,
+    promptWords,
+    promptComicPanels,
+    challenges: cleanChallenges,
+    expectedSummary,
+    geminiTips: cleanTips,
+    referenceImages: cleanRefs,
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existingStatus = snap.data()?.status;
+      if (existingStatus === 'active') {
+        await updateDoc(ref, {
+          ...updatableActiveFields,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else {
+      await setDoc(ref, {
+        id: missionId,
+        ownerUid: uid,
+        ...updatableActiveFields,
+        status: mission.status === 'completed' ? 'completed' : 'active',
+        completedAtIso:
+          mission.status === 'completed'
+            ? (mission.completedAtIso || new Date().toISOString()).slice(0, 40)
+            : '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function updateMissionStatusInFirestore(
+  uid: string,
+  missionIdRaw: string,
+  status: 'active' | 'completed',
+  completedAtIso?: string
+): Promise<void> {
+  if (!uid || !missionIdRaw) return;
+  const missionId = sanitizeFirestoreId(missionIdRaw, 'mission');
+  const path = `users/${uid}/missions/${missionId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'missions', missionId), {
+      status,
+      completedAtIso:
+        status === 'completed' ? (completedAtIso || new Date().toISOString()).slice(0, 40) : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateMissionTipsInFirestore(
+  uid: string,
+  missionIdRaw: string,
+  geminiTips: MissionGeminiTips,
+  expectedSummary?: string
+): Promise<void> {
+  if (!uid || !missionIdRaw) return;
+  const missionId = sanitizeFirestoreId(missionIdRaw, 'mission');
+  const path = `users/${uid}/missions/${missionId}`;
+  const cleanTips = sanitizeTipsForFirestore(geminiTips);
+  const patch: Record<string, unknown> = {
+    geminiTips: cleanTips,
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof expectedSummary === 'string' && expectedSummary.trim().length > 0) {
+    patch.expectedSummary = expectedSummary.trim().slice(0, 595);
+  }
+  try {
+    await updateDoc(doc(db, 'users', uid, 'missions', missionId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateMissionReferencesInFirestore(
+  uid: string,
+  missionIdRaw: string,
+  referenceImages: ReferenceImageItem[]
+): Promise<void> {
+  if (!uid || !missionIdRaw) return;
+  const missionId = sanitizeFirestoreId(missionIdRaw, 'mission');
+  const path = `users/${uid}/missions/${missionId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'missions', missionId), {
+      referenceImages: sanitizeReferencesForFirestore(referenceImages),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMissionFromFirestore(
+  uid: string,
+  missionIdRaw: string
+): Promise<void> {
+  if (!uid || !missionIdRaw) return;
+  const missionId = sanitizeFirestoreId(missionIdRaw, 'mission');
+  const path = `users/${uid}/missions/${missionId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'missions', missionId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export interface FamilyStudioSyncCallbacks {
+  onArtists?: (artists: Artist[]) => void;
+  onCustomWords?: (wordBank: CustomWordBank) => void;
+  onCustomChallenges?: (challenges: ChallengeCard[]) => void;
+  onCustomPrompts?: (prompts: DrawingPrompt[]) => void;
+  onMissions?: (missions: AcceptedMission[]) => void;
+  onError?: (section: string, error: unknown) => void;
+}
+
+export function subscribeFamilyStudioData(
+  uid: string,
+  callbacks: FamilyStudioSyncCallbacks
+): Unsubscribe {
+  const unsubs: Unsubscribe[] = [];
+
+  // 1. Studio profile (artists)
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'users', uid, 'studio', 'profile'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (Array.isArray(data.artists) && data.artists.length > 0 && callbacks.onArtists) {
+          const parsed: Artist[] = data.artists.map((a: Record<string, unknown>) => ({
+            id: String(a.id || ''),
+            name: String(a.name || 'Artiste'),
+            age: Number(a.age) || 10,
+            role: a.role === 'parent' || a.role === 'child' ? a.role : undefined,
+            color: (a.color as Artist['color']) || 'cobalt',
+            active: Boolean(a.active),
+            totalPoints: Number(a.totalPoints) || 0,
+            roundsPlayed: Number(a.roundsPlayed) || 0,
+            trophies: {
+              creativity: Number((a.trophies as Record<string, unknown>)?.creativity) || 0,
+              laughter: Number((a.trophies as Record<string, unknown>)?.laughter) || 0,
+              challenge: Number((a.trophies as Record<string, unknown>)?.challenge) || 0,
+            },
+          }));
+          callbacks.onArtists(parsed);
+        }
+      },
+      (err) => {
+        console.warn('[Firestore] studio/profile listener error:', err);
+        callbacks.onError?.('profile', err);
+      }
+    )
+  );
+
+  // 2. Custom words (bounded query, owner-scoped)
+  const wordsQuery = query(
+    collection(db, 'users', uid, 'customWords'),
+    where('ownerUid', '==', uid),
+    limit(400)
+  );
+  unsubs.push(
+    onSnapshot(
+      wordsQuery,
+      (snap) => {
+        const bank: CustomWordBank = {};
+        snap.forEach((docSnap) => {
+          const data = docSnap.data();
+          const cat = data.category as WordBankCategory;
+          const word = typeof data.word === 'string' ? data.word.trim() : '';
+          if (word && VALID_WORD_CATEGORIES.has(cat)) {
+            const list = bank[cat] ?? [];
+            if (!list.some((w) => w.toLowerCase() === word.toLowerCase())) {
+              list.push(word);
+              bank[cat] = list;
+            }
+          }
+        });
+        callbacks.onCustomWords?.(bank);
+      },
+      (err) => {
+        console.warn('[Firestore] customWords listener error:', err);
+        callbacks.onError?.('customWords', err);
+      }
+    )
+  );
+
+  // 3. Custom challenges
+  const challengesQuery = query(
+    collection(db, 'users', uid, 'customChallenges'),
+    where('ownerUid', '==', uid),
+    limit(200)
+  );
+  unsubs.push(
+    onSnapshot(
+      challengesQuery,
+      (snap) => {
+        const list: ChallengeCard[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const minAge = clampInt(Number(d.minAge), 4, 99, 6);
+          const maxAge = clampInt(Number(d.maxAge), 4, 120, 99);
+          list.push({
+            id: String(d.id || docSnap.id),
+            title: String(d.title || 'Défi'),
+            detail: String(d.detail || ''),
+            category: VALID_CHALLENGE_CATEGORIES.has(d.category) ? d.category : 'secret',
+            intensity: VALID_INTENSITIES.has(d.intensity) ? d.intensity : 'pimente',
+            minAge,
+            maxAge,
+            tiers: computeTiers(minAge, maxAge),
+          });
+        });
+        callbacks.onCustomChallenges?.(list);
+      },
+      (err) => {
+        console.warn('[Firestore] customChallenges listener error:', err);
+        callbacks.onError?.('customChallenges', err);
+      }
+    )
+  );
+
+  // 4. Custom prompts
+  const promptsQuery = query(
+    collection(db, 'users', uid, 'customPrompts'),
+    where('ownerUid', '==', uid),
+    limit(200)
+  );
+  unsubs.push(
+    onSnapshot(
+      promptsQuery,
+      (snap) => {
+        const list: DrawingPrompt[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const minAge = clampInt(Number(d.minAge), 4, 99, 6);
+          const maxAge = clampInt(Number(d.maxAge), 4, 120, 99);
+          list.push({
+            id: String(d.id || docSnap.id),
+            title: String(d.title || 'Idée personnalisée'),
+            spark: String(d.spark || ''),
+            carnageTip: String(d.carnageTip || ''),
+            mode: VALID_PROMPT_MODES.has(d.mode) ? d.mode : 'delire',
+            minAge,
+            maxAge,
+            tiers: computeTiers(minAge, maxAge),
+            isMashup: Boolean(d.isMashup),
+            isAiGenerated: Boolean(d.isAiGenerated),
+          });
+        });
+        callbacks.onCustomPrompts?.(list);
+      },
+      (err) => {
+        console.warn('[Firestore] customPrompts listener error:', err);
+        callbacks.onError?.('customPrompts', err);
+      }
+    )
+  );
+
+  // 5. Missions
+  const missionsQuery = query(
+    collection(db, 'users', uid, 'missions'),
+    where('ownerUid', '==', uid),
+    limit(60)
+  );
+  unsubs.push(
+    onSnapshot(
+      missionsQuery,
+      (snap) => {
+        const list: AcceptedMission[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const promptMode: Exclude<CarnageMode, 'all'> = VALID_PROMPT_MODES.has(d.promptMode)
+            ? d.promptMode
+            : 'delire';
+          const promptWords = Array.isArray(d.promptWords)
+            ? d.promptWords.map((w: unknown) => String(w || '')).filter(Boolean)
+            : [];
+          const comicPanelsRaw = Array.isArray(d.promptComicPanels)
+            ? d.promptComicPanels.map((p: unknown) => String(p || '')).filter(Boolean)
+            : [];
+
+          const prompt: DrawingPrompt = {
+            id: `mission-prompt-${docSnap.id}`,
+            title: String(d.promptTitle || 'Dessin libre'),
+            spark: String(d.promptSpark || ''),
+            carnageTip: String(d.promptCarnageTip || ''),
+            mode: promptMode,
+            minAge: 6,
+            maxAge: 99,
+            tiers: ['6-9', '10-12', '13-15', '16+'],
+            isMashup: promptWords.length > 0,
+            twoWords: promptWords.length > 0 ? promptWords : undefined,
+            comicPanels:
+              comicPanelsRaw.length === 3
+                ? [comicPanelsRaw[0], comicPanelsRaw[1], comicPanelsRaw[2]]
+                : undefined,
+          };
+
+          const challenges: ChallengeCard[] = Array.isArray(d.challenges)
+            ? d.challenges.map((c: Record<string, unknown>, idx: number) => ({
+                id: String(c.id || `ch-${idx}`),
+                title: String(c.title || 'Défi'),
+                detail: String(c.detail || ''),
+                category: VALID_CHALLENGE_CATEGORIES.has(c.category as ChallengeCategory)
+                  ? (c.category as ChallengeCategory)
+                  : 'secret',
+                intensity: VALID_INTENSITIES.has(c.intensity as IntensityLevel)
+                  ? (c.intensity as IntensityLevel)
+                  : 'pimente',
+                minAge: 6,
+                maxAge: 99,
+                tiers: ['6-9', '10-12', '13-15', '16+'],
+              }))
+            : [];
+
+          const graphicStyleTitle = String(d.graphicStyleTitle || '').trim();
+          const graphicStyleInstruction = String(d.graphicStyleInstruction || '').trim();
+
+          const rawTips = d.geminiTips as Record<string, unknown> | null | undefined;
+          const geminiTips: MissionGeminiTips | null =
+            rawTips && typeof rawTips === 'object' && typeof rawTips.sceneIdea === 'string'
+              ? {
+                  sceneIdea: String(rawTips.sceneIdea),
+                  steps: [
+                    String((rawTips.steps as unknown[])?.[0] ?? ''),
+                    String((rawTips.steps as unknown[])?.[1] ?? ''),
+                    String((rawTips.steps as unknown[])?.[2] ?? ''),
+                  ],
+                  funnyDetails: Array.isArray(rawTips.funnyDetails)
+                    ? rawTips.funnyDetails.map((x) => String(x || '')).filter(Boolean)
+                    : [],
+                  carnageBoost: String(rawTips.carnageBoost || ''),
+                }
+              : null;
+
+          const referenceImages: ReferenceImageItem[] = Array.isArray(d.referenceImages)
+            ? d.referenceImages.map((r: Record<string, unknown>, idx: number) => ({
+                id: String(r.id || `ref_${idx}`),
+                label: String(r.label || `Référence ${idx + 1}`),
+                kind:
+                  r.kind === 'image' || r.kind === 'pinterest'
+                    ? r.kind
+                    : ('url' as const),
+                url: String(r.url || ''),
+                dataUrl: String(r.dataUrl || ''),
+              }))
+            : [];
+
+          list.push({
+            id: String(d.id || docSnap.id),
+            acceptedAtIso: String(d.acceptedAtIso || new Date().toISOString()),
+            artistId: String(d.artistId || 'all'),
+            artistName: String(d.artistName || 'Famille'),
+            gameType: VALID_GAME_TYPES.has(d.gameType) ? d.gameType : 'classic',
+            themeMode: VALID_THEME_MODES.has(d.themeMode) ? d.themeMode : 'all',
+            graphicStyle: graphicStyleTitle
+              ? {
+                  id: `style-${docSnap.id}`,
+                  title: graphicStyleTitle,
+                  badge: 'Style',
+                  instruction: graphicStyleInstruction,
+                }
+              : null,
+            prompt,
+            challenges,
+            expectedSummary: String(d.expectedSummary || ''),
+            geminiTips,
+            referenceImages,
+            status: d.status === 'completed' ? 'completed' : 'active',
+            completedAtIso: String(d.completedAtIso || '') || undefined,
+            syncedToFirestore: true,
+          });
+        });
+
+        list.sort((a, b) => b.acceptedAtIso.localeCompare(a.acceptedAtIso));
+        callbacks.onMissions?.(list);
+      },
+      (err) => {
+        console.warn('[Firestore] missions listener error:', err);
+        callbacks.onError?.('missions', err);
+      }
+    )
+  );
+
+  return () => {
+    unsubs.forEach((unsub) => {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    });
+  };
+}

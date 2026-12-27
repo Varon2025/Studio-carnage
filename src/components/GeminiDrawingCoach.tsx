@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Lightbulb, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
 
 import { WordEntryWithCategory } from '../types';
@@ -16,8 +16,15 @@ interface GeminiDrawingCoachProps {
   subjectTitle?: string;
   ages: number[];
   artistName?: string;
+  themeLabel?: string;
+  graphicStyleTitle?: string;
+  challengeTitles?: string[];
   buttonLabel?: string;
   compact?: boolean;
+  initialTips?: DrawingTipsData | null;
+  autoFetch?: boolean;
+  alwaysExpanded?: boolean;
+  onTipsLoaded?: (tips: DrawingTipsData) => void;
 }
 
 export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
@@ -26,25 +33,33 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
   subjectTitle,
   ages,
   artistName,
+  themeLabel,
+  graphicStyleTitle,
+  challengeTitles,
   buttonLabel = 'Besoin d’un coup de pouce ? (Conseils Gemini)',
   compact = false,
+  initialTips = null,
+  autoFetch = false,
+  alwaysExpanded = false,
+  onTipsLoaded,
 }) => {
-  const [tips, setTips] = useState<DrawingTipsData | null>(null);
+  const [tips, setTips] = useState<DrawingTipsData | null>(initialTips);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const autoFetchedKeyRef = useRef<string>('');
 
   const normalizedEntries = (wordEntries ?? []).filter((e) => e.word.trim().length > 0);
 
-  // Clear previous tips whenever the words, categories or subject change
   const contextKey = `${normalizedEntries
     .map((e) => `${e.word}:${e.categoryLabel ?? ''}`)
-    .join('|')}::${(words ?? []).join('|')}::${subjectTitle ?? ''}`;
-  useEffect(() => {
-    setTips(null);
-    setError('');
-  }, [contextKey]);
+    .join('|')}::${(words ?? []).join('|')}::${subjectTitle ?? ''}::${themeLabel ?? ''}::${graphicStyleTitle ?? ''}::${(challengeTitles ?? []).join('|')}`;
 
-  const fetchTips = async () => {
+  useEffect(() => {
+    setTips(initialTips ?? null);
+    setError('');
+  }, [contextKey, initialTips]);
+
+  const fetchTips = useCallback(async () => {
     if (loading) return;
     setLoading(true);
     setError('');
@@ -65,6 +80,10 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
           subjectTitle: subjectTitle || undefined,
           ages,
           artistName: artistName || undefined,
+          themeLabel: themeLabel || undefined,
+          graphicStyleTitle: graphicStyleTitle || undefined,
+          challengeTitles:
+            challengeTitles && challengeTitles.length > 0 ? challengeTitles : undefined,
         }),
       });
 
@@ -80,6 +99,7 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
       }
 
       setTips(payload.tips);
+      onTipsLoaded?.(payload.tips);
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -89,7 +109,26 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [
+    loading,
+    words,
+    normalizedEntries,
+    subjectTitle,
+    ages,
+    artistName,
+    themeLabel,
+    graphicStyleTitle,
+    challengeTitles,
+    onTipsLoaded,
+  ]);
+
+  useEffect(() => {
+    if (!autoFetch || initialTips || tips || loading) return;
+    if (autoFetchedKeyRef.current === contextKey) return;
+    if (!subjectTitle && (!words || words.length === 0) && normalizedEntries.length === 0) return;
+    autoFetchedKeyRef.current = contextKey;
+    void fetchTips();
+  }, [autoFetch, initialTips, tips, loading, contextKey, subjectTitle, words, normalizedEntries.length, fetchTips]);
 
   const subtitleLabel =
     normalizedEntries.length > 0
@@ -100,7 +139,7 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
         ? words.join(' + ')
         : subjectTitle;
 
-  if (!tips && !loading && !error) {
+  if (!tips && !loading && !error && !alwaysExpanded) {
     return (
       <button
         type="button"
@@ -131,35 +170,51 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {tips && !loading && (
+          {!loading && (
             <button
               type="button"
               onClick={() => void fetchTips()}
-              title="Demander une autre piste"
+              title={tips ? 'Demander une autre piste' : 'Demander des conseils à Gemini'}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-amber-900 bg-white border border-amber-200 hover:bg-amber-100/70 rounded-lg transition-colors cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Autre piste</span>
+              <span className="hidden sm:inline">{tips ? 'Autre piste' : 'Conseils Gemini'}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setTips(null);
-              setError('');
-            }}
-            aria-label="Fermer les conseils"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-amber-100/80 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {!alwaysExpanded && (
+            <button
+              type="button"
+              onClick={() => {
+                setTips(null);
+                setError('');
+              }}
+              aria-label="Fermer les conseils"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-amber-100/80 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
+
+      {!tips && !loading && !error && alwaysExpanded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 bg-white/80 border border-amber-200/80 rounded-xl px-3.5 py-3">
+          <span>Besoin d’astuces personnalisées pour démarrer ce dessin ?</span>
+          <button
+            type="button"
+            onClick={() => void fetchTips()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Demander à Gemini</span>
+          </button>
+        </div>
+      )}
 
       {loading && (
         <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-900 py-2">
           <Loader2 className="w-4 h-4 animate-spin text-amber-700 shrink-0" />
-          <span>Gemini prépare des astuces visuelles pour démarrer ton dessin…</span>
+          <span>Gemini prépare des astuces visuelles sur-mesure pour ce dessin…</span>
         </div>
       )}
 
@@ -178,7 +233,6 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
 
       {tips && !loading && (
         <div className="space-y-3">
-          {/* Scene composition idea */}
           <div className="bg-white rounded-xl border border-amber-200/80 p-3.5">
             <p className="text-[11px] font-bold uppercase tracking-wide text-amber-700 mb-1">
               Idée pour tout relier sur ta feuille
@@ -186,7 +240,6 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
             <p className="text-sm font-medium text-zinc-900 leading-relaxed">{tips.sceneIdea}</p>
           </div>
 
-          {/* 3 Simple Steps */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {tips.steps.map((stepText, idx) => (
               <div
@@ -201,7 +254,6 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
             ))}
           </div>
 
-          {/* Funny bonus details */}
           <div className="bg-white/90 rounded-xl border border-zinc-200/80 p-3.5 space-y-1.5">
             <p className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-blue-700" />
@@ -217,7 +269,6 @@ export const GeminiDrawingCoach: React.FC<GeminiDrawingCoachProps> = ({
             </ul>
           </div>
 
-          {/* Zero-eraser Carnage boost */}
           <p className="text-xs text-amber-950 font-medium px-1">
             <strong className="text-red-600">Astuce Zéro Gomme : </strong>
             {tips.carnageBoost}

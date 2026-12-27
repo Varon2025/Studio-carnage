@@ -348,6 +348,9 @@ export interface DrawingTipsRequestInput {
   subjectTitle?: unknown;
   ages?: unknown;
   artistName?: unknown;
+  themeLabel?: unknown;
+  graphicStyleTitle?: unknown;
+  challengeTitles?: unknown;
 }
 
 export interface DrawingTipsPayload {
@@ -418,6 +421,19 @@ export async function generateDrawingTipsWithGemini(
   const artistName =
     typeof input.artistName === 'string' ? input.artistName.trim().slice(0, 40) : '';
 
+  const themeLabel =
+    typeof input.themeLabel === 'string' ? input.themeLabel.trim().slice(0, 80) : '';
+
+  const graphicStyleTitle =
+    typeof input.graphicStyleTitle === 'string' ? input.graphicStyleTitle.trim().slice(0, 80) : '';
+
+  const challengeTitles = Array.isArray(input.challengeTitles)
+    ? input.challengeTitles
+        .map((c) => (typeof c === 'string' ? c.trim().slice(0, 90) : ''))
+        .filter((c) => c.length > 0)
+        .slice(0, 6)
+    : [];
+
   if (wordEntries.length === 0 && !cleanTitle) {
     throw Object.assign(new Error('Aucun mot ou sujet fourni pour les conseils dessin.'), {
       statusCode: 400,
@@ -441,11 +457,20 @@ export async function generateDrawingTipsWithGemini(
     ? `RÈGLE ESSENTIELLE DE SENS : respecte impérativement le sens correspondant à la catégorie indiquée entre parenthèses pour chaque mot (par exemple « Avocat » dans Personnages & Métiers = l’avocat au tribunal en robe noire, PAS le fruit/légume ; « Souris » dans Maison / Objets = la souris d’ordinateur, PAS l’animal), sauf si tu glisses en bonus un petit jeu de mots visuel assumé en plus du vrai sens.`
     : '';
 
+  const contextLines = [
+    themeLabel ? `Thème / ambiance choisie : ${themeLabel}.` : '',
+    graphicStyleTitle ? `Style graphique choisi : ${graphicStyleTitle}.` : '',
+    challengeTitles.length > 0
+      ? `Défi(s) à respecter dans le dessin : ${challengeTitles.join(' ; ')}. Donne au moins une astuce pratique pour réussir ce(s) défi(s) sans bloquer !`
+      : '',
+  ].filter(Boolean);
+
   const userPrompt = [
     artistName
-      ? `L’enfant (${artistName}, ${ages.join(' / ')} ans) demande un petit coup de pouce pour démarrer son dessin.`
-      : `Un jeune dessinateur (${youngest === oldest ? `${youngest} ans` : `${youngest} à ${oldest} ans`}) demande un petit coup de pouce pour démarrer son dessin.`,
+      ? `Le dessinateur (${artistName}, ${ages.join(' / ')} ans) demande un coup de pouce concret pour démarrer son dessin.`
+      : `Un dessinateur (${youngest === oldest ? `${youngest} ans` : `${youngest} à ${oldest} ans`}) demande un coup de pouce concret pour démarrer son dessin.`,
     subjectDesc,
+    ...contextLines,
     disambiguationRule,
     `Propose en français simple, vivant et encourageant :`,
     `- sceneIdea : 1 idée de mise en scène drôle, cohérente et très visuelle pour relier tous les éléments sur la feuille (1 à 2 phrases courtes).`,
@@ -775,6 +800,9 @@ export async function generateAiChallengesWithGemini(
 export interface AiMashupRequestInput {
   words?: unknown;
   wordEntries?: unknown;
+  existingTitle?: unknown;
+  existingSpark?: unknown;
+  improveHint?: unknown;
   ages?: unknown;
   count?: unknown;
 }
@@ -796,11 +824,17 @@ export async function generateMashupScenariosWithGemini(
   const youngest = Math.min(...ages);
   const oldest = Math.max(...ages);
   const wordEntries = normalizeWordEntries(input.wordEntries, input.words);
+  const existingTitle =
+    typeof input.existingTitle === 'string' ? input.existingTitle.trim().slice(0, 180) : '';
+  const existingSpark =
+    typeof input.existingSpark === 'string' ? input.existingSpark.trim().slice(0, 320) : '';
+  const improveHint =
+    typeof input.improveHint === 'string' ? input.improveHint.trim().slice(0, 140) : '';
   const countRaw = Number(input.count);
   const count = Number.isFinite(countRaw) ? Math.min(3, Math.max(1, Math.round(countRaw))) : 3;
 
-  if (wordEntries.length === 0) {
-    throw Object.assign(new Error('Aucun mot fourni pour créer les scénarios mashup.'), {
+  if (wordEntries.length === 0 && !existingTitle) {
+    throw Object.assign(new Error('Aucun mot ni mashup fourni pour créer ou améliorer les scénarios.'), {
       statusCode: 400,
     });
   }
@@ -814,20 +848,26 @@ export async function generateMashupScenariosWithGemini(
   const formattedWords = wordEntries.map(formatWordEntryForPrompt).join(' + ');
 
   const userPrompt = [
-    `Transforme ces mots en exactement ${count} scénarios de dessin en famille, chacun racontant une VRAIE histoire crédible, cohérente, drôle et très visuelle à dessiner.`,
-    `Mots imposés à réunir dans CHAQUE scénario : ${formattedWords}.`,
+    existingTitle
+      ? `Améliore et transforme ce mashup de dessin en exactement ${count} versions encore plus drôles, cohérentes, crédibles et visuelles à raconter sur une feuille !`
+      : `Transforme ces mots en exactement ${count} scénarios de dessin en famille, chacun racontant une VRAIE histoire crédible, cohérente, drôle et très visuelle à dessiner.`,
+    existingTitle ? `Mashup de départ : « ${existingTitle} »${existingSpark ? ` (${existingSpark})` : ''}.` : '',
+    formattedWords ? `Mots imposés à réunir dans CHAQUE scénario : ${formattedWords}.` : '',
+    improveHint
+      ? `Envie / direction demandée pour améliorer le mashup : « ${improveHint} ». Applique clairement cette touche dans les propositions !`
+      : '',
     `Âges des dessinateurs : ${ages.join(' ans, ')} ans (100 % adapté aux enfants, ados et parents).`,
     hasCategories
       ? `RÈGLE ESSENTIELLE DE SENS : respecte impérativement le sens de la catégorie entre parenthèses pour chaque mot (ex. « Avocat » dans Personnages & Métiers = l’avocat en robe au tribunal, PAS le fruit/légume, sauf si c’est un jeu de mots assumé en bonus).`
       : '',
     `Ne fais PAS un collage absurde sans logique : trouve une vraie raison narrative crédible (situation du quotidien, mission, enquête, aventure, accident drôle, couverture de BD ou affiche de film) qui explique POURQUOI tous ces éléments se retrouvent ensemble dans la même scène !`,
-    `Varie les 3 angles :`,
+    `Varie les angles :`,
     `- Scénario 1 : une scène d’action ou de vie quotidienne drôle et super vivante (mode delire ou detournement).`,
     `- Scénario 2 : une aventure, mission secrète ou rencontre pleine de caractère (mode detournement).`,
     `- Scénario 3 : une scène façon affiche de film, une de journal ou couverture de BD (mode bd).`,
     `Pour chaque scénario, renvoie :`,
     `- title : titre percutant qui résume l’histoire en 1 phrase courte.`,
-    `- spark : la mini-histoire et la mise en scène concrète à dessiner (2 phrases courtes et très visuelles reliant TOUS les mots de façon logique).`,
+    `- spark : la mini-histoire et la mise en scène concrète à dessiner (2 phrases courtes et très visuelles reliant TOUS les éléments de façon logique).`,
     `- carnageTip : 1 astuce dessin amusante « zéro gomme » pour donner vie à la scène.`,
     `- mode : delire, detournement ou bd.`,
   ]
@@ -913,12 +953,16 @@ export async function generateMashupScenariosWithGemini(
           ? 'bd'
           : 'detournement';
 
+    const fallbackTitle = plainWords.length > 0 ? plainWords.join(' + ') : existingTitle || 'Mashup créatif';
+    const fallbackSpark =
+      plainWords.length > 0
+        ? `Mets en scène ${plainWords.join(', ')} dans une histoire pleine d’action !`
+        : existingSpark || `Imagine une scène super vivante autour de « ${fallbackTitle} » !`;
+
     return {
       id: `gemini-mashup-${stamp}-${idx}`,
-      title: String(item.title || plainWords.join(' + ')).trim(),
-      spark: String(
-        item.spark || `Mets en scène ${plainWords.join(', ')} dans une histoire pleine d’action !`
-      ).trim(),
+      title: String(item.title || fallbackTitle).trim(),
+      spark: String(item.spark || fallbackSpark).trim(),
       carnageTip: String(
         item.carnageTip || 'Exagère les expressions et ajoute une bulle rigolote pour raconter la scène.'
       ).trim(),
