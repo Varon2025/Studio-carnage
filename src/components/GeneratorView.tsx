@@ -20,6 +20,7 @@ import {
   Plus,
   RefreshCw,
   Repeat,
+  RotateCcw,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
@@ -580,14 +581,20 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     count: 2 | 3 | 4 = expressWordCount,
     locks: boolean[] = duoLocks
   ) => {
+    const allActiveLocked = Array.from({ length: count }, (_, i) => Boolean(locks[i])).every(Boolean);
+    const effectiveLocks = allActiveLocked ? [false, false, false, false] : locks;
+    if (allActiveLocked) {
+      setDuoLocks(effectiveLocks);
+    }
+
     const nextWords = [...duoWords];
     const nextResolved = [...duoResolvedCategories];
     const used: string[] = [];
     for (let i = 0; i < count; i++) {
-      if (locks[i] && nextWords[i]) used.push(nextWords[i]);
+      if (effectiveLocks[i] && nextWords[i]) used.push(nextWords[i]);
     }
     for (let i = 0; i < count; i++) {
-      if (!locks[i]) {
+      if (!effectiveLocks[i]) {
         const picked = pickWordWithCategory(
           cats[i] ?? 'all',
           [...used, nextWords[i] ?? ''],
@@ -599,6 +606,14 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
       }
     }
     applyExpressWords(nextWords, nextResolved, count, cats);
+  };
+
+  const handleResetExpressWords = () => {
+    const resetLocks = [false, false, false, false];
+    setDuoLocks(resetLocks);
+    setMashupStatusNote('');
+    setMashupImproveHint('');
+    handleDrawExpressWords(duoCategories, expressWordCount, resetLocks);
   };
 
   const handleChangeExpressCount = (nextCount: 2 | 3 | 4) => {
@@ -750,6 +765,16 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     setMashupStatusNote('');
   };
 
+  const handleResetWordMashup = () => {
+    setArtistWords({});
+    setArtistWordCategories({});
+    setArtistWordResolvedCategories({});
+    setHiddenWords({});
+    setWordMashupError('');
+    setMashupStatusNote('');
+    setMashupImproveHint('');
+  };
+
   const handleSelectWordFromExplorer = (word: string, category: WordBankCategory) => {
     if (!wordBankPickerTarget) return;
     if (wordBankPickerTarget.type === 'duo') {
@@ -871,8 +896,11 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     }
   };
 
-  // --- Below-ideas single "Nouveau tirage" action ---
+  // --- Direct reroll & full reset actions for Step 2 (Idées) ---
   const handleBottomRerollIdeas = () => {
+    setAiError('');
+    setAiSuccessNote('');
+    setMashupStatusNote('');
     if (ideaTab === 'duo') {
       handleDrawExpressWords();
       return;
@@ -899,6 +927,50 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
       return;
     }
     onRerollSharedPrompt();
+  };
+
+  const handleResetCurrentDraw = () => {
+    setAiError('');
+    setAiSuccessNote('');
+    setWordMashupError('');
+    setMashupStatusNote('');
+    setMashupImproveHint('');
+    onClearGraphicStyle();
+    if (ideaTab === 'duo') {
+      handleResetExpressWords();
+      return;
+    }
+    if (ideaTab === 'words') {
+      handleResetWordMashup();
+      onNewDraw();
+      return;
+    }
+    if (ideaTab === 'ai') {
+      setAiThemeHint('');
+      onNewDraw();
+      return;
+    }
+    if (activeGame === 'comic_3_panels') {
+      handleDrawComic3Choices();
+      return;
+    }
+    onNewDraw();
+  };
+
+  const handleOpenDrawTab = () => {
+    setIdeaTab('draw');
+    setMashupStatusNote('');
+    if (activeGame === 'comic_3_panels') {
+      if (!draw.sharedPrompt?.comicPanels || draw.sharedPromptChoices.length < 2) {
+        handleDrawComic3Choices();
+      }
+    } else if (
+      draw.sharedPrompt?.twoWords ||
+      draw.sharedPrompt?.comicPanels ||
+      (draw.distributionMode !== 'custom_per_artist' && draw.sharedPromptChoices.length < 2)
+    ) {
+      onRerollSharedPrompt();
+    }
   };
 
   const handleOpenDuoTab = () => {
@@ -1597,7 +1669,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-zinc-200/75 rounded-2xl">
               <button
                 type="button"
-                onClick={() => setIdeaTab('draw')}
+                onClick={handleOpenDrawTab}
                 className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[44px] text-xs font-bold rounded-xl transition-colors cursor-pointer ${
                   ideaTab === 'draw'
                     ? 'bg-white text-zinc-950 shadow-xs'
@@ -1664,11 +1736,30 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      onClick={() => handleDrawExpressWords()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-extrabold text-white bg-blue-700 hover:bg-blue-800 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Nouveau tirage ({expressWordCount} mots)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleResetExpressWords}
+                      title="Tout déverrouiller et retirer de nouveaux mots"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Réinitialiser</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => openWordBank(duoCategories[0] ?? 'all')}
                       className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <BookMarked className="w-3.5 h-3.5" />
-                      <span>Voir / ajouter des mots</span>
+                      <span>Voir / ajouter</span>
                     </button>
 
                     <div
@@ -1889,6 +1980,15 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                     >
                       <Dices className="w-3.5 h-3.5" />
                       Tout piocher
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleResetWordMashup}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-semibold text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-100 rounded-xl transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Réinitialiser
                     </button>
                   </div>
                 </div>
@@ -2153,6 +2253,21 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                       </>
                     )}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiThemeHint('');
+                      setAiError('');
+                      setAiSuccessNote('');
+                      onNewDraw();
+                    }}
+                    disabled={isGeneratingAi}
+                    title="Effacer le thème et réinitialiser le tirage"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 min-h-[46px] text-xs font-bold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Réinitialiser</span>
+                  </button>
                 </div>
 
                 {aiError && <p className="text-xs font-medium text-red-600">{aiError}</p>}
@@ -2215,6 +2330,55 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                 )}
               </div>
             )}
+
+            {/* DIRECT PROPOSAL HEADER WITH REROLL & RESET RIGHT ON THE PROPOSED IDEAS */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+              <div className="min-w-0">
+                <h3 className="font-display font-bold text-base sm:text-lg text-zinc-950">
+                  {draw.distributionMode === 'custom_per_artist' && !draw.sharedPrompt
+                    ? 'Idées proposées par joueur'
+                    : activeGame === 'comic_3_panels'
+                      ? '3 Mini-BD proposées'
+                      : ideaTab === 'duo'
+                        ? 'Idée issue de vos mots'
+                        : 'Idées proposées'}
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Cliquez sur une carte pour la choisir, ou relancez un nouveau tirage.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleBottomRerollIdeas}
+                  disabled={isGeneratingAi || isGeneratingMashup}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-extrabold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-60 rounded-xl transition-all cursor-pointer whitespace-nowrap shadow-xs"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>
+                    {ideaTab === 'duo'
+                      ? `Nouveau tirage (${expressWordCount} mots)`
+                      : ideaTab === 'ai'
+                        ? '3 nouvelles idées IA'
+                        : activeGame === 'comic_3_panels'
+                          ? '3 nouvelles Mini-BD'
+                          : 'Nouvelles propositions'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetCurrentDraw}
+                  disabled={isGeneratingAi || isGeneratingMashup}
+                  title="Réinitialiser tout le tirage (déverrouille et retire de nouvelles propositions)"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold text-zinc-700 bg-white hover:bg-zinc-100 border border-zinc-300 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Réinitialiser le tirage</span>
+                </button>
+              </div>
+            </div>
 
             {/* DISPLAYED IDEAS — 3 Choice Cards + Spotlight OR Per-Artist Custom Subjects */}
             {draw.distributionMode === 'custom_per_artist' && !draw.sharedPrompt ? (
@@ -2361,6 +2525,16 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                             </button>
                           );
                         })()}
+
+                        <button
+                          type="button"
+                          onClick={handleBottomRerollIdeas}
+                          disabled={isGeneratingAi || isGeneratingMashup}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Autre proposition</span>
+                        </button>
 
                         <button
                           type="button"
@@ -2696,13 +2870,23 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                 <span>{compactSettingsLabel}</span>
               </p>
 
-              <button
-                type="button"
-                onClick={() => goToStep('ideas')}
-                className="text-xs font-bold text-blue-700 hover:text-blue-800 cursor-pointer"
-              >
-                Changer l’idée
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onNewDraw}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-xs font-bold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Réinitialiser le tirage</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goToStep('ideas')}
+                  className="px-2.5 py-1.5 text-xs font-bold text-blue-700 hover:text-blue-800 cursor-pointer"
+                >
+                  Changer l’idée
+                </button>
+              </div>
             </div>
 
             {draw.sharedPrompt ? (
@@ -2793,6 +2977,14 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onRerollAllChallenges}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-extrabold text-white bg-blue-700 hover:bg-blue-800 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Nouveau tirage défis</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => openChallengeBank('browse')}

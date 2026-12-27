@@ -28,6 +28,7 @@ import {
   CHALLENGE_CARDS,
   CHALLENGE_TRIO_TIERS,
   createActiveDraw,
+  createMultiWordPrompt,
   DRAWING_PROMPTS,
   getActiveBaseChallenges,
   getActiveBasePrompts,
@@ -42,12 +43,14 @@ import {
   pickGraphicStyle,
   pickMultiplePromptsForAges,
   pickPromptForAges,
+  pickWordWithCategory,
   setFirestoreChallengesOverride,
   setFirestorePromptsOverride,
   setFirestoreWordCatalogOverride,
   WORD_BANK_CATEGORY_KEYS,
+  WORD_CATEGORY_LABELS,
 } from './data/carnageData';
-import { COMIC_3_PANEL_PROMPTS } from './data/gameModesData';
+import { COMIC_3_PANEL_PROMPTS, pickComicPromptsForAges } from './data/gameModesData';
 import {
   loadAcceptedMissions,
   loadActiveProfileSession,
@@ -1249,11 +1252,83 @@ export default function App() {
   };
 
   const triggerNewDraw = useCallback(
-    (nextArtists = artists, nextSettings = settings, keepLocks = true) => {
-      setDraw((prev) => createActiveDraw(nextArtists, nextSettings, keepLocks ? prev : null));
+    (nextArtists = artists, nextSettings = settings, keepLocks = false) => {
+      const activeList = nextArtists.filter((a) => a.active);
+      const workingList = activeList.length > 0 ? activeList : nextArtists.slice(0, 1);
+      const ages = workingList.map((a) => a.age);
+
+      setDraw((prev) => {
+        const baseDraw = createActiveDraw(nextArtists, nextSettings, keepLocks ? prev : null);
+        const gameType = nextSettings.gameType ?? 'classic';
+
+        if (gameType === 'comic_3_panels' && (!keepLocks || !prev.lockedSharedPrompt)) {
+          const prevComicIds = prev.sharedPromptChoices.map((p) => p.id);
+          const comicChoices = pickComicPromptsForAges(ages, 3, prevComicIds);
+          if (comicChoices.length > 0) {
+            const primary = comicChoices[0];
+            return {
+              ...baseDraw,
+              distributionMode:
+                baseDraw.distributionMode === 'custom_per_artist'
+                  ? 'shared_adapted'
+                  : baseDraw.distributionMode,
+              sharedPrompt: primary,
+              sharedPromptChoices: comicChoices,
+              lockedSharedPrompt: false,
+              graphicStyle: keepLocks ? prev.graphicStyle ?? null : null,
+              assignments: baseDraw.assignments.map((a) => ({
+                ...a,
+                prompt: primary,
+                lockedPrompt: false,
+              })),
+            };
+          }
+        }
+
+        if (gameType === 'word_clash' && (!keepLocks || !prev.lockedSharedPrompt)) {
+          const prevWords = prev.sharedPrompt?.twoWords ?? [];
+          const picked1 = pickWordWithCategory('all', prevWords, customWords);
+          const picked2 = pickWordWithCategory('all', [...prevWords, picked1.word], customWords);
+          const words = [picked1.word, picked2.word];
+          const entries = [
+            {
+              word: picked1.word,
+              category: picked1.category,
+              categoryLabel: picked1.category ? WORD_CATEGORY_LABELS[picked1.category] : undefined,
+            },
+            {
+              word: picked2.word,
+              category: picked2.category,
+              categoryLabel: picked2.category ? WORD_CATEGORY_LABELS[picked2.category] : undefined,
+            },
+          ];
+          const wordPrompt = createMultiWordPrompt(words, ages, entries);
+          return {
+            ...baseDraw,
+            distributionMode:
+              baseDraw.distributionMode === 'custom_per_artist'
+                ? 'shared_adapted'
+                : baseDraw.distributionMode,
+            sharedPrompt: wordPrompt,
+            sharedPromptChoices: [wordPrompt],
+            lockedSharedPrompt: false,
+            graphicStyle: keepLocks ? prev.graphicStyle ?? null : null,
+            assignments: baseDraw.assignments.map((a) => ({
+              ...a,
+              prompt: wordPrompt,
+              lockedPrompt: false,
+            })),
+          };
+        }
+
+        return {
+          ...baseDraw,
+          graphicStyle: keepLocks ? prev.graphicStyle ?? null : null,
+        };
+      });
       playDrawSound(nextSettings.soundEnabled);
     },
-    [artists, settings]
+    [artists, settings, customWords]
   );
 
   const handleUpdateSettings = (patch: Partial<GeneratorSettings>) => {
@@ -1499,27 +1574,75 @@ export default function App() {
   };
 
   const handleRerollSharedPrompt = () => {
-    const activeAges = artists.filter((a) => a.active).map((a) => a.age);
-    const excludeIds = [
-      ...(draw.sharedPrompt ? [draw.sharedPrompt.id] : []),
-      ...draw.sharedPromptChoices.map((p) => p.id),
-    ];
-    const nextChoices = pickMultiplePromptsForAges(
-      activeAges,
-      settings.mode,
-      settings.allowMashups,
-      settings.choiceCount ?? 3,
-      excludeIds
-    );
-    const nextPrompt = nextChoices[0] ?? pickPromptForAges(activeAges, settings.mode, settings.allowMashups, excludeIds);
+    const activeList = artists.filter((a) => a.active);
+    const workingList = activeList.length > 0 ? activeList : artists.slice(0, 1);
+    const activeAges = workingList.map((a) => a.age);
 
-    setDraw((prev) => ({
-      ...prev,
-      sharedPrompt: nextPrompt,
-      sharedPromptChoices: nextChoices,
-      lockedSharedPrompt: false,
-      assignments: prev.assignments.map((a) => ({ ...a, prompt: nextPrompt })),
-    }));
+    setDraw((prev) => {
+      const excludeIds = [
+        ...(prev.sharedPrompt ? [prev.sharedPrompt.id] : []),
+        ...prev.sharedPromptChoices.map((p) => p.id),
+      ];
+
+      if (settings.gameType === 'comic_3_panels') {
+        const comicChoices = pickComicPromptsForAges(activeAges, 3, excludeIds);
+        if (comicChoices.length > 0) {
+          const primary = comicChoices[0];
+          return {
+            ...prev,
+            sharedPrompt: primary,
+            sharedPromptChoices: comicChoices,
+            lockedSharedPrompt: false,
+            assignments: prev.assignments.map((a) => ({
+              ...a,
+              prompt: primary,
+              lockedPrompt: false,
+            })),
+          };
+        }
+      }
+
+      if (prev.distributionMode === 'custom_per_artist' && !prev.sharedPrompt) {
+        const usedIds = prev.assignments.map((a) => a.prompt.id);
+        return {
+          ...prev,
+          assignments: prev.assignments.map((a) => {
+            const art = artists.find((x) => x.id === a.artistId);
+            const nextPrompt = pickPromptForAges(
+              [art?.age ?? 10],
+              settings.mode,
+              settings.allowMashups,
+              usedIds
+            );
+            usedIds.push(nextPrompt.id);
+            return { ...a, prompt: nextPrompt, lockedPrompt: false };
+          }),
+        };
+      }
+
+      const nextChoices = pickMultiplePromptsForAges(
+        activeAges,
+        settings.mode,
+        settings.allowMashups,
+        settings.choiceCount ?? 3,
+        excludeIds
+      );
+      const nextPrompt =
+        nextChoices[0] ??
+        pickPromptForAges(activeAges, settings.mode, settings.allowMashups, excludeIds);
+
+      return {
+        ...prev,
+        sharedPrompt: nextPrompt,
+        sharedPromptChoices: nextChoices,
+        lockedSharedPrompt: false,
+        assignments: prev.assignments.map((a) => ({
+          ...a,
+          prompt: nextPrompt,
+          lockedPrompt: false,
+        })),
+      };
+    });
     playRerollSound(settings.soundEnabled);
   };
 
@@ -1731,9 +1854,14 @@ export default function App() {
 
     setDraw((prev) => {
       if (prev.distributionMode === 'shared_identical') {
-        const keptLocked = prev.sharedChallenges.filter((c) =>
+        const rawKept = prev.sharedChallenges.filter((c) =>
           prev.lockedSharedChallengeIds.includes(c.id)
         );
+        // If all 3 challenges were locked, unlock them so reroll visibly produces a fresh trio
+        const keptLocked =
+          rawKept.length >= prev.sharedChallenges.length && prev.sharedChallenges.length > 0
+            ? []
+            : rawKept;
         const nextShared = pickChallengeTrioForAge(
           youngest,
           prev.sharedChallenges.map((c) => c.id),
@@ -1768,9 +1896,13 @@ export default function App() {
         assignments: prev.assignments.map((assignment) => {
           const artist = artists.find((a) => a.id === assignment.artistId);
           const age = artist?.age ?? 10;
-          const keptLocked = assignment.challenges.filter((c) =>
+          const rawKept = assignment.challenges.filter((c) =>
             assignment.lockedChallengeIds.includes(c.id)
           );
+          const keptLocked =
+            rawKept.length >= assignment.challenges.length && assignment.challenges.length > 0
+              ? []
+              : rawKept;
           const nextChallenges = pickChallengeTrioForAge(
             age,
             assignment.challenges.map((c) => c.id),
@@ -2033,19 +2165,6 @@ export default function App() {
                 <Cloud className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-label="Google Drive connecté" />
               )}
             </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                triggerNewDraw(artists, settings, true);
-                if (view !== 'generator' && view !== 'contest') {
-                  setView('generator');
-                }
-              }}
-              className="px-3.5 sm:px-4 py-2 min-h-[40px] md:min-h-[38px] text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Nouveau tirage
-            </button>
           </div>
         </div>
       </header>
@@ -2102,7 +2221,7 @@ export default function App() {
             onSelectArtistsGroup={handleSelectArtistsGroup}
             onCreateArtistForSlot={handleCreateArtistForSlot}
             onUpdateArtist={handleUpdateArtist}
-            onNewDraw={() => triggerNewDraw(artists, settings, true)}
+            onNewDraw={() => triggerNewDraw(artists, settings, false)}
             onSelectSharedPrompt={handleSelectSharedPrompt}
             onApplyWordMashupChoices={handleApplyWordMashupChoices}
             onToggleLockSharedPrompt={handleToggleLockSharedPrompt}

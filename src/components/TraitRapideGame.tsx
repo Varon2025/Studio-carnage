@@ -16,6 +16,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Smartphone,
   Sparkles,
   Tablet,
@@ -48,6 +49,7 @@ import {
   playDrawSound,
   playFinishSound,
   playMissedGuessSound,
+  playRerollSound,
   playStopBuzzer,
   playTokenLockSound,
   triggerHapticStop,
@@ -608,6 +610,23 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
       rawDrawings: [],
     }));
     playDrawSound(soundEnabled);
+  };
+
+  const handleLocalRerollWord = () => {
+    const diff: TraitRapideDifficulty = localState.difficulty ?? 'easy';
+    const usedSet = new Set(localState.usedWords);
+    const word = pickRandomTraitWord(diff, usedSet);
+    setMyStrokes([]);
+    setLocalState((prev) => ({
+      ...prev,
+      secretWord: word,
+      usedWords: [...prev.usedWords, word],
+      phase: 'pass_to_drawer',
+      currentDrawerIdx: 0,
+      rawDrawings: [],
+      submissions: [],
+    }));
+    playRerollSound(soundEnabled);
   };
 
   const handleLocalFinishDrawer = () => {
@@ -1829,20 +1848,31 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                     <p className="text-sm text-zinc-600 max-w-md mx-auto">
                       Assurez-vous que {locGuesser?.name} ne regarde pas l’écran. Votre chronomètre de rapidité démarre dès que vous cliquez !
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMyStrokes([]);
-                        setLocalState((prev) => ({
-                          ...prev,
-                          phase: 'drawing',
-                          drawerStartMs: Date.now(),
-                        }));
-                      }}
-                      className="inline-flex items-center justify-center gap-2 px-7 py-4 min-h-[56px] rounded-2xl bg-blue-700 hover:bg-blue-800 text-white font-display font-extrabold text-base cursor-pointer"
-                    >
-                      <span>Je suis {drawer?.name} — Voir le mot & dessiner !</span>
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMyStrokes([]);
+                          setLocalState((prev) => ({
+                            ...prev,
+                            phase: 'drawing',
+                            drawerStartMs: Date.now(),
+                          }));
+                        }}
+                        className="inline-flex items-center justify-center gap-2 px-7 py-4 min-h-[56px] rounded-2xl bg-blue-700 hover:bg-blue-800 text-white font-display font-extrabold text-base cursor-pointer"
+                      >
+                        <span>Je suis {drawer?.name} — Voir le mot & dessiner !</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleLocalRerollWord}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-3 min-h-[46px] rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-bold cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Réinitialiser le tirage</span>
+                      </button>
+                    </div>
                   </>
                 );
               })()}
@@ -1867,8 +1897,21 @@ export const TraitRapideGame: React.FC<TraitRapideGameProps> = ({
                           {localState.secretWord}
                         </h2>
                       </div>
-                      <div className="px-3.5 py-2 rounded-xl bg-zinc-950 text-white font-display font-extrabold text-lg tabular-nums">
-                        {localTimerSec}s
+                      <div className="flex items-center gap-2">
+                        {localState.currentDrawerIdx === 0 && (
+                          <button
+                            type="button"
+                            onClick={handleLocalRerollWord}
+                            title="Tirer un autre mot secret"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-bold cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Autre mot</span>
+                          </button>
+                        )}
+                        <div className="px-3.5 py-2 rounded-xl bg-zinc-950 text-white font-display font-extrabold text-lg tabular-nums">
+                          {localTimerSec}s
+                        </div>
                       </div>
                     </div>
 

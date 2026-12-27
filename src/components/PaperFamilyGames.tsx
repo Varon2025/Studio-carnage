@@ -167,9 +167,21 @@ export const ImposteurDessinGame: React.FC<CommonPaperGameProps> = ({
           Tous les jeux famille
         </button>
 
-        <span className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg">
-          3 à 8 joueurs · 1 feuille commune + feutres
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {stage !== 'setup' && (
+            <button
+              type="button"
+              onClick={startRound}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Réinitialiser le tirage</span>
+            </button>
+          )}
+          <span className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg">
+            3 à 8 joueurs · 1 feuille commune + feutres
+          </span>
+        </div>
       </div>
 
       <section className="bg-white border border-zinc-200 rounded-3xl p-5 sm:p-8 space-y-6">
@@ -632,9 +644,19 @@ export const CadavreExquisGame: React.FC<CommonPaperGameProps> = ({
           Tous les jeux famille
         </button>
 
-        <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-lg">
-          2 à 6 joueurs · 1 feuille A4 pliée en 3 par joueur
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={resetAll}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Réinitialiser le tirage</span>
+          </button>
+          <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-lg">
+            2 à 6 joueurs · 1 feuille A4 pliée en 3 par joueur
+          </span>
+        </div>
       </div>
 
       <section className="bg-white border border-zinc-200 rounded-3xl p-5 sm:p-8 space-y-6">
@@ -889,9 +911,22 @@ export const DessinDicteGame: React.FC<CommonPaperGameProps> = ({
           Tous les jeux famille
         </button>
 
-        <span className="text-xs font-bold text-teal-700 bg-teal-50 border border-teal-200 px-3 py-1.5 rounded-lg">
-          2 à 8 joueurs · Feuille + crayon pour les dessinateurs
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setIsSecretShown(false);
+              pickFreshSubject();
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Réinitialiser le tirage</span>
+          </button>
+          <span className="text-xs font-bold text-teal-700 bg-teal-50 border border-teal-200 px-3 py-1.5 rounded-lg">
+            2 à 8 joueurs · Feuille + crayon pour les dessinateurs
+          </span>
+        </div>
       </div>
 
       <section className="bg-white border border-zinc-200 rounded-3xl p-5 sm:p-8 space-y-6">
@@ -1236,12 +1271,11 @@ export const ChronoEscaladeGame: React.FC<CommonPaperGameProps> = ({
 
           <button
             type="button"
-            disabled={phase === 'running'}
             onClick={rollNewSubject}
-            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-bold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 disabled:opacity-40 rounded-xl cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-bold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-xl cursor-pointer"
           >
-            <Dices className="w-4 h-4 text-amber-600" />
-            Autre sujet
+            <RotateCcw className="w-4 h-4 text-amber-600" />
+            Réinitialiser le tirage
           </button>
         </div>
 

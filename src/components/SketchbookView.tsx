@@ -16,8 +16,9 @@ import {
   Pin,
   RefreshCw,
   Square,
-  X,
+  ZoomIn,
 } from 'lucide-react';
+import { BookZoomSlide, SketchbookZoomModal } from './SketchbookZoomModal';
 import {
   AcceptedMission,
   Artist,
@@ -105,14 +106,99 @@ type BookSpread =
       pageEnd: number;
     };
 
-interface BookLightboxItem {
-  src: string;
-  title: string;
-  subtitle: string;
-  note?: string;
-  externalUrl?: string;
-  isReference?: boolean;
-}
+// Realistic metallic silver twin-wire double-loop spiral along the left edge of the closed cover
+const TwinWireCoverSpiral: React.FC = () => {
+  const ringCount = 13;
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute -left-3.5 sm:-left-4 inset-y-4 w-10 sm:w-12 z-20 flex flex-col justify-between py-1"
+    >
+      {Array.from({ length: ringCount }).map((_, idx) => (
+        <div key={idx} className="relative h-5 flex items-center">
+          {/* Punched hole inside the black board */}
+          <span className="absolute right-1 w-2.5 h-2.5 rounded-full bg-stone-950 shadow-[inset_0_1px_2px_rgba(0,0,0,0.95)] ring-1 ring-white/10" />
+          {/* Double metallic wire loops */}
+          <svg
+            viewBox="0 0 46 20"
+            className="w-full h-5 overflow-visible drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)]"
+          >
+            <defs>
+              <linearGradient id={`cover-wire-${idx}`} x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#f4f4f5" />
+                <stop offset="38%" stopColor="#a1a1aa" />
+                <stop offset="68%" stopColor="#52525b" />
+                <stop offset="100%" stopColor="#d4d4d8" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M 4 7.5 C 4 2.5, 36 2.5, 38 7.5"
+              fill="none"
+              stroke={`url(#cover-wire-${idx})`}
+              strokeWidth="2.3"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 4 13.5 C 4 8.5, 36 8.5, 38 13.5"
+              fill="none"
+              stroke={`url(#cover-wire-${idx})`}
+              strokeWidth="2.3"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+// Realistic metallic silver twin-wire coil down the center gutter of the open double-page spread
+const TwinWireCenterSpine: React.FC = () => {
+  const ringCount = 15;
+  return (
+    <div
+      aria-hidden="true"
+      className="hidden lg:flex pointer-events-none absolute inset-y-5 left-1/2 -translate-x-1/2 w-14 z-20 flex-col justify-between py-1"
+    >
+      {Array.from({ length: ringCount }).map((_, idx) => (
+        <div key={idx} className="relative h-5 flex items-center justify-center">
+          {/* Punched holes on left & right pages */}
+          <span className="absolute left-1 w-2.5 h-2.5 rounded-full bg-stone-800/85 shadow-[inset_0_1px_2px_rgba(0,0,0,0.85)]" />
+          <span className="absolute right-1 w-2.5 h-2.5 rounded-full bg-stone-800/85 shadow-[inset_0_1px_2px_rgba(0,0,0,0.85)]" />
+          {/* Twin metallic loops bridging left and right pages */}
+          <svg
+            viewBox="0 0 56 20"
+            className="w-full h-5 overflow-visible drop-shadow-[0_2px_2px_rgba(24,24,27,0.32)]"
+          >
+            <defs>
+              <linearGradient id={`spine-wire-${idx}`} x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#52525b" />
+                <stop offset="28%" stopColor="#e4e4e7" />
+                <stop offset="50%" stopColor="#ffffff" />
+                <stop offset="76%" stopColor="#a1a1aa" />
+                <stop offset="100%" stopColor="#3f3f46" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M 8 7.5 C 14 2, 42 2, 48 7.5"
+              fill="none"
+              stroke={`url(#spine-wire-${idx})`}
+              strokeWidth="2.3"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 8 13.5 C 14 8, 42 8, 48 13.5"
+              fill="none"
+              stroke={`url(#spine-wire-${idx})`}
+              strokeWidth="2.3"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 function formatShortDateFr(iso: string): string {
   try {
@@ -285,7 +371,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   const [turnDirection, setTurnDirection] = useState<'next' | 'prev' | null>(null);
   const [turnAnimNonce, setTurnAnimNonce] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [lightboxItem, setLightboxItem] = useState<BookLightboxItem | null>(null);
+  const [zoomSlideIndex, setZoomSlideIndex] = useState<number | null>(null);
 
   // Google Drive drawings & /réf images state
   const [driveFiles, setDriveFiles] = useState<DriveDrawingFile[]>([]);
@@ -723,16 +809,14 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
+      if (zoomSlideIndex !== null) return;
+
       if (e.key === 'Escape') {
-        if (lightboxItem) {
-          setLightboxItem(null);
-        } else if (isFullscreen) {
+        if (isFullscreen) {
           setIsFullscreen(false);
         }
         return;
       }
-
-      if (lightboxItem) return;
 
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault();
@@ -752,7 +836,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNextSpread, handlePrevSpread, goToSpread, spreads.length, isFullscreen, lightboxItem]);
+  }, [handleNextSpread, handlePrevSpread, goToSpread, spreads.length, isFullscreen, zoomSlideIndex]);
 
   // Touch swipe handlers
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -790,51 +874,82 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         ? 'Sélection Dessins libres'
         : 'Atelier Carnage & Dessins libres';
 
-  const openEntryLightbox = (entry: BookEntry) => {
-    if (!entry.src) return;
-    setLightboxItem({
-      src: entry.src,
-      title: entry.title,
-      subtitle: `${entry.artistName} · ${formatShortDateFr(entry.dateIso)} · ${entry.originLabel}`,
-      note: entry.note,
-      externalUrl: entry.driveWebViewLink,
-    });
+  // Flat image-by-image slide list (every drawing followed by its references) for the Zoom Modal
+  const zoomSlides = useMemo<BookZoomSlide[]>(() => {
+    const slides: BookZoomSlide[] = [];
+    for (const entry of filteredEntries) {
+      if (entry.src) {
+        slides.push({
+          id: `slide-entry-${entry.id}`,
+          src: entry.src,
+          title: entry.title,
+          subtitle: `${entry.artistName} · ${formatShortDateFr(entry.dateIso)} · ${entry.originLabel}`,
+          note: entry.note,
+          challenges: entry.challenges,
+          externalUrl: entry.driveWebViewLink,
+        });
+      }
+      for (const ref of entry.references) {
+        if (!ref.src && !ref.externalUrl) continue;
+        slides.push({
+          id: `slide-ref-${entry.id}-${ref.id}`,
+          src: ref.src,
+          title: ref.label || 'Image de référence',
+          subtitle: `Référence pour « ${entry.title} »`,
+          externalUrl: ref.externalUrl,
+          isReference: true,
+        });
+      }
+    }
+    return slides;
+  }, [filteredEntries]);
+
+  const openEntryZoom = (entry: BookEntry) => {
+    const idx = zoomSlides.findIndex((s) => s.id === `slide-entry-${entry.id}`);
+    if (idx >= 0) {
+      setZoomSlideIndex(idx);
+    } else if (zoomSlides.length > 0) {
+      setZoomSlideIndex(0);
+    }
   };
 
-  const openRefLightbox = (ref: BookRefItem, parentTitle: string) => {
-    if (!ref.src && !ref.externalUrl) return;
-    setLightboxItem({
-      src: ref.src,
-      title: ref.label || 'Image de référence',
-      subtitle: `Référence pour « ${parentTitle} »`,
-      externalUrl: ref.externalUrl,
-      isReference: true,
-    });
+  const openRefZoom = (ref: BookRefItem, entryId: string) => {
+    const idx = zoomSlides.findIndex((s) => s.id === `slide-ref-${entryId}-${ref.id}`);
+    if (idx >= 0) {
+      setZoomSlideIndex(idx);
+    }
   };
 
   // Renders a pinned studio reference card around a drawing
-  const renderReferencePin = (ref: BookRefItem, idx: number, parentTitle: string) => {
+  const renderReferencePin = (ref: BookRefItem, idx: number, entryId: string) => {
     const rotation = TAPE_ROTATIONS[idx % TAPE_ROTATIONS.length];
     return (
       <button
         key={ref.id}
         type="button"
-        onClick={() => openRefLightbox(ref, parentTitle)}
-        className={`group relative bg-white p-1.5 sm:p-2 rounded-lg border border-stone-200/90 shadow-sm hover:shadow-md hover:scale-[1.03] hover:z-20 transition-all text-left cursor-pointer ${rotation}`}
+        onClick={() => openRefZoom(ref, entryId)}
+        className={`group relative bg-white p-1.5 sm:p-2 rounded-lg border border-stone-200/95 shadow-[0_3px_10px_rgba(24,24,27,0.09)] hover:shadow-[0_10px_22px_rgba(24,24,27,0.16)] hover:scale-[1.03] hover:z-20 transition-all text-left cursor-pointer ${rotation}`}
       >
-        {/* Subtle masking tape accent at top center */}
+        {/* Subtle translucent masking tape accent at top center */}
         <span
           aria-hidden="true"
-          className="absolute -top-2 left-1/2 -translate-x-1/2 w-10 h-3 bg-amber-100/85 border border-amber-200/60 rounded-[2px] pointer-events-none"
+          className="absolute -top-2 left-1/2 -translate-x-1/2 w-10 h-3 bg-amber-100/85 border border-amber-200/70 rounded-[2px] pointer-events-none"
         />
-        <div className="aspect-[4/3] w-full overflow-hidden rounded bg-stone-100 flex items-center justify-center">
+        <div className="relative aspect-[4/3] w-full overflow-hidden rounded bg-stone-100 flex items-center justify-center">
           {ref.src ? (
-            <img
-              src={ref.src}
-              alt={ref.label}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
+            <>
+              <img
+                src={ref.src}
+                alt={ref.label}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+              <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute inset-0 bg-black/25 flex items-center justify-center">
+                <span className="w-8 h-8 rounded-full bg-white/95 text-stone-900 flex items-center justify-center shadow-md">
+                  <ZoomIn className="w-4 h-4" />
+                </span>
+              </span>
+            </>
           ) : (
             <div className="p-2 text-center space-y-1">
               <Pin className="w-4 h-4 text-stone-400 mx-auto" />
@@ -856,7 +971,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     );
   };
 
-  // Renders a single drawing plate inside a gallery spread (multi-drawing or solo page)
+  // Renders a single drawing plate mounted on cold-pressed paper with crisp photo-corners & zoom affordance
   const renderDrawingPlate = (entry: BookEntry, compact: boolean) => {
     const swatch = entry.artistColor ? ARTIST_COLOR_STYLES[entry.artistColor].swatch : 'bg-zinc-800';
     return (
@@ -866,18 +981,42 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       >
         <button
           type="button"
-          onClick={() => openEntryLightbox(entry)}
-          className={`group relative w-full bg-white rounded-xl border border-stone-200/90 shadow-xs hover:shadow-md transition-all overflow-hidden flex items-center justify-center p-2 sm:p-3 cursor-pointer ${
+          onClick={() => openEntryZoom(entry)}
+          className={`group relative w-full bg-white rounded-md border border-stone-300/80 shadow-[0_6px_18px_rgba(24,24,27,0.08)] hover:shadow-[0_12px_26px_rgba(24,24,27,0.14)] transition-all overflow-hidden flex items-center justify-center p-2.5 sm:p-3.5 cursor-pointer ${
             compact ? 'aspect-[4/3] max-h-[255px]' : 'aspect-[4/3] max-h-[470px]'
           }`}
         >
+          {/* Subtle charcoal studio photo-corners */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1.5 left-1.5 w-3 h-3 border-t-2 border-l-2 border-stone-400/70"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1.5 right-1.5 w-3 h-3 border-t-2 border-r-2 border-stone-400/70"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1.5 left-1.5 w-3 h-3 border-b-2 border-l-2 border-stone-400/70"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1.5 right-1.5 w-3 h-3 border-b-2 border-r-2 border-stone-400/70"
+          />
+
           {entry.src ? (
-            <img
-              src={entry.src}
-              alt={entry.title}
-              referrerPolicy="no-referrer"
-              className="max-w-full max-h-full object-contain rounded transition-transform duration-300 group-hover:scale-[1.02]"
-            />
+            <>
+              <img
+                src={entry.src}
+                alt={entry.title}
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-full object-contain rounded-[2px] transition-transform duration-300 group-hover:scale-[1.02]"
+              />
+              <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950/85 text-white text-[11px] font-semibold shadow-md">
+                <ZoomIn className="w-3.5 h-3.5" />
+                <span>Zoomer</span>
+              </span>
+            </>
           ) : (
             <div className="flex flex-col items-center justify-center gap-2 text-stone-400 py-8">
               <Loader2 className="w-5 h-5 animate-spin" />
@@ -979,107 +1118,175 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       );
     }
 
-    // COVER SPREAD (Page 0)
+    // COVER SPREAD (Page 0) — Authentic Matte Charcoal Landscape Spiral Hardcover Sketchbook
     if (currentSpread.kind === 'cover') {
       const previewArtworks = filteredEntries.slice(0, 3);
       return (
         <div
           key={`spread-cover-${turnAnimNonce}`}
-          className={`relative mx-auto max-w-3xl ${
-            turnDirection === 'prev' ? 'animate-book-prev' : turnDirection === 'next' ? 'animate-book-next' : ''
+          className={`relative mx-auto w-full max-w-4xl px-4 sm:px-8 py-4 sm:py-6 rounded-3xl sketchbook-desk border border-stone-300/70 ${
+            turnDirection === 'prev'
+              ? 'animate-book-prev'
+              : turnDirection === 'next'
+                ? 'animate-book-next'
+                : ''
           }`}
         >
-          <div
-            onClick={handleNextSpread}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleNextSpread();
-              }
-            }}
-            aria-label="Ouvrir le book et tourner la première page"
-            className="group relative rounded-r-3xl rounded-l-lg overflow-hidden border-2 border-stone-800 bg-stone-900 text-stone-50 shadow-2xl cursor-pointer transition-transform duration-200 hover:translate-y-[-2px]"
-          >
-            {/* Book cloth spine strip on the left */}
+          <div className="relative pl-3 sm:pl-4">
+            {/* Realistic Metallic Silver Double-Loop Twin-Wire Spiral Binding */}
+            <TwinWireCoverSpiral />
+
             <div
-              aria-hidden="true"
-              className="absolute inset-y-0 left-0 w-7 sm:w-10 bg-stone-950 border-r border-stone-700/80 flex flex-col justify-between py-6 items-center"
+              onClick={handleNextSpread}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleNextSpread();
+                }
+              }}
+              aria-label="Ouvrir le carnet à spirale et tourner la première page"
+              className="group relative sketchbook-cover-matte rounded-r-xl rounded-l-sm border border-stone-700/80 text-stone-50 shadow-[0_26px_55px_-14px_rgba(24,24,27,0.52),0_4px_12px_rgba(0,0,0,0.28)] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 overflow-hidden"
             >
-              <span className="w-1 h-12 rounded-full bg-amber-400/50" />
-              <span className="w-1 h-12 rounded-full bg-amber-400/50" />
-            </div>
+              {/* Crisp stacked drawing-paper block edge peeking on the right */}
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-2.5 right-0 w-2.5 sketchbook-page-stack-right border-l border-stone-400/50 shadow-inner"
+              />
 
-            {/* Subtle paper stack edge on the right */}
-            <div
-              aria-hidden="true"
-              className="absolute inset-y-3 right-0 w-2 bg-gradient-to-l from-stone-200 via-stone-100 to-stone-300 opacity-85"
-            />
-
-            <div className="pl-12 sm:pl-16 pr-8 sm:pr-12 py-8 sm:py-12 space-y-8">
-              <div className="space-y-2 border-b border-stone-700/80 pb-6">
-                <p className="text-xs font-medium text-amber-300 tracking-wide">
-                  Cahier de dessin · {filterSubtitle}
-                </p>
-                <h2 className="font-display font-extrabold text-3xl sm:text-5xl tracking-tight text-white">
-                  {bookHeadline}
-                </h2>
-                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-stone-300 pt-1 tabular-nums">
-                  <span>
-                    {filteredEntries.length} dessin{filteredEntries.length > 1 ? 's' : ''}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {spreads.length - 1} double{spreads.length - 1 > 1 ? 's' : ''} page
-                    {spreads.length - 1 > 1 ? 's' : ''}
-                  </span>
-                  {filteredEntries.filter((e) => e.references.length > 0).length > 0 && (
-                    <>
+              {/* Subtle embossed blind-deboss frame border on the charcoal hardcover */}
+              <div className="relative pl-10 sm:pl-14 pr-7 sm:pr-10 py-8 sm:py-11 flex flex-col justify-between gap-8 min-h-[430px] sm:min-h-[490px]">
+                {/* Top Left: Title & Quiet Editorial Metadata */}
+                <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+                  <div className="space-y-2.5 max-w-md">
+                    <p className="text-xs font-medium text-stone-400 tracking-wide">
+                      Carnet à spirale · {filterSubtitle}
+                    </p>
+                    <h2 className="font-display font-extrabold text-3xl sm:text-5xl tracking-tight text-stone-50 leading-[1.06]">
+                      {bookHeadline}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-stone-300/90 pt-1 tabular-nums">
+                      <span>
+                        {filteredEntries.length} dessin{filteredEntries.length > 1 ? 's' : ''}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {filteredEntries.filter((e) => e.references.length > 0).length} avec modèles
-                        autour
+                        {spreads.length - 1} double{spreads.length - 1 > 1 ? 's' : ''} page
+                        {spreads.length - 1 > 1 ? 's' : ''}
                       </span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Cover inset framed previews */}
-              <div className="grid grid-cols-3 gap-3 sm:gap-4">
-                {previewArtworks.map((art, idx) => (
-                  <div
-                    key={art.id}
-                    className={`bg-stone-100 rounded-xl p-1.5 sm:p-2 border border-stone-700/60 shadow-md ${
-                      idx === 0 ? '-rotate-1' : idx === 2 ? 'rotate-1' : ''
-                    }`}
-                  >
-                    <div className="aspect-[4/3] w-full overflow-hidden rounded bg-white flex items-center justify-center">
-                      {art.src ? (
-                        <img
-                          src={art.src}
-                          alt={art.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <Loader2 className="w-4 h-4 text-stone-400 animate-spin" />
+                      {filteredEntries.filter((e) => e.references.length > 0).length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {filteredEntries.filter((e) => e.references.length > 0).length} avec
+                            références
+                          </span>
+                        </>
                       )}
                     </div>
                   </div>
-                ))}
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-                <span className="text-xs text-stone-400">
-                  Cliquez sur la couverture ou utilisez ← / → pour feuilleter
-                </span>
-                <span className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-amber-400 group-hover:bg-amber-300 text-stone-950 text-sm font-extrabold transition-colors">
-                  <BookOpen className="w-4 h-4" />
-                  <span>Ouvrir le cahier</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-                </span>
+                  {/* Mounted Atelier Paper Previews pinned onto the dark hardcover */}
+                  <div className="grid grid-cols-3 gap-2.5 sm:gap-3 w-full md:w-auto md:min-w-[300px] lg:min-w-[340px]">
+                    {previewArtworks.map((art, idx) => (
+                      <div
+                        key={art.id}
+                        className={`bg-[#faf8f2] rounded-sm p-1.5 shadow-[0_6px_14px_rgba(0,0,0,0.4)] transition-transform duration-300 group-hover:scale-[1.03] ${
+                          idx === 0 ? '-rotate-2' : idx === 2 ? 'rotate-2' : 'rotate-0'
+                        }`}
+                      >
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-white flex items-center justify-center">
+                          {art.src ? (
+                            <img
+                              src={art.src}
+                              alt={art.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Loader2 className="w-4 h-4 text-stone-400 animate-spin" />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Bottom Row: Open CTA on left + Iconic French Fine-Art Sketchbook Sticker Label on Bottom-Right */}
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 pt-2">
+                  <div className="space-y-3">
+                    <span className="inline-flex items-center gap-2.5 px-5 py-3 min-h-[46px] rounded-xl bg-[#c9df63] group-hover:bg-[#d7ea7c] text-stone-950 text-sm font-extrabold shadow-lg transition-colors">
+                      <BookOpen className="w-4 h-4" />
+                      <span>Ouvrir le carnet</span>
+                      <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                    <p className="text-[11px] text-stone-400">
+                      Cliquez sur la couverture ou utilisez ← / → pour feuilleter · Clic sur un
+                      dessin pour zoomer
+                    </p>
+                  </div>
+
+                  {/* Iconic French Fine-Art Studio Sticker Label (Monali / Canson inspired) */}
+                  <div className="relative w-full sm:w-[215px] rounded-lg bg-[#f9f8f3] text-stone-900 shadow-[0_10px_24px_rgba(0,0,0,0.42)] overflow-hidden border border-stone-300/80 shrink-0">
+                    {/* Decorative soft olive-lime studio brushstroke ribbon */}
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 220 90"
+                      className="pointer-events-none absolute bottom-0 inset-x-0 w-full h-24 opacity-85"
+                      preserveAspectRatio="none"
+                    >
+                      <path
+                        d="M0 32 Q 65 8, 125 36 T 220 26 L 220 52 Q 155 68, 95 44 T 0 58 Z"
+                        fill="#c6df67"
+                      />
+                      <path
+                        d="M0 64 Q 75 44, 145 68 T 220 58 L 220 90 L 0 90 Z"
+                        fill="#d8eb8f"
+                        opacity="0.7"
+                      />
+                    </svg>
+
+                    <div className="relative z-10 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-block px-2 py-0.5 bg-[#232325] text-[#d7ea7c] font-display font-extrabold text-[11px] tracking-tight rounded-xs">
+                          Atelier Carnage
+                        </span>
+                        <span className="font-mono text-[10px] font-bold text-stone-500 tabular-nums">
+                          140g/m²
+                        </span>
+                      </div>
+
+                      <div className="space-y-0.5">
+                        <p className="font-display font-extrabold text-xs tracking-wide text-stone-900 uppercase">
+                          Carnet à dessin
+                        </p>
+                        <p className="text-[10px] font-medium text-stone-600 leading-snug">
+                          Dessin · Croquis · Art graphique
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 pt-1 text-center font-mono text-[10px] tabular-nums">
+                        <div className="bg-white/90 border border-stone-300/80 rounded px-1 py-1">
+                          <span className="block font-bold text-stone-900">
+                            {filteredEntries.length}
+                          </span>
+                          <span className="text-[9px] text-stone-500">œuvres</span>
+                        </div>
+                        <div className="bg-white/90 border border-stone-300/80 rounded px-1 py-1">
+                          <span className="block font-bold text-stone-900">
+                            {(spreads.length - 1) * 2}
+                          </span>
+                          <span className="text-[9px] text-stone-500">pages</span>
+                        </div>
+                        <div className="bg-white/90 border border-stone-300/80 rounded px-1 py-1">
+                          <span className="block font-bold text-stone-900">Grain</span>
+                          <span className="text-[9px] text-stone-500">140g</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1087,259 +1294,294 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       );
     }
 
-    // OPEN DOUBLE-PAGE BOOK FRAME
+    // OPEN DOUBLE-PAGE SPIRAL BOOK SPREAD
     return (
       <div className="book-perspective relative mx-auto w-full max-w-6xl">
-        {/* Outer hardcover binding backing */}
+        {/* Matte Charcoal Hardcover Backing Board */}
         <div
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
-          className="relative rounded-2xl sm:rounded-3xl bg-stone-800 p-2 sm:p-3 shadow-2xl"
+          className="relative rounded-2xl sm:rounded-[22px] sketchbook-cover-matte p-2 sm:p-3.5 shadow-[0_28px_60px_-16px_rgba(24,24,27,0.48)] border border-stone-700/80"
         >
-          {/* Open paper spread */}
-          <div
-            key={`${currentSpread.id}-${turnAnimNonce}`}
-            className={`relative sketchbook-paper rounded-xl sm:rounded-2xl border border-stone-300/90 overflow-hidden min-h-[520px] sm:min-h-[600px] flex flex-col justify-between ${
-              turnDirection === 'next'
-                ? 'animate-book-next'
-                : turnDirection === 'prev'
-                  ? 'animate-book-prev'
-                  : ''
-            }`}
-          >
-            {/* Animated translucent turning leaf overlay */}
-            {turnDirection && (
-              <div
-                key={`leaf-${turnAnimNonce}`}
-                aria-hidden="true"
-                className={`hidden lg:block pointer-events-none absolute inset-y-0 z-30 w-1/2 bg-gradient-to-r from-[#f8f4ea] via-[#fcfaf5] to-[#ede5d5] shadow-xl ${
-                  turnDirection === 'next'
-                    ? 'right-0 book-leaf-next border-l border-stone-300/60'
-                    : 'left-0 book-leaf-prev border-r border-stone-300/60'
-                }`}
-              />
-            )}
-
-            {/* Central realistic spine shadow on desktop double-page spread */}
+          {/* Stacked page-block thickness peeking on left & right sides */}
+          <div className="relative flex items-stretch">
             <div
               aria-hidden="true"
-              className="hidden lg:block pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-12 sketchbook-spine-shadow z-10"
+              className="hidden sm:block w-2.5 my-1.5 rounded-l-sm sketchbook-page-stack-left border-y border-l border-stone-400/70 shrink-0"
             />
 
-            {/* SPREAD CONTENT */}
-            <div className="relative z-10 flex-1 p-5 sm:p-8 lg:p-10">
-              {currentSpread.kind === 'feature_with_refs' ? (
-                /* FEATURE SPREAD: Drawing centered/prominent with its reference images arranged AROUND it */
-                (() => {
-                  const { entry } = currentSpread;
-                  const refs = entry.references;
-                  // Distribute references cleanly around the central drawing
-                  const leftRefs = refs.filter((_, idx) => idx % 2 === 0).slice(0, 3);
-                  const rightRefs = refs.filter((_, idx) => idx % 2 === 1).slice(0, 3);
-                  const overflowBottomRefs = refs.slice(6);
-                  const swatch = entry.artistColor
-                    ? ARTIST_COLOR_STYLES[entry.artistColor].swatch
-                    : 'bg-zinc-800';
+            {/* Open 140g/m² Cold-Pressed Drawing Paper Spread */}
+            <div
+              key={`${currentSpread.id}-${turnAnimNonce}`}
+              className={`relative flex-1 sketchbook-paper rounded-lg sm:rounded-md border border-stone-300/90 overflow-hidden min-h-[530px] sm:min-h-[620px] flex flex-col justify-between shadow-inner ${
+                turnDirection === 'next'
+                  ? 'animate-book-next'
+                  : turnDirection === 'prev'
+                    ? 'animate-book-prev'
+                    : ''
+              }`}
+            >
+              {/* Animated translucent turning leaf overlay */}
+              {turnDirection && (
+                <div
+                  key={`leaf-${turnAnimNonce}`}
+                  aria-hidden="true"
+                  className={`hidden lg:block pointer-events-none absolute inset-y-0 z-30 w-1/2 bg-gradient-to-r from-[#f8f4ea] via-[#fcfaf5] to-[#ede5d5] shadow-xl ${
+                    turnDirection === 'next'
+                      ? 'right-0 book-leaf-next border-l border-stone-300/60'
+                      : 'left-0 book-leaf-prev border-r border-stone-300/60'
+                  }`}
+                />
+              )}
 
-                  return (
-                    <div className="space-y-6 h-full flex flex-col justify-center">
-                      {/* Spread top editorial line */}
-                      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200/80 pb-3">
-                        <div className="space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-stone-800">
-                              <span className={`w-2 h-2 rounded-xs ${swatch}`} aria-hidden="true" />
-                              {entry.artistName}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span
-                              className={
-                                entry.category === 'carnage'
-                                  ? 'text-blue-700 font-semibold'
-                                  : 'text-emerald-700 font-semibold'
-                              }
-                            >
-                              {entry.originLabel}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{formatShortDateFr(entry.dateIso)}</span>
+              {/* Central realistic crease shadow + Metallic Silver Twin-Wire Spiral Spine */}
+              <div
+                aria-hidden="true"
+                className="hidden lg:block pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-16 sketchbook-spine-shadow z-10"
+              />
+              <TwinWireCenterSpine />
+
+              {/* SPREAD CONTENT */}
+              <div className="relative z-10 flex-1 p-5 sm:p-8 lg:px-12 lg:py-9">
+                {currentSpread.kind === 'feature_with_refs' ? (
+                  /* FEATURE SPREAD: Drawing prominent with its reference images arranged AROUND it */
+                  (() => {
+                    const { entry } = currentSpread;
+                    const refs = entry.references;
+                    const leftRefs = refs.filter((_, idx) => idx % 2 === 0).slice(0, 3);
+                    const rightRefs = refs.filter((_, idx) => idx % 2 === 1).slice(0, 3);
+                    const overflowBottomRefs = refs.slice(6);
+                    const swatch = entry.artistColor
+                      ? ARTIST_COLOR_STYLES[entry.artistColor].swatch
+                      : 'bg-zinc-800';
+
+                    return (
+                      <div className="space-y-6 h-full flex flex-col justify-center">
+                        {/* Spread top editorial line */}
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200/80 pb-3">
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-stone-800">
+                                <span
+                                  className={`w-2 h-2 rounded-xs ${swatch}`}
+                                  aria-hidden="true"
+                                />
+                                {entry.artistName}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  entry.category === 'carnage'
+                                    ? 'text-blue-700 font-semibold'
+                                    : 'text-emerald-700 font-semibold'
+                                }
+                              >
+                                {entry.originLabel}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">
+                                {formatShortDateFr(entry.dateIso)}
+                              </span>
+                            </div>
+                            <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-stone-950">
+                              {entry.title}
+                            </h2>
                           </div>
-                          <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-stone-950">
-                            {entry.title}
-                          </h2>
-                        </div>
-                        <span className="text-xs font-medium text-stone-500 tabular-nums">
-                          {refs.length} référence{refs.length > 1 ? 's' : ''} autour du dessin
-                        </span>
-                      </div>
-
-                      {/* Surround layout: Left Refs — Hero Finished Drawing — Right Refs */}
-                      <div
-                        className={`grid grid-cols-1 gap-5 items-center ${
-                          rightRefs.length > 0
-                            ? 'lg:grid-cols-12'
-                            : 'lg:grid-cols-12'
-                        }`}
-                      >
-                        {/* Left reference column */}
-                        <div
-                          className={`${
-                            rightRefs.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4'
-                          } grid grid-cols-2 lg:grid-cols-1 gap-4 order-2 lg:order-1`}
-                        >
-                          {leftRefs.map((ref, idx) =>
-                            renderReferencePin(ref, idx * 2, entry.title)
-                          )}
+                          <span className="text-xs font-medium text-stone-500 tabular-nums">
+                            {refs.length} référence{refs.length > 1 ? 's' : ''} autour du dessin
+                          </span>
                         </div>
 
-                        {/* Central Hero Drawing */}
-                        <div
-                          className={`${
-                            rightRefs.length > 0 ? 'lg:col-span-6' : 'lg:col-span-8'
-                          } order-1 lg:order-2 flex flex-col items-center gap-3`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => openEntryLightbox(entry)}
-                            className="group relative w-full bg-white rounded-2xl border-2 border-stone-200/90 shadow-md hover:shadow-xl transition-all p-3 sm:p-4 flex items-center justify-center min-h-[280px] sm:min-h-[380px] max-h-[500px] cursor-pointer"
+                        {/* Surround layout: Left Refs — Hero Finished Drawing — Right Refs */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center">
+                          {/* Left reference column */}
+                          <div
+                            className={`${
+                              rightRefs.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4'
+                            } grid grid-cols-2 lg:grid-cols-1 gap-4 order-2 lg:order-1`}
                           >
-                            {entry.src ? (
-                              <img
-                                src={entry.src}
-                                alt={entry.title}
-                                referrerPolicy="no-referrer"
-                                className="max-w-full max-h-[460px] object-contain rounded-lg transition-transform duration-300 group-hover:scale-[1.015]"
+                            {leftRefs.map((ref, idx) =>
+                              renderReferencePin(ref, idx * 2, entry.id)
+                            )}
+                          </div>
+
+                          {/* Central Hero Drawing */}
+                          <div
+                            className={`${
+                              rightRefs.length > 0 ? 'lg:col-span-6' : 'lg:col-span-8'
+                            } order-1 lg:order-2 flex flex-col items-center gap-3`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openEntryZoom(entry)}
+                              className="group relative w-full bg-white rounded-md border border-stone-300/90 shadow-[0_10px_28px_rgba(24,24,27,0.12)] hover:shadow-[0_16px_36px_rgba(24,24,27,0.18)] transition-all p-3 sm:p-4 flex items-center justify-center min-h-[280px] sm:min-h-[390px] max-h-[510px] cursor-pointer"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 border-stone-400/75"
                               />
-                            ) : (
-                              <div className="flex flex-col items-center gap-2 text-stone-400">
-                                <Loader2 className="w-6 h-6 animate-spin" />
-                                <span className="text-xs">Chargement du dessin…</span>
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 border-stone-400/75"
+                              />
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 border-stone-400/75"
+                              />
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 border-stone-400/75"
+                              />
+
+                              {entry.src ? (
+                                <>
+                                  <img
+                                    src={entry.src}
+                                    alt={entry.title}
+                                    referrerPolicy="no-referrer"
+                                    className="max-w-full max-h-[460px] object-contain rounded-[2px] transition-transform duration-300 group-hover:scale-[1.015]"
+                                  />
+                                  <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/85 text-white text-xs font-semibold shadow-md">
+                                    <ZoomIn className="w-3.5 h-3.5" />
+                                    <span>Zoomer</span>
+                                  </span>
+                                </>
+                              ) : (
+                                <div className="flex flex-col items-center gap-2 text-stone-400">
+                                  <Loader2 className="w-6 h-6 animate-spin" />
+                                  <span className="text-xs">Chargement du dessin…</span>
+                                </div>
+                              )}
+                            </button>
+
+                            {(entry.note || (entry.challenges && entry.challenges.length > 0)) && (
+                              <div className="text-center space-y-1 max-w-lg">
+                                {entry.challenges && entry.challenges.length > 0 && (
+                                  <p className="text-xs text-stone-600">
+                                    Défis : {entry.challenges.join(' · ')}
+                                  </p>
+                                )}
+                                {entry.note && (
+                                  <p className="text-xs text-stone-500 italic">« {entry.note} »</p>
+                                )}
                               </div>
                             )}
-                          </button>
+                          </div>
 
-                          {(entry.note || (entry.challenges && entry.challenges.length > 0)) && (
-                            <div className="text-center space-y-1 max-w-lg">
-                              {entry.challenges && entry.challenges.length > 0 && (
-                                <p className="text-xs text-stone-600">
-                                  Défis : {entry.challenges.join(' · ')}
-                                </p>
-                              )}
-                              {entry.note && (
-                                <p className="text-xs text-stone-500 italic">« {entry.note} »</p>
+                          {/* Right reference column (when >= 2 refs) */}
+                          {rightRefs.length > 0 && (
+                            <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-4 order-3">
+                              {rightRefs.map((ref, idx) =>
+                                renderReferencePin(ref, idx * 2 + 1, entry.id)
                               )}
                             </div>
                           )}
                         </div>
 
-                        {/* Right reference column (when ≥ 2 refs) */}
-                        {rightRefs.length > 0 && (
-                          <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-4 order-3">
-                            {rightRefs.map((ref, idx) =>
-                              renderReferencePin(ref, idx * 2 + 1, entry.title)
+                        {/* Additional references neatly along the bottom edge if more than 6 */}
+                        {overflowBottomRefs.length > 0 && (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 border-t border-stone-200/70">
+                            {overflowBottomRefs.map((ref, idx) =>
+                              renderReferencePin(ref, idx + 6, entry.id)
                             )}
                           </div>
                         )}
                       </div>
+                    );
+                  })()
+                ) : (
+                  /* GALLERY DOUBLE-PAGE SPREAD: Generous center gutter for the twin-wire spiral spine */
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-20 h-full items-stretch">
+                    {/* Left Page */}
+                    <div
+                      className={`flex flex-col justify-center ${
+                        currentSpread.leftEntries.length > 1 ? 'gap-6' : ''
+                      }`}
+                    >
+                      {currentSpread.leftEntries.map((entry) =>
+                        renderDrawingPlate(entry, currentSpread.leftEntries.length > 1)
+                      )}
+                    </div>
 
-                      {/* Additional references neatly along the bottom edge if more than 6 */}
-                      {overflowBottomRefs.length > 0 && (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 border-t border-stone-200/70">
-                          {overflowBottomRefs.map((ref, idx) =>
-                            renderReferencePin(ref, idx + 6, entry.title)
-                          )}
+                    {/* Right Page */}
+                    <div
+                      className={`flex flex-col justify-center border-t border-stone-200/80 pt-7 lg:border-t-0 lg:pt-0 ${
+                        currentSpread.rightEntries.length > 1 ? 'gap-6' : ''
+                      }`}
+                    >
+                      {currentSpread.rightEntries.length > 0 ? (
+                        currentSpread.rightEntries.map((entry) =>
+                          renderDrawingPlate(entry, currentSpread.rightEntries.length > 1)
+                        )
+                      ) : (
+                        /* Quiet sketchbook end-page colophon when odd number of drawings */
+                        <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-4 border border-dashed border-stone-300/80 rounded-xl bg-stone-50/40">
+                          <BookOpen className="w-7 h-7 text-stone-400" />
+                          <div className="space-y-1 max-w-xs">
+                            <p className="font-display font-bold text-lg text-stone-800">
+                              Page prête pour le prochain dessin
+                            </p>
+                            <p className="text-xs text-stone-500 leading-relaxed">
+                              Ajoutez un nouveau dessin libre ou relevez un défi Atelier Carnage pour
+                              remplir la suite du carnet.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={onQuickSaveDrawing}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              <ImagePlus className="w-3.5 h-3.5" />
+                              <span>Ajouter un dessin</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={onGoToGenerator}
+                              className="px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-200/80 hover:bg-stone-200 text-stone-800 text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              Choisir un dessin
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
-                  );
-                })()
-              ) : (
-                /* GALLERY DOUBLE-PAGE SPREAD: Multiple solo drawings harmoniously composed */
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-14 h-full items-stretch">
-                  {/* Left Page */}
-                  <div
-                    className={`flex flex-col justify-center ${
-                      currentSpread.leftEntries.length > 1 ? 'gap-6' : ''
-                    }`}
-                  >
-                    {currentSpread.leftEntries.map((entry) =>
-                      renderDrawingPlate(entry, currentSpread.leftEntries.length > 1)
-                    )}
                   </div>
+                )}
+              </div>
 
-                  {/* Right Page */}
-                  <div
-                    className={`flex flex-col justify-center border-t border-stone-200/80 pt-7 lg:border-t-0 lg:pt-0 ${
-                      currentSpread.rightEntries.length > 1 ? 'gap-6' : ''
-                    }`}
-                  >
-                    {currentSpread.rightEntries.length > 0 ? (
-                      currentSpread.rightEntries.map((entry) =>
-                        renderDrawingPlate(entry, currentSpread.rightEntries.length > 1)
-                      )
-                    ) : (
-                      /* Quiet sketchbook end-page colophon when odd number of drawings */
-                      <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-4 border border-dashed border-stone-300/80 rounded-2xl bg-stone-50/50">
-                        <BookOpen className="w-7 h-7 text-stone-400" />
-                        <div className="space-y-1 max-w-xs">
-                          <p className="font-display font-bold text-lg text-stone-800">
-                            Page prête pour le prochain dessin
-                          </p>
-                          <p className="text-xs text-stone-500 leading-relaxed">
-                            Ajoutez un nouveau dessin libre ou relevez un défi Atelier Carnage pour
-                            remplir la suite du cahier.
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={onQuickSaveDrawing}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors cursor-pointer"
-                          >
-                            <ImagePlus className="w-3.5 h-3.5" />
-                            <span>Ajouter un dessin</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={onGoToGenerator}
-                            className="px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-200/80 hover:bg-stone-200 text-stone-800 text-xs font-semibold transition-colors cursor-pointer"
-                          >
-                            Choisir un dessin
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+              {/* Bottom Paper Folio Strip with Page Numbers */}
+              <div className="relative z-10 px-5 sm:px-10 py-3 border-t border-stone-200/75 flex items-center justify-between text-[11px] font-mono text-stone-500 tabular-nums">
+                <button
+                  type="button"
+                  onClick={handlePrevSpread}
+                  disabled={!canGoPrev}
+                  className="inline-flex items-center gap-1.5 py-1 pr-2 hover:text-stone-950 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>p. {String(currentSpread.pageStart).padStart(2, '0')}</span>
+                </button>
+
+                <span className="font-sans text-[11px] text-stone-400 truncate max-w-[180px] sm:max-w-none">
+                  {bookHeadline} · {filterSubtitle}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={handleNextSpread}
+                  disabled={!canGoNext}
+                  className="inline-flex items-center gap-1.5 py-1 pl-2 hover:text-stone-950 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default"
+                >
+                  <span>p. {String(currentSpread.pageEnd).padStart(2, '0')}</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
-            {/* Bottom Paper Folio Strip with Page Corners */}
-            <div className="relative z-10 px-5 sm:px-8 py-3 border-t border-stone-200/70 flex items-center justify-between text-[11px] font-mono text-stone-500 tabular-nums">
-              <button
-                type="button"
-                onClick={handlePrevSpread}
-                disabled={!canGoPrev}
-                className="inline-flex items-center gap-1.5 py-1 pr-2 hover:text-stone-950 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>p. {String(currentSpread.pageStart).padStart(2, '0')}</span>
-              </button>
-
-              <span className="font-sans text-[11px] text-stone-400 truncate max-w-[180px] sm:max-w-none">
-                {bookHeadline} · {filterSubtitle}
-              </span>
-
-              <button
-                type="button"
-                onClick={handleNextSpread}
-                disabled={!canGoNext}
-                className="inline-flex items-center gap-1.5 py-1 pl-2 hover:text-stone-950 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default"
-              >
-                <span>p. {String(currentSpread.pageEnd).padStart(2, '0')}</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <div
+              aria-hidden="true"
+              className="hidden sm:block w-2.5 my-1.5 rounded-r-sm sketchbook-page-stack-right border-y border-r border-stone-400/70 shrink-0"
+            />
           </div>
 
           {/* Subtle Side Turn Arrows on Desktop */}
@@ -1492,6 +1734,16 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {zoomSlides.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setZoomSlideIndex(0)}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-white hover:bg-zinc-100 border border-zinc-200 text-zinc-900 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ZoomIn className="w-4 h-4 text-blue-700" />
+              <span>Zoom image par image</span>
+            </button>
+          )}
           {filteredEntries.length > 0 && (
             <button
               type="button"
@@ -1771,85 +2023,13 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         </div>
       )}
 
-      {/* HIGH-RES LIGHTBOX FOR ANY DRAWING OR REFERENCE IMAGE */}
-      {lightboxItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={lightboxItem.title}
-          onClick={() => setLightboxItem(null)}
-          className="fixed inset-0 z-[60] bg-black/90 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-8"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-5xl w-full flex flex-col items-center gap-4"
-          >
-            <div className="w-full flex items-center justify-between gap-4 text-white">
-              <div className="min-w-0">
-                <p className="text-xs text-stone-300 truncate">{lightboxItem.subtitle}</p>
-                <h3 className="font-display font-bold text-lg sm:text-xl truncate">
-                  {lightboxItem.title}
-                </h3>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {lightboxItem.externalUrl && (
-                  <a
-                    href={lightboxItem.externalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-colors"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Ouvrir source</span>
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setLightboxItem(null)}
-                  aria-label="Fermer l’aperçu"
-                  className="w-10 h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="w-full bg-stone-950/60 rounded-2xl p-2 sm:p-4 flex items-center justify-center max-h-[78vh]">
-              {lightboxItem.src ? (
-                <img
-                  src={lightboxItem.src}
-                  alt={lightboxItem.title}
-                  referrerPolicy="no-referrer"
-                  className="max-w-full max-h-[74vh] object-contain rounded-lg shadow-2xl"
-                />
-              ) : (
-                <div className="py-12 px-6 text-center space-y-4 text-stone-200">
-                  <Pin className="w-8 h-8 text-amber-300 mx-auto" />
-                  <p className="text-sm">
-                    Cette référence est enregistrée sous forme de lien web externe.
-                  </p>
-                  {lightboxItem.externalUrl && (
-                    <a
-                      href={lightboxItem.externalUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-bold transition-colors"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      <span>Ouvrir le lien modèle</span>
-                    </a>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {lightboxItem.note && (
-              <p className="text-sm text-stone-300 italic text-center max-w-2xl">
-                « {lightboxItem.note} »
-              </p>
-            )}
-          </div>
-        </div>
+      {/* INTERACTIVE IMAGE-BY-IMAGE ZOOM & PAN VIEWER */}
+      {zoomSlideIndex !== null && zoomSlides.length > 0 && (
+        <SketchbookZoomModal
+          slides={zoomSlides}
+          initialIndex={zoomSlideIndex}
+          onClose={() => setZoomSlideIndex(null)}
+        />
       )}
     </div>
   );

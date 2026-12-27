@@ -1304,20 +1304,31 @@ export const ContestView: React.FC<ContestViewProps> = ({
 
       {/* Tabletop Mission Recap */}
       <section className="space-y-5">
-        {draw.sharedPrompt && (
+        {draw.sharedPrompt ? (
           <div className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-4">
-            <div>
-              <p className="text-xs font-medium text-blue-700 mb-1.5">
-                {draw.sharedPrompt.comicPanels
-                  ? 'BD en 3 Cases · Suivez le rythme du chrono case par case'
-                  : draw.sharedPrompt.twoWords
-                    ? `${draw.sharedPrompt.twoWords.length} mots express au hasard`
-                    : `Sujet de la manche · ${MODE_LABELS[draw.sharedPrompt.mode].label}`}
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-zinc-950 leading-snug mb-2">
-                {draw.sharedPrompt.title}
-              </h2>
-              <p className="text-sm sm:text-base text-zinc-600">{draw.sharedPrompt.spark}</p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-blue-700 mb-1.5">
+                  {draw.sharedPrompt.comicPanels
+                    ? 'BD en 3 Cases · Suivez le rythme du chrono case par case'
+                    : draw.sharedPrompt.twoWords
+                      ? `${draw.sharedPrompt.twoWords.length} mots express au hasard`
+                      : `Sujet de la manche · ${MODE_LABELS[draw.sharedPrompt.mode].label}`}
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-zinc-950 leading-snug mb-2">
+                  {draw.sharedPrompt.title}
+                </h2>
+                <p className="text-sm sm:text-base text-zinc-600">{draw.sharedPrompt.spark}</p>
+              </div>
+
+              <button
+                type="button"
+                onClick={onNewDrawAndStay}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-blue-700" />
+                <span>Réinitialiser le tirage</span>
+              </button>
             </div>
 
             {draw.sharedPrompt.comicPanels && (
@@ -1408,6 +1419,23 @@ export const ContestView: React.FC<ContestViewProps> = ({
                 </button>
               )
             )}
+          </div>
+        ) : (
+          <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-blue-700">Sujets individuels par joueur</p>
+              <p className="text-sm font-bold text-zinc-900">
+                Chacun a son propre sujet et ses défis adaptés !
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onNewDrawAndStay}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-blue-700" />
+              <span>Réinitialiser le tirage</span>
+            </button>
           </div>
         )}
 
