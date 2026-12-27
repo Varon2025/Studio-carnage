@@ -204,6 +204,30 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                 ? MODE_LABELS[mission.themeMode].short
                 : MODE_LABELS[mission.prompt.mode].short;
 
+            const groupPlayerCount =
+              mission.artistId !== 'all'
+                ? 1
+                : mission.drawSnapshot?.assignments.length ||
+                  Math.max(
+                    2,
+                    mission.artistName
+                      .split(/\s+VS\s+|,\s*|\s+&\s+/i)
+                      .map((s) => s.trim())
+                      .filter(Boolean).length
+                  );
+            const groupBadgeText =
+              groupPlayerCount === 1
+                ? mission.artistName.slice(0, 1).toUpperCase()
+                : groupPlayerCount === 2
+                  ? 'VS'
+                  : `${groupPlayerCount}J`;
+            const groupModeLabel =
+              groupPlayerCount === 1
+                ? 'Solo'
+                : groupPlayerCount === 2
+                  ? 'Duel · 2 joueurs'
+                  : `${groupPlayerCount} joueurs`;
+
             return (
               <article
                 key={mission.id}
@@ -224,15 +248,13 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                           colorStyle?.swatch ?? 'bg-zinc-900'
                         } text-white font-display font-extrabold text-xs flex items-center justify-center shrink-0`}
                       >
-                        {mission.artistId === 'all'
-                          ? 'VS'
-                          : mission.artistName.slice(0, 1).toUpperCase()}
+                        {groupBadgeText}
                       </span>
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-zinc-950 truncate flex items-center gap-1.5">
                           <span>{mission.artistName}</span>
                           <span className="font-normal text-zinc-500">
-                            · {mission.artistId === 'all' ? 'Collectif' : 'Solo'} · {gameMeta.title}
+                            · {groupModeLabel} · {gameMeta.title}
                           </span>
                           {mission.syncedToFirestore && (
                             <Cloud

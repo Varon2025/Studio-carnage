@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -110,6 +111,300 @@ async function compressReferenceImageBlob(blob: Blob): Promise<string> {
   });
 }
 
+export interface ReferencePupitreFullscreenProps {
+  references: ReferenceImageItem[];
+  initialIndex?: number;
+  subjectTitle?: string;
+  onClose: () => void;
+}
+
+export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProps> = ({
+  references,
+  initialIndex = 0,
+  subjectTitle = '',
+  onClose,
+}) => {
+  const [activeIndex, setActiveIndex] = useState(() =>
+    Math.max(0, Math.min(initialIndex, Math.max(0, references.length - 1)))
+  );
+  const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (references.length === 0) {
+      onClose();
+      return;
+    }
+    if (activeIndex >= references.length) {
+      setActiveIndex(references.length - 1);
+    }
+  }, [references.length, activeIndex, onClose]);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const el = rootRef.current ?? document.documentElement;
+    if (el && typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+      el.requestFullscreen().catch(() => {
+        // Fallback smoothly to 100dvh fixed viewport overlay if iframe/browser blocks native fullscreen
+      });
+    }
+
+    const handleFsChange = () => {
+      setIsNativeFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    handleFsChange();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === 'ArrowRight' && references.length > 1) {
+        setActiveIndex((idx) => (idx + 1) % references.length);
+      } else if (e.key === 'ArrowLeft' && references.length > 1) {
+        setActiveIndex((idx) => (idx - 1 + references.length) % references.length);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      window.removeEventListener('keydown', handleKeyDown);
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, [references.length, onClose]);
+
+  const toggleNativeFullscreen = () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      const el = rootRef.current ?? document.documentElement;
+      el?.requestFullscreen?.().catch(() => {});
+    }
+  };
+
+  const activeItem = references[activeIndex] ?? null;
+  if (!activeItem || typeof document === 'undefined') return null;
+
+  const hasInlineImg =
+    Boolean(activeItem.dataUrl) ||
+    (activeItem.kind === 'url' && Boolean(activeItem.url) && !brokenIds[activeItem.id]);
+  const imgSrc = activeItem.dataUrl || activeItem.url;
+
+  const goPrev = () =>
+    setActiveIndex((idx) => (idx - 1 + references.length) % references.length);
+  const goNext = () => setActiveIndex((idx) => (idx + 1) % references.length);
+
+  return createPortal(
+    <div
+      ref={rootRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Mode Pupitre plein écran"
+      onTouchStart={(e) => {
+        touchStartXRef.current = e.changedTouches[0]?.clientX ?? null;
+      }}
+      onTouchEnd={(e) => {
+        const startX = touchStartXRef.current;
+        touchStartXRef.current = null;
+        if (startX === null || references.length <= 1) return;
+        const endX = e.changedTouches[0]?.clientX ?? startX;
+        const delta = endX - startX;
+        if (Math.abs(delta) > 50) {
+          if (delta < 0) goNext();
+          else goPrev();
+        }
+      }}
+      className="fixed inset-0 z-[9999] w-screen h-[100dvh] bg-zinc-950 text-white flex flex-col select-none"
+    >
+      {/* Compact Top Bar */}
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-zinc-950/90 border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-mono text-xs font-bold tabular-nums shrink-0">
+            {activeIndex + 1} / {references.length}
+          </span>
+          <div className="min-w-0">
+            <h4 className="font-display font-bold text-sm sm:text-base text-white truncate">
+              {activeItem.label}
+            </h4>
+            {subjectTitle && (
+              <p className="text-[11px] text-zinc-400 truncate hidden sm:block">
+                Pupitre · {subjectTitle}
+              </p>
+            )}
+          </div>
+          {activeItem.url && (
+            <a
+              href={activeItem.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-blue-200 transition-colors shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>{activeItem.kind === 'pinterest' ? 'Pinterest' : 'Source'}</span>
+            </a>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={toggleNativeFullscreen}
+            title={isNativeFullscreen ? 'Quitter le plein écran navigateur' : 'Plein écran navigateur'}
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors cursor-pointer"
+          >
+            {isNativeFullscreen ? (
+              <>
+                <Minimize2 className="w-4 h-4" />
+                <span>Fenêtre</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-4 h-4" />
+                <span>Plein écran</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-extrabold transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+            <span>Fermer</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Edge-to-Edge Image Stage */}
+      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center p-2 sm:p-5 overflow-hidden">
+        {references.length > 1 && (
+          <button
+            type="button"
+            onClick={goPrev}
+            aria-label="Référence précédente"
+            className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-10 w-12 h-12 rounded-2xl bg-black/60 hover:bg-black/80 border border-white/15 text-white items-center justify-center transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+        )}
+
+        {hasInlineImg && imgSrc ? (
+          <img
+            src={imgSrc}
+            alt={activeItem.label}
+            referrerPolicy="no-referrer"
+            onError={() => setBrokenIds((prev) => ({ ...prev, [activeItem.id]: true }))}
+            className="w-full h-full object-contain rounded-lg"
+          />
+        ) : (
+          <div className="max-w-lg w-full rounded-3xl border border-white/15 bg-zinc-900 p-7 sm:p-9 text-center space-y-4">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/20 text-rose-300 flex items-center justify-center">
+              <Link2 className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <p className="font-display font-extrabold text-xl text-white">{activeItem.label}</p>
+              <p className="text-sm text-zinc-300 leading-relaxed">
+                {activeItem.kind === 'pinterest'
+                  ? 'Épingle Pinterest enregistrée ! Ouvre-la dans un nouvel onglet, ou fais une capture d’écran (Ctrl+V) dans la fiche pour l’afficher plein écran.'
+                  : 'Ce site bloque l’aperçu direct. Ouvre le lien ci-dessous ou colle une capture d’écran dans la fiche.'}
+              </p>
+            </div>
+            {activeItem.url && (
+              <a
+                href={activeItem.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition-colors"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>{activeItem.kind === 'pinterest' ? 'Ouvrir sur Pinterest' : 'Ouvrir le lien'}</span>
+              </a>
+            )}
+          </div>
+        )}
+
+        {references.length > 1 && (
+          <button
+            type="button"
+            onClick={goNext}
+            aria-label="Référence suivante"
+            className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-10 w-12 h-12 rounded-2xl bg-black/60 hover:bg-black/80 border border-white/15 text-white items-center justify-center transition-colors cursor-pointer"
+          >
+            <ChevronRight className="w-6 h-6" />
+          </button>
+        )}
+      </div>
+
+      {/* Bottom Thumbnail + Navigation Bar */}
+      {references.length > 1 && (
+        <div className="px-3 sm:px-6 py-2.5 bg-zinc-950/95 border-t border-white/10 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 overflow-x-auto max-w-full pb-0.5">
+            {references.map((item, idx) => {
+              const selected = idx === activeIndex;
+              const thumbSrc =
+                item.dataUrl || (item.kind === 'url' && !brokenIds[item.id] ? item.url : '');
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveIndex(idx)}
+                  className={`flex items-center gap-2 p-1 pr-2.5 rounded-xl border-2 transition-all shrink-0 cursor-pointer ${
+                    selected
+                      ? 'border-blue-500 bg-blue-600/25 text-white'
+                      : 'border-white/15 bg-white/5 hover:border-white/40 text-zinc-300'
+                  }`}
+                >
+                  <div className="w-9 h-9 rounded-lg overflow-hidden bg-zinc-800 flex items-center justify-center shrink-0">
+                    {thumbSrc ? (
+                      <img
+                        src={thumbSrc}
+                        alt={item.label}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Link2 className="w-4 h-4 text-rose-400" />
+                    )}
+                  </div>
+                  <span className="text-xs font-bold max-w-[96px] truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={goPrev}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span>Précédente</span>
+            </button>
+            <button
+              type="button"
+              onClick={goNext}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+            >
+              <span>Suivante</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>,
+    document.body
+  );
+};
+
 export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
   references,
   onChange,
@@ -151,20 +446,6 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
       setActiveIndex(references.length - 1);
     }
   }, [references.length, activeIndex]);
-
-  useEffect(() => {
-    if (!fullscreenOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFullscreenOpen(false);
-      else if (e.key === 'ArrowRight' && references.length > 1) {
-        setActiveIndex((idx) => (idx + 1) % references.length);
-      } else if (e.key === 'ArrowLeft' && references.length > 1) {
-        setActiveIndex((idx) => (idx - 1 + references.length) % references.length);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreenOpen, references.length]);
 
   const activeItem = references[activeIndex] ?? null;
 
@@ -383,10 +664,10 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
             <button
               type="button"
               onClick={() => setFullscreenOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-bold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-bold text-white bg-zinc-950 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" />
-              <span>Mode Pupitre</span>
+              <span>Pupitre plein écran</span>
             </button>
           )}
           {!readOnly && (
@@ -621,63 +902,14 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
         </div>
       )}
 
-      {/* Fullscreen "Mode Pupitre de Dessin" Switcher */}
-      {fullscreenOpen && activeItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Pupitre images de référence"
-          className="fixed inset-0 z-50 bg-zinc-950/90 backdrop-blur-xs flex flex-col p-4 sm:p-6 gap-4"
-        >
-          <div className="flex items-center justify-between gap-3 text-white">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="px-2.5 py-1 rounded-lg bg-white/15 font-mono text-xs font-bold tabular-nums">
-                {activeIndex + 1} / {references.length}
-              </span>
-              <h4 className="font-display font-bold text-base sm:text-lg truncate">
-                {activeItem.label}
-              </h4>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFullscreenOpen(false)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-            >
-              <Minimize2 className="w-4 h-4" />
-              <span>Fermer</span>
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="flex-1 flex items-center justify-center min-h-0">
-            <div className="w-full max-w-5xl bg-white rounded-2xl p-3 sm:p-4">
-              {renderPreviewSurface(activeItem, true)}
-            </div>
-          </div>
-
-          {references.length > 1 && (
-            <div className="flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  setActiveIndex((idx) => (idx - 1 + references.length) % references.length)
-                }
-                className="inline-flex items-center gap-2 px-6 py-3.5 min-h-[50px] rounded-2xl bg-white text-zinc-950 hover:bg-zinc-200 font-display font-bold text-sm cursor-pointer"
-              >
-                <ChevronLeft className="w-5 h-5" />
-                <span>Référence précédente</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveIndex((idx) => (idx + 1) % references.length)}
-                className="inline-flex items-center gap-2 px-6 py-3.5 min-h-[50px] rounded-2xl bg-blue-600 text-white hover:bg-blue-500 font-display font-bold text-sm cursor-pointer"
-              >
-                <span>Référence suivante</span>
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </div>
-          )}
-        </div>
+      {/* True Fullscreen "Mode Pupitre de Dessin" Portal */}
+      {fullscreenOpen && references.length > 0 && (
+        <ReferencePupitreFullscreen
+          references={references}
+          initialIndex={activeIndex}
+          subjectTitle={subjectTitle}
+          onClose={() => setFullscreenOpen(false)}
+        />
       )}
     </div>
   );

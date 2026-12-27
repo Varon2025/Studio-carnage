@@ -315,6 +315,22 @@ export const TOTAL_WORD_COUNT: number = Object.values(WORD_BANKS_BY_CATEGORY).re
 
 export const CATEGORY_COUNT: number = WORD_BANK_CATEGORY_KEYS.length;
 
+let firestoreWordCatalogOverride: Record<Exclude<WordCategory, 'all'>, string[]> | null = null;
+
+export function setFirestoreWordCatalogOverride(
+  catalog: Record<Exclude<WordCategory, 'all'>, string[]> | null
+): void {
+  firestoreWordCatalogOverride = catalog;
+}
+
+export function getActiveWordBanksByCategory(): Record<Exclude<WordCategory, 'all'>, string[]> {
+  return firestoreWordCatalogOverride ?? WORD_BANKS_BY_CATEGORY;
+}
+
+export function isUsingFirestoreWordCatalog(): boolean {
+  return firestoreWordCatalogOverride !== null;
+}
+
 /**
  * Accent-insensitive, punctuation-tolerant normalization for French duplicate & search checks.
  */
@@ -333,7 +349,11 @@ export function getMergedCategoryWords(
   category: Exclude<WordCategory, 'all'>,
   customWords: Partial<Record<Exclude<WordCategory, 'all'>, string[]>> = {}
 ): string[] {
-  const base = WORD_BANKS_BY_CATEGORY[category] ?? [];
+  const activeBank = getActiveWordBanksByCategory();
+  const base = activeBank[category] ?? [];
+  if (firestoreWordCatalogOverride) {
+    return base;
+  }
   const extras = customWords[category] ?? [];
   if (extras.length === 0) return base;
 
@@ -376,18 +396,22 @@ export function findWordMatchesAcrossBank(
   const similarMatches: WordMatchHit[] = [];
 
   for (const cat of WORD_BANK_CATEGORY_KEYS) {
-    const base = WORD_BANKS_BY_CATEGORY[cat] ?? [];
+    const builtIn = WORD_BANKS_BY_CATEGORY[cat] ?? [];
     const customList = customWords[cat] ?? [];
     const customKeys = new Set(customList.map((w) => normalizeWordKey(w)));
     const merged = getMergedCategoryWords(cat, customWords);
 
     for (const word of merged) {
       const normWord = normalizeWordKey(word);
-      const isCustom = customKeys.has(normWord) && !base.some((b) => normalizeWordKey(b) === normWord);
+      const isCustom =
+        customKeys.has(normWord) && !builtIn.some((b) => normalizeWordKey(b) === normWord);
 
       if (normWord === normQuery) {
         exactMatches.push({ word, category: cat, isCustom, exact: true });
-      } else if (normQuery.length >= 2 && (normWord.includes(normQuery) || normQuery.includes(normWord))) {
+      } else if (
+        normQuery.length >= 2 &&
+        (normWord.includes(normQuery) || normQuery.includes(normWord))
+      ) {
         similarMatches.push({ word, category: cat, isCustom, exact: false });
       }
     }

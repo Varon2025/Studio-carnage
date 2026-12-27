@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, Cloud, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'lucide-react';
+import { Archive, BookmarkCheck, Cloud, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   AcceptedMission,
@@ -25,7 +25,13 @@ import {
 } from './types';
 import {
   ARTIST_COLOR_STYLES,
+  CHALLENGE_CARDS,
   createActiveDraw,
+  DRAWING_PROMPTS,
+  getActiveBaseChallenges,
+  getActiveBasePrompts,
+  getActiveWordBanksByCategory,
+  getMergedCategoryWords,
   isChallengeTitleInBase,
   isPromptTitleInBase,
   normalizeWordKey,
@@ -33,6 +39,10 @@ import {
   pickGraphicStyle,
   pickMultiplePromptsForAges,
   pickPromptForAges,
+  setFirestoreChallengesOverride,
+  setFirestorePromptsOverride,
+  setFirestoreWordCatalogOverride,
+  WORD_BANK_CATEGORY_KEYS,
 } from './data/carnageData';
 import { COMIC_3_PANEL_PROMPTS } from './data/gameModesData';
 import {
@@ -75,7 +85,12 @@ import {
   deleteCustomWordFromFirestore,
   deleteMissionFromFirestore,
   sanitizeFirestoreId,
+  saveChallengesCatalogToFirestore,
+  savePromptsCatalogToFirestore,
   saveStudioArtistsToFirestore,
+  saveWordsCatalogToFirestore,
+  seedFullCatalogToFirestore,
+  subscribeFamilyFullCatalog,
   subscribeFamilyStudioData,
   updateMissionReferencesInFirestore,
   updateMissionStatusInFirestore,
@@ -92,10 +107,12 @@ import { ArchivesView } from './components/ArchivesView';
 import { FamilyGamesView } from './components/FamilyGamesView';
 import { FamilyLoginScreen } from './components/FamilyLoginScreen';
 import { MissionBriefPanel } from './components/MissionBriefPanel';
+import { MissionsResumeView } from './components/MissionsResumeView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Dices }[] = [
   { id: 'generator', label: 'Atelier', icon: Dices },
+  { id: 'missions', label: 'Reprendre', icon: BookmarkCheck },
   { id: 'family_games', label: 'Jeux famille', icon: Gamepad2 },
   { id: 'contest', label: 'Concours', icon: Timer },
   { id: 'artists', label: 'Artistes', icon: Users },
@@ -136,6 +153,13 @@ export default function App() {
   const [activeBriefMissionId, setActiveBriefMissionId] = useState<string | null>(null);
   const [draftReferenceImages, setDraftReferenceImages] = useState<ReferenceImageItem[]>([]);
   const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const [catalogSyncStatus, setCatalogSyncStatus] = useState<{
+    words: boolean;
+    challenges: boolean;
+    prompts: boolean;
+  }>({ words: false, challenges: false, prompts: false });
+  const [catalogMigrating, setCatalogMigrating] = useState(false);
 
   // Google Drive auth state — access token kept strictly in memory
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -147,6 +171,9 @@ export default function App() {
   const autoSyncingIdsRef = useRef<Set<string>>(new Set());
   const localSeededUidRef = useRef<string | null>(null);
 
+  const fullCatalogSynced =
+    catalogSyncStatus.words && catalogSyncStatus.challenges && catalogSyncStatus.prompts;
+
   // Track Firebase Auth UID for Firestore family database sync
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
@@ -154,6 +181,11 @@ export default function App() {
         setFirebaseUid(fbUser.uid);
       } else {
         setFirebaseUid(null);
+        setFirestoreWordCatalogOverride(null);
+        setFirestoreChallengesOverride(null);
+        setFirestorePromptsOverride(null);
+        setCatalogSyncStatus({ words: false, challenges: false, prompts: false });
+        setCatalogRevision((r) => r + 1);
       }
     });
     return () => unsub();
@@ -256,7 +288,28 @@ export default function App() {
       },
     });
 
-    return () => unsub();
+    const unsubCatalog = subscribeFamilyFullCatalog(uid, {
+      onWordsCatalog: (remoteWords) => {
+        setFirestoreWordCatalogOverride(remoteWords);
+        setCatalogSyncStatus((prev) => ({ ...prev, words: remoteWords !== null }));
+        setCatalogRevision((r) => r + 1);
+      },
+      onChallengesCatalog: (remoteChallenges) => {
+        setFirestoreChallengesOverride(remoteChallenges);
+        setCatalogSyncStatus((prev) => ({ ...prev, challenges: remoteChallenges !== null }));
+        setCatalogRevision((r) => r + 1);
+      },
+      onPromptsCatalog: (remotePrompts) => {
+        setFirestorePromptsOverride(remotePrompts);
+        setCatalogSyncStatus((prev) => ({ ...prev, prompts: remotePrompts !== null }));
+        setCatalogRevision((r) => r + 1);
+      },
+    });
+
+    return () => {
+      unsub();
+      unsubCatalog();
+    };
   }, [firebaseUid]);
 
   useEffect(() => {
@@ -494,6 +547,10 @@ export default function App() {
     const nowIso = new Date().toISOString();
     const titleKey = normalizeWordKey(payload.prompt.title);
     const refs = payload.referenceImages ?? draftReferenceImages;
+    const participantArtistIds =
+      payload.artistId !== 'all'
+        ? [payload.artistId]
+        : artists.filter((a) => a.active).map((a) => a.id);
     const expectedSummary = buildMissionExpectedSummary({
       artistName: payload.artistName,
       isSolo: payload.artistId !== 'all',
@@ -516,8 +573,11 @@ export default function App() {
           ...existingMission,
           acceptedAtIso: nowIso,
           artistName: payload.artistName,
+          participantArtistIds,
           gameType: payload.gameType,
           themeMode: settings.mode,
+          durationMinutes: settings.defaultDurationMinutes,
+          intensity: settings.intensity,
           graphicStyle: payload.drawSnapshot.graphicStyle ?? null,
           prompt: payload.prompt,
           challenges: payload.challenges,
@@ -534,8 +594,11 @@ export default function App() {
           acceptedAtIso: nowIso,
           artistId: payload.artistId,
           artistName: payload.artistName,
+          participantArtistIds,
           gameType: payload.gameType,
           themeMode: settings.mode,
+          durationMinutes: settings.defaultDurationMinutes,
+          intensity: settings.intensity,
           graphicStyle: payload.drawSnapshot.graphicStyle ?? null,
           prompt: payload.prompt,
           challenges: payload.challenges,
@@ -594,35 +657,68 @@ export default function App() {
   };
 
   const handleResumeMission = (mission: AcceptedMission) => {
-    setSettings((prev) => ({
-      ...prev,
+    const nextSettings: GeneratorSettings = {
+      ...settings,
       gameType: mission.gameType,
-      mode: mission.themeMode ?? prev.mode,
-    }));
-    if (mission.referenceImages) {
-      setDraftReferenceImages(mission.referenceImages);
+      mode: mission.themeMode ?? settings.mode,
+      defaultDurationMinutes: mission.durationMinutes ?? settings.defaultDurationMinutes,
+      intensity: mission.intensity ?? settings.intensity,
+    };
+    setSettings(nextSettings);
+    setDraftReferenceImages(mission.referenceImages ?? []);
+
+    // Restore exact participating player(s) in order
+    let restoredArtists = artists;
+    const targetIds =
+      mission.participantArtistIds && mission.participantArtistIds.length > 0
+        ? mission.participantArtistIds
+        : mission.artistId !== 'all'
+          ? [mission.artistId]
+          : [];
+
+    if (targetIds.length > 0) {
+      const byId = new Map(artists.map((a) => [a.id, a]));
+      const orderedActive: Artist[] = [];
+      const seen = new Set<string>();
+      for (const id of targetIds) {
+        const found = byId.get(id);
+        if (found && !seen.has(id)) {
+          seen.add(id);
+          orderedActive.push({ ...found, active: true });
+        }
+      }
+      if (orderedActive.length > 0) {
+        const inactiveRest = artists
+          .filter((a) => !seen.has(a.id))
+          .map((a) => ({ ...a, active: false }));
+        restoredArtists = [...orderedActive, ...inactiveRest];
+        setArtists(restoredArtists);
+      }
     }
-    if (mission.artistId !== 'all' && artists.some((a) => a.id === mission.artistId)) {
-      const soloArtists = artists.map((a) => ({
-        ...a,
-        active: a.id === mission.artistId,
-      }));
-      setArtists(soloArtists);
-    }
+
     if (mission.drawSnapshot) {
       setDraw(mission.drawSnapshot);
     } else {
+      const activeForDraw = restoredArtists.filter((a) => a.active);
+      const effectiveList = activeForDraw.length > 0 ? activeForDraw : restoredArtists.slice(0, 1);
       setDraw((prev) => ({
         ...prev,
+        id: `resumed-${mission.id}`,
+        distributionMode: 'shared_identical',
         sharedPrompt: mission.prompt,
         sharedPromptChoices: [mission.prompt],
+        lockedSharedPrompt: true,
         sharedChallenges: mission.challenges,
-        graphicStyle: mission.graphicStyle ?? prev.graphicStyle ?? null,
-        assignments: prev.assignments.map((a) =>
-          mission.artistId === 'all' || a.artistId === mission.artistId
-            ? { ...a, prompt: mission.prompt, challenges: mission.challenges }
-            : a
-        ),
+        lockedSharedChallengeIds: mission.challenges.map((c) => c.id),
+        graphicStyle: mission.graphicStyle ?? null,
+        assignments: effectiveList.map((artist) => ({
+          artistId: artist.id,
+          prompt: mission.prompt,
+          challenges: mission.challenges,
+          lockedPrompt: true,
+          lockedChallengeIds: mission.challenges.map((c) => c.id),
+        })),
+        createdAt: Date.now(),
       }));
     }
     playRerollSound(settings.soundEnabled);
@@ -632,25 +728,45 @@ export default function App() {
     setActiveBriefMissionId(null);
     setMissionUploadPrefill({
       missionId: mission.id,
-      artistId: mission.artistId !== 'all' ? mission.artistId : undefined,
+      artistId:
+        mission.artistId !== 'all'
+          ? mission.artistId
+          : mission.participantArtistIds?.[0] || undefined,
       title: mission.prompt.title,
       gameType: mission.gameType,
+      referenceImages: mission.referenceImages ?? [],
+      expectedSummary: mission.expectedSummary,
     });
     setView('archives');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleMarkMissionCompleted = (missionId: string) => {
+  const handleMarkMissionCompleted = (
+    missionId: string,
+    driveLinks?: { driveRefFolderUrl?: string; driveDrawingUrl?: string }
+  ) => {
     const completedAtIso = new Date().toISOString();
     setAcceptedMissions((prev) =>
       prev.map((m) =>
-        m.id === missionId ? { ...m, status: 'completed', completedAtIso } : m
+        m.id === missionId
+          ? {
+              ...m,
+              status: 'completed',
+              completedAtIso,
+              driveRefFolderUrl: driveLinks?.driveRefFolderUrl || m.driveRefFolderUrl,
+              driveDrawingUrl: driveLinks?.driveDrawingUrl || m.driveDrawingUrl,
+            }
+          : m
       )
     );
     if (firebaseUid) {
-      void updateMissionStatusInFirestore(firebaseUid, missionId, 'completed', completedAtIso).catch(
-        () => {}
-      );
+      void updateMissionStatusInFirestore(
+        firebaseUid,
+        missionId,
+        'completed',
+        completedAtIso,
+        driveLinks
+      ).catch(() => {});
     }
   };
 
@@ -682,6 +798,56 @@ export default function App() {
     }
   };
 
+  const handleSeedFullCatalog = useCallback(async () => {
+    if (!firebaseUid || catalogMigrating) return;
+    setCatalogMigrating(true);
+    try {
+      const mergedWordsByCategory = {} as Record<WordBankCategory, string[]>;
+      for (const cat of WORD_BANK_CATEGORY_KEYS) {
+        mergedWordsByCategory[cat] = getMergedCategoryWords(cat, customWords);
+      }
+
+      const customChallengeIds = new Set(customChallenges.map((c) => c.id));
+      const seenChallengeTitles = new Set<string>();
+      const mergedChallenges: ChallengeCard[] = [];
+      for (const ch of [...customChallenges, ...CHALLENGE_CARDS]) {
+        const key = normalizeWordKey(ch.title);
+        if (seenChallengeTitles.has(key)) continue;
+        seenChallengeTitles.add(key);
+        mergedChallenges.push(ch);
+      }
+
+      const customPromptIds = new Set(customPrompts.map((p) => p.id));
+      const seenPromptTitles = new Set<string>();
+      const mergedPrompts: DrawingPrompt[] = [];
+      for (const p of [...customPrompts.filter((cp) => !cp.comicPanels), ...DRAWING_PROMPTS]) {
+        const key = normalizeWordKey(p.title);
+        if (seenPromptTitles.has(key)) continue;
+        seenPromptTitles.add(key);
+        mergedPrompts.push(p);
+      }
+
+      await seedFullCatalogToFirestore(firebaseUid, {
+        mergedWordsByCategory,
+        mergedChallenges,
+        customChallengeIds,
+        mergedPrompts,
+        customPromptIds,
+      });
+
+      setFirestoreWordCatalogOverride(mergedWordsByCategory);
+      setFirestoreChallengesOverride(mergedChallenges);
+      setFirestorePromptsOverride(mergedPrompts);
+      setCatalogSyncStatus({ words: true, challenges: true, prompts: true });
+      setCatalogRevision((r) => r + 1);
+      playDrawSound(settings.soundEnabled);
+    } catch (err) {
+      console.error('[Firestore] Full catalog migration failed:', err);
+    } finally {
+      setCatalogMigrating(false);
+    }
+  }, [firebaseUid, catalogMigrating, customWords, customChallenges, customPrompts, settings.soundEnabled]);
+
   const handleAddCustomWord = (category: WordBankCategory, rawWord: string) => {
     const clean = rawWord.trim();
     if (!clean) return;
@@ -696,6 +862,19 @@ export default function App() {
     });
     if (firebaseUid) {
       void upsertCustomWordToFirestore(firebaseUid, category, clean).catch(() => {});
+      if (catalogSyncStatus.words) {
+        const currentBank = getActiveWordBanksByCategory();
+        const catList = currentBank[category] ?? [];
+        if (!catList.some((w) => normalizeWordKey(w) === key)) {
+          const nextBank: Record<WordBankCategory, string[]> = {
+            ...currentBank,
+            [category]: [clean, ...catList],
+          };
+          setFirestoreWordCatalogOverride(nextBank);
+          setCatalogRevision((r) => r + 1);
+          void saveWordsCatalogToFirestore(firebaseUid, nextBank).catch(() => {});
+        }
+      }
     }
     playRerollSound(settings.soundEnabled);
   };
@@ -723,6 +902,23 @@ export default function App() {
       toSync.forEach((item) => {
         void upsertCustomWordToFirestore(firebaseUid, item.category, item.word).catch(() => {});
       });
+      if (catalogSyncStatus.words && toSync.length > 0) {
+        const nextBank: Record<WordBankCategory, string[]> = { ...getActiveWordBanksByCategory() };
+        let bankChanged = false;
+        for (const item of toSync) {
+          const key = normalizeWordKey(item.word);
+          const list = nextBank[item.category] ?? [];
+          if (!list.some((w) => normalizeWordKey(w) === key)) {
+            nextBank[item.category] = [item.word, ...list];
+            bankChanged = true;
+          }
+        }
+        if (bankChanged) {
+          setFirestoreWordCatalogOverride(nextBank);
+          setCatalogRevision((r) => r + 1);
+          void saveWordsCatalogToFirestore(firebaseUid, nextBank).catch(() => {});
+        }
+      }
     }
     playDrawSound(settings.soundEnabled);
   };
@@ -744,6 +940,17 @@ export default function App() {
     });
     if (firebaseUid) {
       void deleteCustomWordFromFirestore(firebaseUid, category, wordToRemove).catch(() => {});
+      if (catalogSyncStatus.words) {
+        const currentBank = getActiveWordBanksByCategory();
+        const filtered = (currentBank[category] ?? []).filter((w) => normalizeWordKey(w) !== key);
+        const nextBank: Record<WordBankCategory, string[]> = {
+          ...currentBank,
+          [category]: filtered,
+        };
+        setFirestoreWordCatalogOverride(nextBank);
+        setCatalogRevision((r) => r + 1);
+        void saveWordsCatalogToFirestore(firebaseUid, nextBank).catch(() => {});
+      }
     }
   };
 
@@ -759,6 +966,12 @@ export default function App() {
     setCustomPrompts((prev) => [savedCopy, ...prev]);
     if (firebaseUid) {
       void upsertCustomPromptToFirestore(firebaseUid, savedCopy).catch(() => {});
+      if (catalogSyncStatus.prompts && !savedCopy.comicPanels) {
+        const nextPrompts = [savedCopy, ...getActiveBasePrompts()];
+        setFirestorePromptsOverride(nextPrompts);
+        setCatalogRevision((r) => r + 1);
+        void savePromptsCatalogToFirestore(firebaseUid, nextPrompts).catch(() => {});
+      }
     }
     playRerollSound(settings.soundEnabled);
   };
@@ -767,6 +980,12 @@ export default function App() {
     setCustomPrompts((prev) => prev.filter((p) => p.id !== promptId));
     if (firebaseUid) {
       void deleteCustomPromptFromFirestore(firebaseUid, promptId).catch(() => {});
+      if (catalogSyncStatus.prompts) {
+        const nextPrompts = getActiveBasePrompts().filter((p) => p.id !== promptId);
+        setFirestorePromptsOverride(nextPrompts);
+        setCatalogRevision((r) => r + 1);
+        void savePromptsCatalogToFirestore(firebaseUid, nextPrompts).catch(() => {});
+      }
     }
   };
 
@@ -781,6 +1000,12 @@ export default function App() {
     setCustomChallenges((prev) => [savedCopy, ...prev]);
     if (firebaseUid) {
       void upsertCustomChallengeToFirestore(firebaseUid, savedCopy).catch(() => {});
+      if (catalogSyncStatus.challenges) {
+        const nextChallenges = [savedCopy, ...getActiveBaseChallenges()];
+        setFirestoreChallengesOverride(nextChallenges);
+        setCatalogRevision((r) => r + 1);
+        void saveChallengesCatalogToFirestore(firebaseUid, nextChallenges).catch(() => {});
+      }
     }
     playRerollSound(settings.soundEnabled);
   };
@@ -812,6 +1037,12 @@ export default function App() {
       added.forEach((ch) => {
         void upsertCustomChallengeToFirestore(firebaseUid, ch).catch(() => {});
       });
+      if (catalogSyncStatus.challenges && added.length > 0) {
+        const nextChallenges = [...added, ...getActiveBaseChallenges()];
+        setFirestoreChallengesOverride(nextChallenges);
+        setCatalogRevision((r) => r + 1);
+        void saveChallengesCatalogToFirestore(firebaseUid, nextChallenges).catch(() => {});
+      }
     }
     playDrawSound(settings.soundEnabled);
   };
@@ -820,6 +1051,12 @@ export default function App() {
     setCustomChallenges((prev) => prev.filter((c) => c.id !== challengeId));
     if (firebaseUid) {
       void deleteCustomChallengeFromFirestore(firebaseUid, challengeId).catch(() => {});
+      if (catalogSyncStatus.challenges) {
+        const nextChallenges = getActiveBaseChallenges().filter((c) => c.id !== challengeId);
+        setFirestoreChallengesOverride(nextChallenges);
+        setCatalogRevision((r) => r + 1);
+        void saveChallengesCatalogToFirestore(firebaseUid, nextChallenges).catch(() => {});
+      }
     }
   };
 
@@ -863,16 +1100,77 @@ export default function App() {
     playRerollSound(settings.soundEnabled);
   };
 
-  const handleSelectArtistsGroup = (artistIds: string[]) => {
-    const idSet = new Set(artistIds);
-    const updated = artists.map((a) => ({ ...a, active: idSet.has(a.id) }));
-    if (!updated.some((a) => a.active)) return;
+  const handleSelectArtistsGroup = (orderedArtistIds: string[]) => {
+    const byId = new Map(artists.map((a) => [a.id, a]));
+    const selectedOrdered: Artist[] = [];
+    const seen = new Set<string>();
+    for (const id of orderedArtistIds) {
+      const found = byId.get(id);
+      if (found && !seen.has(id)) {
+        seen.add(id);
+        selectedOrdered.push({ ...found, active: true });
+      }
+    }
+    if (selectedOrdered.length === 0) return;
+    const inactiveRest = artists
+      .filter((a) => !seen.has(a.id))
+      .map((a) => ({ ...a, active: false }));
+    const updated = [...selectedOrdered, ...inactiveRest];
     setArtists(updated);
     setDraw((prev) => createActiveDraw(updated, settings, prev));
     if (firebaseUid) {
       void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
     }
     playRerollSound(settings.soundEnabled);
+  };
+
+  const handleCreateArtistForSlot = (
+    name: string,
+    age: number,
+    color: ArtistColorKey,
+    slotIndex: number,
+    currentSlotIds: (string | null)[]
+  ): Artist => {
+    const resolvedRole: 'child' | 'parent' = age >= 18 ? 'parent' : 'child';
+    const newArtist: Artist = {
+      id: `artist-${Date.now()}`,
+      name,
+      age,
+      role: resolvedRole,
+      color,
+      active: true,
+      totalPoints: 0,
+      roundsPlayed: 0,
+      trophies: { creativity: 0, laughter: 0, challenge: 0 },
+    };
+
+    const nextSlots = [...currentSlotIds];
+    nextSlots[slotIndex] = newArtist.id;
+    const allArtists = [...artists, newArtist];
+    const byId = new Map(allArtists.map((a) => [a.id, a]));
+
+    const selectedOrdered: Artist[] = [];
+    const seen = new Set<string>();
+    for (const id of nextSlots) {
+      if (!id) continue;
+      const found = byId.get(id);
+      if (found && !seen.has(id)) {
+        seen.add(id);
+        selectedOrdered.push({ ...found, active: true });
+      }
+    }
+    const inactiveRest = allArtists
+      .filter((a) => !seen.has(a.id))
+      .map((a) => ({ ...a, active: false }));
+
+    const updated = [...selectedOrdered, ...inactiveRest];
+    setArtists(updated);
+    setDraw((prev) => createActiveDraw(updated, settings, prev));
+    if (firebaseUid) {
+      void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
+    }
+    playDrawSound(settings.soundEnabled);
+    return newArtist;
   };
 
   const handleToggleArtistActive = (artistId: string) => {
@@ -1374,22 +1672,31 @@ export default function App() {
             Atelier Carnage
           </button>
 
-          {/* Zone 2: 5 Clean Single-Line Nav Links (Tablet & Desktop) */}
-          <nav aria-label="Navigation principale" className="hidden md:flex items-center gap-7">
+          {/* Zone 2: Clean Single-Line Nav Links (Tablet & Desktop) */}
+          <nav aria-label="Navigation principale" className="hidden md:flex items-center gap-5 lg:gap-7">
             {NAV_ITEMS.map((item) => {
               const active = view === item.id;
+              const activeMissionsCount =
+                item.id === 'missions'
+                  ? acceptedMissions.filter((m) => m.status === 'active').length
+                  : 0;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setView(item.id)}
-                  className={`py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
                     active
                       ? 'text-zinc-950 border-blue-700'
                       : 'text-zinc-600 border-transparent hover:text-zinc-950 hover:border-zinc-300'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {activeMissionsCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-mono font-bold leading-none tabular-nums">
+                      {activeMissionsCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1452,6 +1759,12 @@ export default function App() {
             activeChildId={activeChild?.id ?? null}
             activeChildName={activeChild?.name ?? null}
             firestoreConnected={Boolean(firebaseUid)}
+            catalogRevision={catalogRevision}
+            fullCatalogSynced={fullCatalogSynced}
+            catalogMigrating={catalogMigrating}
+            onSeedFullCatalog={() => {
+              void handleSeedFullCatalog();
+            }}
             draftReferenceImages={draftReferenceImages}
             onChangeDraftReferenceImages={setDraftReferenceImages}
             onAcceptMission={handleAcceptMission}
@@ -1472,6 +1785,7 @@ export default function App() {
             onToggleArtistActive={handleToggleArtistActive}
             onSelectSoloArtist={handleSelectSoloArtist}
             onSelectArtistsGroup={handleSelectArtistsGroup}
+            onCreateArtistForSlot={handleCreateArtistForSlot}
             onUpdateArtist={handleUpdateArtist}
             onNewDraw={() => triggerNewDraw(artists, settings, true)}
             onSelectSharedPrompt={handleSelectSharedPrompt}
@@ -1499,6 +1813,38 @@ export default function App() {
             }}
             onOpenFamilyGames={() => {
               setView('family_games');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenMissionsView={() => {
+              setView('missions');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {view === 'missions' && (
+          <MissionsResumeView
+            missions={acceptedMissions}
+            artists={artists}
+            activeChildId={activeChild?.id ?? null}
+            firestoreConnected={Boolean(firebaseUid)}
+            onOpenMissionBrief={(mission) => setActiveBriefMissionId(mission.id)}
+            onResumeToContest={(mission) => {
+              handleResumeMission(mission);
+              setView('contest');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onResumeToWorkshop={(mission) => {
+              handleResumeMission(mission);
+              setActiveBriefMissionId(mission.id);
+              setView('generator');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onUploadDrawingForMission={handleUploadDrawingForMission}
+            onToggleMissionCompleted={handleToggleMissionCompleted}
+            onDeleteMission={handleDeleteMission}
+            onCreateNewMission={() => {
+              setView('generator');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
@@ -1577,6 +1923,7 @@ export default function App() {
             authNotice={authNotice}
             autoOpenUploader={autoOpenUploader}
             onAutoOpenUploaderConsumed={() => setAutoOpenUploader(false)}
+            acceptedMissions={acceptedMissions}
             missionPrefill={missionUploadPrefill}
             onMissionPrefillConsumed={() => setMissionUploadPrefill(null)}
             onMissionDrawingUploaded={handleMarkMissionCompleted}
@@ -1606,10 +1953,14 @@ export default function App() {
         aria-label="Navigation mobile"
         className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-safe"
       >
-        <div className="grid grid-cols-5 h-16">
+        <div className="grid grid-cols-6 h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
+            const activeMissionsCount =
+              item.id === 'missions'
+                ? acceptedMissions.filter((m) => m.status === 'active').length
+                : 0;
             return (
               <button
                 key={item.id}
@@ -1618,12 +1969,19 @@ export default function App() {
                   setView(item.id);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors cursor-pointer ${
                   active ? 'text-blue-700' : 'text-zinc-500 hover:text-zinc-900'
                 }`}
               >
-                <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
-                <span className="text-[11px] font-semibold tracking-tight leading-none whitespace-nowrap">
+                <span className="relative">
+                  <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                  {activeMissionsCount > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 rounded-full bg-emerald-600 text-white text-[9px] font-mono font-bold flex items-center justify-center">
+                      {activeMissionsCount}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10px] font-semibold tracking-tight leading-none whitespace-nowrap">
                   {item.label}
                 </span>
               </button>

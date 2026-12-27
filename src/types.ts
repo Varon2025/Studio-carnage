@@ -10,7 +10,7 @@ export type DistributionMode = 'shared_adapted' | 'shared_identical' | 'custom_p
 
 export type ChallengeCategory = 'geste' | 'matiere' | 'secret' | 'style';
 
-export type AppView = 'generator' | 'family_games' | 'contest' | 'artists' | 'archives';
+export type AppView = 'generator' | 'missions' | 'family_games' | 'contest' | 'artists' | 'archives';
 
 export type ArtistColorKey = 'cobalt' | 'crimson' | 'amber' | 'emerald' | 'violet' | 'slate';
 
@@ -241,8 +241,11 @@ export interface AcceptedMission {
   acceptedAtIso: string;
   artistId: string | 'all';
   artistName: string;
+  participantArtistIds?: string[];
   gameType: GameModeType;
   themeMode?: CarnageMode;
+  durationMinutes?: number;
+  intensity?: IntensityLevel;
   graphicStyle?: GraphicStyleCard | null;
   prompt: DrawingPrompt;
   challenges: ChallengeCard[];
@@ -251,6 +254,8 @@ export interface AcceptedMission {
   referenceImages?: ReferenceImageItem[];
   status: 'active' | 'completed';
   completedAtIso?: string;
+  driveRefFolderUrl?: string;
+  driveDrawingUrl?: string;
   drawSnapshot?: ActiveDraw;
   syncedToFirestore?: boolean;
 }
@@ -260,6 +265,8 @@ export interface MissionUploadPrefill {
   artistId?: string;
   title: string;
   gameType: GameModeType;
+  referenceImages?: ReferenceImageItem[];
+  expectedSummary?: string;
 }
 
 

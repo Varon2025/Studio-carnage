@@ -23,12 +23,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AcceptedMission,
   AiPhotoAward,
   Artist,
   ContestRound,
   DrawingOriginKey,
   FamilyProfileSession,
   MissionUploadPrefill,
+  ReferenceImageItem,
   SavedDrawingPhoto,
 } from '../types';
 import { compressImageFile } from '../utils/storage';
@@ -43,6 +45,7 @@ import {
   listDriveDrawings,
   resolveDrawingOriginKey,
   uploadDrawingToDrive,
+  uploadMissionReferencesToDrive,
 } from '../services/googleDrive';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { formatDurationCompact } from './ContestView';
@@ -59,9 +62,13 @@ interface ArchivesViewProps {
   authNotice: string | null;
   autoOpenUploader?: boolean;
   onAutoOpenUploaderConsumed?: () => void;
+  acceptedMissions?: AcceptedMission[];
   missionPrefill?: MissionUploadPrefill | null;
   onMissionPrefillConsumed?: () => void;
-  onMissionDrawingUploaded?: (missionId: string) => void;
+  onMissionDrawingUploaded?: (
+    missionId: string,
+    driveLinks?: { driveRefFolderUrl?: string; driveDrawingUrl?: string }
+  ) => void;
   onOpenProfileSwitcher: () => void;
   onGoogleLogin: () => void;
   onGoogleLogout: () => void;
@@ -114,6 +121,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
   authNotice,
   autoOpenUploader = false,
   onAutoOpenUploaderConsumed,
+  acceptedMissions = [],
   missionPrefill = null,
   onMissionPrefillConsumed,
   onMissionDrawingUploaded,
@@ -155,6 +163,9 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
   }, [activePlayerId]);
 
   const [linkedMissionId, setLinkedMissionId] = useState<string | null>(null);
+  const [linkedMissionRefs, setLinkedMissionRefs] = useState<ReferenceImageItem[]>([]);
+  const [linkedMissionSummary, setLinkedMissionSummary] = useState<string>('');
+  const [saveRefsToDrive, setSaveRefsToDrive] = useState(true);
 
   useEffect(() => {
     if (missionPrefill) {
@@ -162,6 +173,16 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
       setUploadTitle(missionPrefill.title);
       setUploadOrigin(missionPrefill.gameType);
       setLinkedMissionId(missionPrefill.missionId);
+      const matched = acceptedMissions.find((m) => m.id === missionPrefill.missionId);
+      const refs =
+        missionPrefill.referenceImages && missionPrefill.referenceImages.length > 0
+          ? missionPrefill.referenceImages
+          : matched?.referenceImages ?? [];
+      setLinkedMissionRefs(refs);
+      setLinkedMissionSummary(
+        missionPrefill.expectedSummary || matched?.expectedSummary || ''
+      );
+      setSaveRefsToDrive(true);
       if (missionPrefill.artistId) {
         setUploadArtistId(missionPrefill.artistId);
       } else if (activeChildId) {
@@ -175,6 +196,8 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
       setShowUploader(true);
       setUploadOrigin('free_drawing');
       setLinkedMissionId(null);
+      setLinkedMissionRefs([]);
+      setLinkedMissionSummary('');
       if (activeChildId) {
         setUploadArtistId(activeChildId);
       }
@@ -182,6 +205,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     }
   }, [
     missionPrefill,
+    acceptedMissions,
     autoOpenUploader,
     activeChildId,
     onMissionPrefillConsumed,
@@ -381,6 +405,9 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
 
     let uploadedToDriveCount = 0;
     let driveFailureNote = '';
+    let driveDrawingUrl = '';
+    let driveRefFolderUrl = '';
+    let refUploadedCount = 0;
 
     if (driveToken && uploadToDrive) {
       try {
@@ -397,6 +424,10 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
             dateIso,
             note,
           });
+          if (!driveDrawingUrl) {
+            driveDrawingUrl =
+              uploaded.webViewLink || `https://drive.google.com/file/d/${uploaded.id}/view`;
+          }
           enriched.push({
             ...photo,
             driveFileId: uploaded.id,
@@ -406,6 +437,26 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
           uploadedToDriveCount += 1;
         }
         savedPhotos = enriched;
+
+        // Also archive linked mission's reference images & Pinterest/web links into dessins/<Prénom>/réf/
+        if (saveRefsToDrive && linkedMissionRefs.length > 0) {
+          try {
+            const refRes = await uploadMissionReferencesToDrive(driveToken, {
+              artistName: artistLabel,
+              missionTitle: uploadTitle.trim() || title,
+              dateIso,
+              expectedSummary: linkedMissionSummary,
+              references: linkedMissionRefs,
+            });
+            driveRefFolderUrl = refRes.refFolderUrl;
+            refUploadedCount = refRes.uploadedFilesCount;
+          } catch (refErr) {
+            if (refErr instanceof DriveAuthError) {
+              throw refErr;
+            }
+            console.warn('[Google Drive] Failed to archive references into /réf:', refErr);
+          }
+        }
       } catch (err) {
         if (err instanceof DriveAuthError) {
           onDriveAuthExpired();
@@ -454,8 +505,13 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
 
     onSaveFreeDrawing(entry);
     if (linkedMissionId) {
-      onMissionDrawingUploaded?.(linkedMissionId);
+      onMissionDrawingUploaded?.(linkedMissionId, {
+        driveRefFolderUrl: driveRefFolderUrl || undefined,
+        driveDrawingUrl: driveDrawingUrl || undefined,
+      });
       setLinkedMissionId(null);
+      setLinkedMissionRefs([]);
+      setLinkedMissionSummary('');
     }
     setUploadTitle('');
     setUploadOrigin('free_drawing');
@@ -465,10 +521,16 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
     setIsSubmittingUpload(false);
 
     if (uploadedToDriveCount > 0 && driveToken) {
+      const refSuffix =
+        refUploadedCount > 0
+          ? ` + ${refUploadedCount} fichier${refUploadedCount > 1 ? 's' : ''} de référence archivé${
+              refUploadedCount > 1 ? 's' : ''
+            } dans « dessins / ${artistLabel} / réf » !`
+          : ' !';
       setUploadNotice(
         `${uploadedToDriveCount} dessin${uploadedToDriveCount > 1 ? 's' : ''} classé${
           uploadedToDriveCount > 1 ? 's' : ''
-        } dans Google Drive « dessins / ${artistLabel} » avec la date devant !`
+        } dans Google Drive « dessins / ${artistLabel} » avec la date devant${refSuffix}`
       );
       loadDriveGallery(driveToken);
     } else {
@@ -856,6 +918,34 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
               />
             </div>
           </div>
+
+          {linkedMissionRefs.length > 0 && (
+            <div className="bg-amber-50/80 border border-amber-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+              <div className="flex items-center gap-2 min-w-0">
+                <FolderOpen className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  <strong>
+                    {linkedMissionRefs.length} image{linkedMissionRefs.length > 1 ? 's' : ''} / lien
+                    {linkedMissionRefs.length > 1 ? 's' : ''} de référence
+                  </strong>{' '}
+                  associé{linkedMissionRefs.length > 1 ? 's' : ''} à cette mission : seront enregistrés automatiquement dans{' '}
+                  <strong className="font-mono">
+                    dessins / {artists.find((a) => a.id === uploadArtistId)?.name || 'Collectif'} / réf
+                  </strong>{' '}
+                  sur Google Drive.
+                </span>
+              </div>
+              <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={saveRefsToDrive}
+                  onChange={(e) => setSaveRefsToDrive(e.target.checked)}
+                  className="rounded border-amber-400 text-blue-700 focus:ring-blue-700"
+                />
+                <span>Archiver dans /réf</span>
+              </label>
+            </div>
+          )}
 
           <div className="bg-blue-50/70 border border-blue-200/70 rounded-xl px-3.5 py-2.5 text-xs text-blue-950 flex flex-wrap items-center gap-2">
             <FolderOpen className="w-4 h-4 text-blue-700 shrink-0" />

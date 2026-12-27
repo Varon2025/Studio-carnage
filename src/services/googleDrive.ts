@@ -1,4 +1,4 @@
-import { DrawingOriginKey, GameModeType } from '../types';
+import { DrawingOriginKey, GameModeType, ReferenceImageItem } from '../types';
 
 export const GAME_ORIGIN_LABELS: Record<DrawingOriginKey, string> = {
   classic: 'Concours Classique',
@@ -408,4 +408,221 @@ export async function deleteDriveDrawing(accessToken: string, fileId: string): P
     }
   );
   await handleDriveResponse(res);
+}
+
+function escapeHtmlText(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeSafeHttpUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+async function uploadBlobToDriveFolder(
+  accessToken: string,
+  params: {
+    folderId: string;
+    fileName: string;
+    blob: Blob;
+    description?: string;
+    appProperties?: Record<string, string>;
+  }
+): Promise<DriveDrawingFile> {
+  const metadata = {
+    name: params.fileName,
+    parents: [params.folderId],
+    description: params.description || '',
+    appProperties: params.appProperties || {},
+  };
+
+  const form = new FormData();
+  form.append(
+    'metadata',
+    new Blob([JSON.stringify(metadata)], { type: 'application/json' })
+  );
+  form.append('file', params.blob, params.fileName);
+
+  const uploadRes = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,createdTime,webViewLink,thumbnailLink,description,appProperties',
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: form,
+    }
+  );
+  return (await handleDriveResponse(uploadRes)) as DriveDrawingFile;
+}
+
+/**
+ * Archives a mission's reference images & Pinterest/web links inside
+ * Google Drive folder: "dessins/<PrénomEnfant>/réf/"
+ */
+export async function uploadMissionReferencesToDrive(
+  accessToken: string,
+  params: {
+    artistName: string;
+    missionTitle: string;
+    dateIso?: string;
+    expectedSummary?: string;
+    references: ReferenceImageItem[];
+    folderId?: string;
+  }
+): Promise<{
+  refFolderId: string;
+  refFolderUrl: string;
+  artistFolderName: string;
+  uploadedFilesCount: number;
+}> {
+  const refs = (params.references ?? []).filter((r) => Boolean(r.dataUrl || r.url));
+  const rootFolderId = params.folderId ?? (await findOrCreateDessinsFolder(accessToken)).id;
+  const childFolder = await findOrCreateChildFolder(accessToken, rootFolderId, params.artistName);
+  const refFolder = await findOrCreateChildFolder(accessToken, childFolder.id, 'réf');
+
+  if (refs.length === 0) {
+    return {
+      refFolderId: refFolder.id,
+      refFolderUrl: refFolder.webViewLink,
+      artistFolderName: childFolder.name,
+      uploadedFilesCount: 0,
+    };
+  }
+
+  const dateIso = params.dateIso ?? new Date().toISOString();
+  const safeMissionTitle = sanitizeReadableName(params.missionTitle || 'mission', 'mission', 44);
+  let uploadedFilesCount = 0;
+
+  // 1. Upload each embedded image (or CORS-accessible direct image URL) into dessins/<Prénom>/réf/
+  for (let i = 0; i < refs.length; i++) {
+    const ref = refs[i];
+    const safeLabel = sanitizeReadableName(ref.label || `ref-${i + 1}`, `ref-${i + 1}`, 28);
+    let imageBlob: Blob | null = null;
+
+    if (ref.dataUrl && ref.dataUrl.startsWith('data:image/')) {
+      try {
+        imageBlob = dataUrlToBlob(ref.dataUrl);
+      } catch {
+        imageBlob = null;
+      }
+    } else if (ref.url && ref.kind === 'url') {
+      const safeUrl = sanitizeSafeHttpUrl(ref.url);
+      if (safeUrl) {
+        try {
+          const resp = await fetch(safeUrl, { mode: 'cors' });
+          if (resp.ok) {
+            const contentType = resp.headers.get('content-type') || '';
+            if (contentType.startsWith('image/')) {
+              const candidate = await resp.blob();
+              if (candidate.size > 0 && candidate.size <= 8 * 1024 * 1024) {
+                imageBlob = candidate;
+              }
+            }
+          }
+        } catch {
+          // CORS-blocked external links (e.g. Pinterest) are still cleanly saved in the HTML sheet below
+        }
+      }
+    }
+
+    if (imageBlob) {
+      const ext = imageBlob.type.includes('png') ? 'png' : 'jpg';
+      const fileName = buildDatedDrawingFilename(
+        `${safeMissionTitle} - ref ${i + 1} ${safeLabel}`,
+        dateIso,
+        ext
+      );
+      await uploadBlobToDriveFolder(accessToken, {
+        folderId: refFolder.id,
+        fileName,
+        blob: imageBlob,
+        description: `Référence #${i + 1} (${ref.label}) pour le dessin « ${params.missionTitle} » (${childFolder.name})`,
+        appProperties: {
+          artistName: childFolder.name.slice(0, 80),
+          title: params.missionTitle.slice(0, 90),
+          entryType: 'mission_reference',
+          dateIso: dateIso.slice(0, 30),
+        },
+      });
+      uploadedFilesCount += 1;
+    }
+  }
+
+  // 2. Always upload a clean clickable HTML index sheet with all Pinterest/web links & embedded previews
+  const itemsHtml = refs
+    .map((ref, idx) => {
+      const safeUrl = ref.url ? sanitizeSafeHttpUrl(ref.url) : '';
+      const safeLabel = escapeHtmlText(ref.label || `Référence ${idx + 1}`);
+      const kindBadge =
+        ref.kind === 'pinterest' ? 'Pinterest' : ref.kind === 'image' ? 'Image' : 'Lien web';
+      const imgBlock =
+        ref.dataUrl && ref.dataUrl.startsWith('data:image/')
+          ? `<img src="${ref.dataUrl}" alt="${safeLabel}" style="max-width:100%;max-height:320px;border-radius:10px;display:block;margin-top:8px;" />`
+          : '';
+      const linkBlock = safeUrl
+        ? `<p style="margin:6px 0 0;"><a href="${escapeHtmlText(safeUrl)}" target="_blank" rel="noopener noreferrer" style="color:#1d4ed8;word-break:break-all;">${escapeHtmlText(safeUrl)}</a></p>`
+        : '';
+      return `<article style="background:#fff;border:1px solid #e4e4e7;border-radius:14px;padding:14px;margin-bottom:14px;">
+        <div style="font-size:12px;color:#52525b;font-weight:700;">#${idx + 1} · ${kindBadge}</div>
+        <h2 style="margin:4px 0 0;font-size:17px;color:#09090b;">${safeLabel}</h2>
+        ${linkBlock}
+        ${imgBlock}
+      </article>`;
+    })
+    .join('\n');
+
+  const summaryBlock = params.expectedSummary
+    ? `<p style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:12px;font-size:14px;color:#1e3a8a;">${escapeHtmlText(params.expectedSummary)}</p>`
+    : '';
+
+  const htmlDoc = `<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Références — ${escapeHtmlText(params.missionTitle)}</title>
+</head>
+<body style="font-family:system-ui,-apple-system,sans-serif;background:#fafafa;color:#18181b;max-width:820px;margin:0 auto;padding:24px;">
+  <h1 style="margin:0 0 6px;font-size:24px;">Références · ${escapeHtmlText(params.missionTitle)}</h1>
+  <p style="margin:0 0 16px;font-size:13px;color:#52525b;">Artiste : ${escapeHtmlText(childFolder.name)} · Date : ${escapeHtmlText(dateIso.slice(0, 10))}</p>
+  ${summaryBlock}
+  ${itemsHtml}
+</body>
+</html>`;
+
+  const indexFileName = buildDatedDrawingFilename(
+    `${safeMissionTitle} - liens-references`,
+    dateIso,
+    'html'
+  );
+  await uploadBlobToDriveFolder(accessToken, {
+    folderId: refFolder.id,
+    fileName: indexFileName,
+    blob: new Blob([htmlDoc], { type: 'text/html;charset=utf-8' }),
+    description: `Fiche de références (${refs.length}) pour « ${params.missionTitle} »`,
+    appProperties: {
+      artistName: childFolder.name.slice(0, 80),
+      title: params.missionTitle.slice(0, 90),
+      entryType: 'mission_reference_index',
+      dateIso: dateIso.slice(0, 30),
+    },
+  });
+  uploadedFilesCount += 1;
+
+  return {
+    refFolderId: refFolder.id,
+    refFolderUrl: refFolder.webViewLink,
+    artistFolderName: childFolder.name,
+    uploadedFilesCount,
+  };
 }

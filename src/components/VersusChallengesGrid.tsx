@@ -51,12 +51,6 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
     }
   }
 
-  // Group into 2-by-2 pairs: [Owen, Léonie], [Player 3, Player 4], etc.
-  const pairs: { artist: Artist; assignment: ArtistAssignment }[][] = [];
-  for (let i = 0; i < resolvedEntries.length; i += 2) {
-    pairs.push(resolvedEntries.slice(i, i + 2));
-  }
-
   const renderChallengeCard = (
     challenge: ChallengeCard,
     idx: number,
@@ -126,7 +120,7 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
     </div>
   );
 
-  const renderArtistColumn = (artist: Artist, assignment: ArtistAssignment) => {
+  const renderArtistColumn = (artist: Artist, assignment: ArtistAssignment, playerNumber: number) => {
     const colorStyle = ARTIST_COLOR_STYLES[artist.color];
     const tierMeta = getAgeTierMeta(artist.age);
     const challenges = isSharedIdentical ? draw.sharedChallenges : assignment.challenges;
@@ -143,9 +137,9 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-200/70">
           <div className="flex items-center gap-3 min-w-0">
             <div
-              className={`w-10 h-10 rounded-xl ${colorStyle.swatch} text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0`}
+              className={`w-10 h-10 rounded-xl ${colorStyle.swatch} text-white font-display font-extrabold text-sm flex items-center justify-center shrink-0`}
             >
-              {artist.name.slice(0, 1).toUpperCase() || '?'}
+              {resolvedEntries.length > 1 ? `J${playerNumber}` : artist.name.slice(0, 1).toUpperCase() || '?'}
             </div>
             <div className="min-w-0">
               <div className="flex items-baseline gap-2">
@@ -157,12 +151,14 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
                 </span>
               </div>
               <p className="text-xs text-zinc-600 truncate">
-                {tierMeta.label} · {tierMeta.rangeLabel}
+                {resolvedEntries.length === 1
+                  ? `Solo · ${tierMeta.label}`
+                  : `Joueur ${playerNumber} · ${tierMeta.label}`}
               </p>
             </div>
           </div>
 
-          {isSharedIdentical && (
+          {isSharedIdentical && resolvedEntries.length > 1 && (
             <span className="text-[11px] font-semibold text-zinc-500 shrink-0">Même défi</span>
           )}
         </div>
@@ -231,7 +227,7 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
           </div>
         )}
 
-        {/* Per-child Accept & Save Mission Button */}
+        {/* Per-player Accept & Save Mission Button */}
         {onAcceptArtistMission && (
           (() => {
             const effectivePrompt =
@@ -272,42 +268,49 @@ export const VersusChallengesGrid: React.FC<VersusChallengesGridProps> = ({
 
   return (
     <div className="space-y-5">
-      {pairs.map((pair, pairIdx) => {
-        if (pair.length === 2) {
-          const [left, right] = pair;
-          return (
-            <div key={`pair-${pairIdx}`} className="space-y-2">
-              {pairs.length > 1 && (
-                <p className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                  Duel {pairIdx + 1} · {left.artist.name} VS {right.artist.name}
-                </p>
-              )}
+      {resolvedEntries.length === 1 && (
+        <div className="max-w-xl mx-auto">
+          {renderArtistColumn(resolvedEntries[0].artist, resolvedEntries[0].assignment, 1)}
+        </div>
+      )}
 
-              {/* Side-by-side 2-column VS arena from sm (tablets/landscape) upwards */}
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 sm:gap-4 items-stretch">
-                {renderArtistColumn(left.artist, left.assignment)}
+      {resolvedEntries.length === 2 && (
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 sm:gap-4 items-stretch">
+          {renderArtistColumn(resolvedEntries[0].artist, resolvedEntries[0].assignment, 1)}
 
-                <div className="flex sm:flex-col items-center justify-center py-0.5 sm:py-0">
-                  <span className="h-px flex-1 sm:h-auto sm:w-px bg-zinc-200" aria-hidden="true" />
-                  <span className="mx-3 sm:mx-0 sm:my-3 w-10 h-10 rounded-full bg-zinc-950 text-white font-display font-extrabold text-xs tracking-wider flex items-center justify-center shrink-0">
-                    VS
-                  </span>
-                  <span className="h-px flex-1 sm:h-auto sm:w-px bg-zinc-200" aria-hidden="true" />
-                </div>
-
-                {renderArtistColumn(right.artist, right.assignment)}
-              </div>
-            </div>
-          );
-        }
-
-        const [solo] = pair;
-        return (
-          <div key={`solo-${pairIdx}`} className="max-w-xl mx-auto">
-            {renderArtistColumn(solo.artist, solo.assignment)}
+          <div className="flex sm:flex-col items-center justify-center py-0.5 sm:py-0">
+            <span className="h-px flex-1 sm:h-auto sm:w-px bg-zinc-200" aria-hidden="true" />
+            <span className="mx-3 sm:mx-0 sm:my-3 w-10 h-10 rounded-full bg-zinc-950 text-white font-display font-extrabold text-xs tracking-wider flex items-center justify-center shrink-0">
+              VS
+            </span>
+            <span className="h-px flex-1 sm:h-auto sm:w-px bg-zinc-200" aria-hidden="true" />
           </div>
-        );
-      })}
+
+          {renderArtistColumn(resolvedEntries[1].artist, resolvedEntries[1].assignment, 2)}
+        </div>
+      )}
+
+      {resolvedEntries.length >= 3 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <p className="text-xs font-bold uppercase tracking-wider text-zinc-600">
+              Session multi-joueurs · {resolvedEntries.length} participants
+            </p>
+            <p className="text-xs text-zinc-500">
+              {resolvedEntries.map((entry, i) => `J${i + 1} ${entry.artist.name}`).join(' · ')}
+            </p>
+          </div>
+          <div
+            className={`grid grid-cols-1 gap-4 items-stretch ${
+              resolvedEntries.length === 4 ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3'
+            }`}
+          >
+            {resolvedEntries.map((entry, idx) =>
+              renderArtistColumn(entry.artist, entry.assignment, idx + 1)
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Reroll all unlocked challenges button directly underneath */}
       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">

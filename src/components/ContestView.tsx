@@ -60,6 +60,7 @@ import {
   buildDatedDrawingFilename,
   DriveAuthError,
   uploadDrawingToDrive,
+  uploadMissionReferencesToDrive,
 } from '../services/googleDrive';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { SquiggleStarter } from './SquiggleStarter';
@@ -438,13 +439,15 @@ export const ContestView: React.FC<ContestViewProps> = ({
     if (driveToken && saveToDrive && photos.length > 0) {
       try {
         const updatedPhotos: SavedDrawingPhoto[] = [];
+        const archivedRefArtists = new Set<string>();
         for (const photo of photos) {
           const owner = artists.find((a) => a.id === photo.artistId);
+          const ownerName = owner?.name ?? 'Famille';
           const uploaded = await uploadDrawingToDrive(driveToken, {
             dataUrl: photo.dataUrl,
             title: promptSummary,
             originalFileName: photo.originalFileName,
-            artistName: owner?.name ?? 'Famille',
+            artistName: ownerName,
             entryType: 'contest',
             gameType: activeGameType,
             roundId,
@@ -458,6 +461,21 @@ export const ContestView: React.FC<ContestViewProps> = ({
             driveFolderName: uploaded.childFolderName,
           });
           uploadedCount += 1;
+
+          if (referenceImages.length > 0 && !archivedRefArtists.has(ownerName)) {
+            archivedRefArtists.add(ownerName);
+            try {
+              await uploadMissionReferencesToDrive(driveToken, {
+                artistName: ownerName,
+                missionTitle: promptSummary,
+                dateIso,
+                references: referenceImages,
+              });
+            } catch (refErr) {
+              if (refErr instanceof DriveAuthError) throw refErr;
+              console.warn('[Google Drive] Failed to archive contest references into /réf:', refErr);
+            }
+          }
         }
         finalPhotos = updatedPhotos;
         setPhotos(updatedPhotos);

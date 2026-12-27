@@ -31,9 +31,12 @@ import {
   CATEGORY_COUNT,
   DUO_CATEGORY_PRESETS,
   findWordMatchesAcrossBank,
+  getActiveWordBanksByCategory,
   getMergedCategoryWords,
   getMergedTotalWordCount,
+  isUsingFirestoreWordCatalog,
   normalizeWordKey,
+  setFirestoreWordCatalogOverride,
   TOTAL_WORD_COUNT,
   WORD_BANK_CATEGORY_KEYS,
   WORD_BANKS_BY_CATEGORY,
@@ -52,9 +55,12 @@ export {
   CATEGORY_COUNT,
   DUO_CATEGORY_PRESETS,
   findWordMatchesAcrossBank,
+  getActiveWordBanksByCategory,
   getMergedCategoryWords,
   getMergedTotalWordCount,
+  isUsingFirestoreWordCatalog,
   normalizeWordKey,
+  setFirestoreWordCatalogOverride,
   TOTAL_WORD_COUNT,
   WORD_BANK_CATEGORY_KEYS,
   WORD_BANKS_BY_CATEGORY,
@@ -1550,6 +1556,33 @@ export function generateMashupPrompt(
   };
 }
 
+let firestoreChallengesOverride: ChallengeCard[] | null = null;
+let firestorePromptsOverride: DrawingPrompt[] | null = null;
+
+export function setFirestoreChallengesOverride(items: ChallengeCard[] | null): void {
+  firestoreChallengesOverride = items;
+}
+
+export function setFirestorePromptsOverride(items: DrawingPrompt[] | null): void {
+  firestorePromptsOverride = items;
+}
+
+export function getActiveBaseChallenges(): ChallengeCard[] {
+  return firestoreChallengesOverride ?? CHALLENGE_CARDS;
+}
+
+export function getActiveBasePrompts(): DrawingPrompt[] {
+  return firestorePromptsOverride ?? DRAWING_PROMPTS;
+}
+
+export function isUsingFirestoreChallengesCatalog(): boolean {
+  return firestoreChallengesOverride !== null;
+}
+
+export function isUsingFirestorePromptsCatalog(): boolean {
+  return firestorePromptsOverride !== null;
+}
+
 export function isPromptTitleInBase(
   title: string,
   customPrompts: DrawingPrompt[] = loadCustomPrompts(),
@@ -1557,7 +1590,7 @@ export function isPromptTitleInBase(
 ): boolean {
   const key = normalizeWordKey(title);
   if (!key) return false;
-  if (DRAWING_PROMPTS.some((p) => normalizeWordKey(p.title) === key)) return true;
+  if (getActiveBasePrompts().some((p) => normalizeWordKey(p.title) === key)) return true;
   if (customPrompts.some((p) => normalizeWordKey(p.title) === key)) return true;
   if (extraBuiltInTitles.some((t) => normalizeWordKey(t) === key)) return true;
   return false;
@@ -1577,8 +1610,10 @@ export function pickPromptForAges(
     return generateMashupPrompt(youngest, oldest, mode === 'delire' ? 'delire' : 'detournement');
   }
 
-  const savedCustom = loadCustomPrompts().filter((p) => !p.comicPanels);
-  const allPrompts = [...savedCustom, ...DRAWING_PROMPTS];
+  const basePrompts = getActiveBasePrompts();
+  const allPrompts = firestorePromptsOverride
+    ? basePrompts
+    : [...loadCustomPrompts().filter((p) => !p.comicPanels), ...basePrompts];
 
   let pool = allPrompts.filter((p) => {
     const modeOk = mode === 'all' || p.mode === mode;
@@ -1615,6 +1650,9 @@ function getAllowedIntensities(intensity: IntensityLevel, age: number): Intensit
 }
 
 export function getAllChallenges(customChallenges?: ChallengeCard[]): ChallengeCard[] {
+  if (firestoreChallengesOverride) {
+    return firestoreChallengesOverride;
+  }
   const custom = customChallenges ?? loadCustomChallenges();
   if (custom.length === 0) return CHALLENGE_CARDS;
   return [...custom, ...CHALLENGE_CARDS];

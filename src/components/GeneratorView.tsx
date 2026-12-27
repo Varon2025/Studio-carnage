@@ -6,6 +6,8 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  Cloud,
+  CloudUpload,
   Dices,
   Eye,
   EyeOff,
@@ -22,7 +24,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Unlock,
-  User,
   Users,
   Wand2,
   X,
@@ -32,6 +33,7 @@ import {
   AcceptedMission,
   ActiveDraw,
   Artist,
+  ArtistColorKey,
   CarnageMode,
   ChallengeCard,
   CustomWordBank,
@@ -77,6 +79,7 @@ import { AcceptedMissionsBoard } from './AcceptedMissionsBoard';
 import { PWAInstallButton } from './PWAInstallButton';
 import { GeminiDrawingCoach } from './GeminiDrawingCoach';
 import { ReferenceImagesPanel } from './ReferenceImagesPanel';
+import { PlayerSetupCard } from './PlayerSetupCard';
 
 interface GeneratorViewProps {
   artists: Artist[];
@@ -89,6 +92,10 @@ interface GeneratorViewProps {
   activeChildId?: string | null;
   activeChildName?: string | null;
   firestoreConnected?: boolean;
+  catalogRevision?: number;
+  fullCatalogSynced?: boolean;
+  catalogMigrating?: boolean;
+  onSeedFullCatalog?: () => void;
   draftReferenceImages: ReferenceImageItem[];
   onChangeDraftReferenceImages: (refs: ReferenceImageItem[]) => void;
   onAcceptMission: (payload: {
@@ -118,6 +125,13 @@ interface GeneratorViewProps {
   onToggleArtistActive: (artistId: string) => void;
   onSelectSoloArtist: (artistId: string) => void;
   onSelectArtistsGroup: (artistIds: string[]) => void;
+  onCreateArtistForSlot: (
+    name: string,
+    age: number,
+    color: ArtistColorKey,
+    slotIndex: number,
+    currentSlotIds: (string | null)[]
+  ) => Artist;
   onUpdateArtist: (id: string, patch: Partial<Artist>) => void;
   onNewDraw: () => void;
   onSelectSharedPrompt: (prompt: DrawingPrompt) => void;
@@ -140,6 +154,7 @@ interface GeneratorViewProps {
   onSelectModeAndDraw: (mode: CarnageMode) => void;
   onQuickSaveDrawing: () => void;
   onOpenFamilyGames: () => void;
+  onOpenMissionsView?: () => void;
 }
 
 type WizardStep = 'home' | 'game' | 'ideas' | 'challenges';
@@ -207,6 +222,10 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   activeChildId = null,
   activeChildName = null,
   firestoreConnected = false,
+  catalogRevision = 0,
+  fullCatalogSynced = false,
+  catalogMigrating = false,
+  onSeedFullCatalog,
   draftReferenceImages,
   onChangeDraftReferenceImages,
   onAcceptMission,
@@ -225,8 +244,9 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   onRemoveCustomChallenge,
   onUpdateSettings,
   onToggleArtistActive,
-  onSelectSoloArtist,
+  onSelectSoloArtist: _onSelectSoloArtist,
   onSelectArtistsGroup,
+  onCreateArtistForSlot,
   onUpdateArtist,
   onNewDraw,
   onSelectSharedPrompt,
@@ -249,6 +269,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   onSelectModeAndDraw,
   onQuickSaveDrawing,
   onOpenFamilyGames,
+  onOpenMissionsView,
 }) => {
   const [step, setStep] = useState<WizardStep>('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -860,121 +881,18 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
     }
   };
 
-  // Reusable 1-Tap Solo vs Multi Player Selector Bar ("Qui dessine ?")
-  const renderPlayersBar = () => {
-    const childArtists = artists.filter((a) => a.role !== 'parent');
-    const multiPresetIds =
-      childArtists.length >= 2
-        ? childArtists.map((a) => a.id)
-        : artists.slice(0, Math.min(2, artists.length)).map((a) => a.id);
-
-    return (
-      <div className="bg-white border border-zinc-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-zinc-500 flex items-center gap-1.5 mr-1">
-            {isSoloMode ? (
-              <User className="w-3.5 h-3.5 text-blue-700" />
-            ) : (
-              <Users className="w-3.5 h-3.5 text-blue-700" />
-            )}
-            <span>Qui dessine ?</span>
-          </span>
-
-          {/* Mode Toggle: Solo (1 joueur) vs Multi */}
-          <div className="inline-flex items-center p-0.5 bg-zinc-100 rounded-xl">
-            <button
-              type="button"
-              onClick={() => {
-                const targetId =
-                  (activeChildId && artists.some((a) => a.id === activeChildId)
-                    ? activeChildId
-                    : effectiveArtists[0]?.id) ?? artists[0]?.id;
-                if (targetId) onSelectSoloArtist(targetId);
-              }}
-              className={`px-2.5 py-1.5 min-h-[34px] text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                isSoloMode
-                  ? 'bg-white text-zinc-950 shadow-xs'
-                  : 'text-zinc-600 hover:text-zinc-900'
-              }`}
-            >
-              1 joueur (Solo)
-            </button>
-            {artists.length >= 2 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (isSoloMode) {
-                    onSelectArtistsGroup(multiPresetIds);
-                  }
-                }}
-                className={`px-2.5 py-1.5 min-h-[34px] text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                  !isSoloMode
-                    ? 'bg-white text-zinc-950 shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                Multi / Duel
-              </button>
-            )}
-          </div>
-
-          {/* Individual artist pills: in Solo mode, click switches to that solo artist; in Multi, toggles */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {artists.map((artist) => {
-              const colorStyle = ARTIST_COLOR_STYLES[artist.color];
-              const isSelected = artist.active;
-              return (
-                <button
-                  key={artist.id}
-                  type="button"
-                  onClick={() => {
-                    if (isSoloMode) {
-                      onSelectSoloArtist(artist.id);
-                    } else {
-                      onToggleArtistActive(artist.id);
-                    }
-                  }}
-                  title={
-                    isSoloMode
-                      ? `Choisir ${artist.name} en solo`
-                      : isSelected
-                        ? `Retirer ${artist.name} de la manche`
-                        : `Ajouter ${artist.name} à la manche`
-                  }
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                    isSelected
-                      ? `${colorStyle.softBg} ${colorStyle.border} text-zinc-950 ring-1 ring-inset ring-black/5`
-                      : 'bg-zinc-50 border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100'
-                  }`}
-                >
-                  <span
-                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                      isSelected ? colorStyle.swatch : 'bg-zinc-300'
-                    }`}
-                  />
-                  <span>{artist.name}</span>
-                  <span className="text-[10px] font-mono opacity-70">{artist.age}a</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <span className="text-[11px] font-semibold text-blue-700 hidden sm:inline">
-          {isSoloMode && soloArtist
-            ? `Mode Solo · ${soloArtist.name} uniquement`
-            : `${effectiveArtists.length} joueurs · ${playersHeadline}`}
-        </span>
-      </div>
-    );
-  };
-
   // Reusable Guided Top Bar for Steps 1, 2, 3
   const renderGuidedHeader = () => {
+    const step3Label =
+      isSoloMode && soloArtist
+        ? `Défis (${soloArtist.name})`
+        : effectiveArtists.length === 2
+          ? 'Défis VS'
+          : `Défis (${effectiveArtists.length} joueurs)`;
     const stepsList: { id: Exclude<WizardStep, 'home'>; num: string; label: string }[] = [
       { id: 'game', num: '1', label: 'Jeu' },
       { id: 'ideas', num: '2', label: 'Thème & Idée' },
-      { id: 'challenges', num: '3', label: isSoloMode && soloArtist ? `Défis (${soloArtist.name})` : 'Défis VS' },
+      { id: 'challenges', num: '3', label: step3Label },
     ];
     const currentIndex = stepsList.findIndex((s) => s.id === step);
 
@@ -1044,7 +962,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
           </button>
         </div>
 
-        {renderPlayersBar()}
+        <PlayerSetupCard
+          artists={artists}
+          compact
+          onApplySelectedArtists={onSelectArtistsGroup}
+          onCreateArtistForSlot={onCreateArtistForSlot}
+        />
       </div>
     );
   };
@@ -1070,6 +993,21 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onOpenMissionsView && (
+                <button
+                  type="button"
+                  onClick={onOpenMissionsView}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-extrabold text-emerald-950 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 rounded-xl transition-colors cursor-pointer"
+                >
+                  <BookmarkCheck className="w-4 h-4 text-emerald-700" />
+                  <span>Reprendre un dessin</span>
+                  {acceptedMissions.filter((m) => m.status === 'active').length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-emerald-700 text-white text-[10px] font-mono font-bold tabular-nums">
+                      {acceptedMissions.filter((m) => m.status === 'active').length}
+                    </span>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onQuickExpressPlay}
@@ -1115,8 +1053,44 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             </div>
           </section>
 
-          {/* 1-Tap Solo vs Multi Player Selector right on Home */}
-          {renderPlayersBar()}
+          {/* Step 0A: Ask player count (1, 2, 3...) and pick or create Joueur 1, 2, 3... right at the start */}
+          <PlayerSetupCard
+            artists={artists}
+            onApplySelectedArtists={onSelectArtistsGroup}
+            onCreateArtistForSlot={onCreateArtistForSlot}
+          />
+
+          {/* Optional 1-click Full Catalog Migration Banner to Firebase */}
+          {firestoreConnected && !fullCatalogSynced && onSeedFullCatalog && (
+            <section className="bg-blue-50/80 border border-blue-200 rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
+                  <CloudUpload className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-zinc-950">
+                    Basculer tout le catalogue sur Firebase (mots, défis & sujets)
+                  </p>
+                  <p className="text-xs text-zinc-600">
+                    1 clic pour copier les {liveTotalWordCount.toLocaleString('fr-FR')} mots, {liveTotalChallengeCount} défis et tous les sujets dans ta base Firestore (3 documents seulement, tout devient modifiable et supprimable).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={catalogMigrating}
+                onClick={onSeedFullCatalog}
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+              >
+                {catalogMigrating ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Cloud className="w-4 h-4" />
+                )}
+                <span>{catalogMigrating ? 'Synchronisation en cours…' : 'Tout basculer sur Firebase'}</span>
+              </button>
+            </section>
+          )}
 
           {/* Three Big Illustrated Main Action Cards: JOUER vs CHARGER UN DESSIN vs JEUX EN FAMILLE */}
           <section
@@ -1143,17 +1117,21 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                   <p className="text-xs font-bold text-blue-700 uppercase tracking-wider">
                     {isSoloMode && soloArtist
                       ? `Mode Solo · ${soloArtist.name} (${soloArtist.age} ans)`
-                      : 'Parcours guidé en 3 étapes'}
+                      : effectiveArtists.length === 2
+                        ? `Duel à 2 · ${playersHeadline}`
+                        : `Session à ${effectiveArtists.length} joueurs`}
                   </p>
                   <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950 leading-tight">
                     {isSoloMode && soloArtist
                       ? `Choisir un dessin pour ${soloArtist.name}`
-                      : 'Jouer & lancer un duel'}
+                      : effectiveArtists.length === 2
+                        ? 'Jouer & lancer un duel'
+                        : `Jouer à ${effectiveArtists.length} joueurs`}
                   </h2>
                   <p className="text-sm text-zinc-600 leading-relaxed">
                     {isSoloMode && soloArtist
                       ? `Choisis un dessin, un thème et un défi rien que pour ${soloArtist.name}, avec fiche mission, conseils Gemini et images de référence !`
-                      : `Choisissez un jeu, piochez une idée ou un mashup Gemini, puis découvrez les défis ${playersHeadline}.`}
+                      : `Choisissez un jeu, piochez une idée ou un mashup Gemini, puis découvrez les défis pour ${playersHeadline}.`}
                   </p>
                 </div>
 
@@ -1162,7 +1140,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                   <span>
                     {isSoloMode && soloArtist
                       ? `Préparer le dessin de ${soloArtist.name}`
-                      : 'Commencer une partie'}
+                      : `Commencer à ${effectiveArtists.length} joueurs`}
                   </span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                 </div>
@@ -2743,7 +2721,38 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
 
               <button
                 type="button"
-                onClick={onStartContest}
+                onClick={() => {
+                  const saveArtistId = isSoloMode && soloArtist ? soloArtist.id : 'all';
+                  const saveArtistName =
+                    isSoloMode && soloArtist ? soloArtist.name : playersHeadline;
+                  const soloAssign = soloArtist
+                    ? draw.assignments.find((a) => a.artistId === soloArtist.id)
+                    : null;
+                  const missionPrompt =
+                    draw.sharedPrompt ?? soloAssign?.prompt ?? draw.assignments[0]?.prompt ?? null;
+                  const missionChallenges =
+                    isSoloMode && soloAssign
+                      ? draw.distributionMode === 'shared_identical'
+                        ? draw.sharedChallenges
+                        : soloAssign.challenges
+                      : draw.distributionMode === 'shared_identical'
+                        ? draw.sharedChallenges
+                        : draw.assignments.flatMap((a) => a.challenges).slice(0, 6);
+
+                  if (missionPrompt) {
+                    onAcceptMission({
+                      artistId: saveArtistId,
+                      artistName: saveArtistName,
+                      gameType: activeGame,
+                      prompt: missionPrompt,
+                      challenges: missionChallenges,
+                      drawSnapshot: draw,
+                      referenceImages: draftReferenceImages,
+                      openBrief: false,
+                    });
+                  }
+                  onStartContest();
+                }}
                 className={`inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[52px] text-sm sm:text-base font-extrabold text-white active:scale-[0.99] rounded-xl transition-all cursor-pointer ${
                   activeGame === 'rotating_sheet'
                     ? 'bg-red-600 hover:bg-red-700'
@@ -2784,6 +2793,11 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
         initialCategory={wordBankCategory}
         customWords={customWords}
         customPrompts={customPrompts}
+        catalogRevision={catalogRevision}
+        firestoreConnected={firestoreConnected}
+        fullCatalogSynced={fullCatalogSynced}
+        catalogMigrating={catalogMigrating}
+        onSeedFullCatalog={onSeedFullCatalog}
         onAddCustomWord={onAddCustomWord}
         onRemoveCustomWord={onRemoveCustomWord}
         onRemoveCustomPrompt={onRemoveCustomPrompt}
@@ -2798,6 +2812,11 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
         initialTab={challengeBankTab}
         ages={artists.filter((a) => a.active).map((a) => a.age)}
         customChallenges={customChallenges}
+        catalogRevision={catalogRevision}
+        firestoreConnected={firestoreConnected}
+        fullCatalogSynced={fullCatalogSynced}
+        catalogMigrating={catalogMigrating}
+        onSeedFullCatalog={onSeedFullCatalog}
         onAddCustomChallenge={onAddCustomChallenge}
         onAddMultipleCustomChallenges={onAddMultipleCustomChallenges}
         onRemoveCustomChallenge={onRemoveCustomChallenge}

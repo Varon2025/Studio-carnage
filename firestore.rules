@@ -221,6 +221,135 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // --- Validation Blueprints: Full Family Catalog (/users/{userId}/catalog/{catalogId}) ---
+    function isValidCatalogWordList(listVal) {
+      return listVal is list
+        && listVal.size() <= 800
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 60));
+    }
+
+    function isValidCatalogWordsMap(cats) {
+      return cats is map
+        && cats.keys().hasAll([
+          'animal', 'adjectif', 'objet', 'personnage', 'celebrites', 'tendances',
+          'manga', 'bd', 'jeux_video', 'cinema_series', 'mythologie', 'sport',
+          'musique', 'espace_scifi', 'magie_fantasy', 'maison_ecole',
+          'emotions_expressions', 'action', 'nourriture', 'lieu', 'vehicule',
+          'costume', 'nature', 'style'
+        ])
+        && cats.keys().hasOnly([
+          'animal', 'adjectif', 'objet', 'personnage', 'celebrites', 'tendances',
+          'manga', 'bd', 'jeux_video', 'cinema_series', 'mythologie', 'sport',
+          'musique', 'espace_scifi', 'magie_fantasy', 'maison_ecole',
+          'emotions_expressions', 'action', 'nourriture', 'lieu', 'vehicule',
+          'costume', 'nature', 'style'
+        ])
+        && isValidCatalogWordList(cats.animal)
+        && isValidCatalogWordList(cats.adjectif)
+        && isValidCatalogWordList(cats.objet)
+        && isValidCatalogWordList(cats.personnage)
+        && isValidCatalogWordList(cats.celebrites)
+        && isValidCatalogWordList(cats.tendances)
+        && isValidCatalogWordList(cats.manga)
+        && isValidCatalogWordList(cats.bd)
+        && isValidCatalogWordList(cats.jeux_video)
+        && isValidCatalogWordList(cats.cinema_series)
+        && isValidCatalogWordList(cats.mythologie)
+        && isValidCatalogWordList(cats.sport)
+        && isValidCatalogWordList(cats.musique)
+        && isValidCatalogWordList(cats.espace_scifi)
+        && isValidCatalogWordList(cats.magie_fantasy)
+        && isValidCatalogWordList(cats.maison_ecole)
+        && isValidCatalogWordList(cats.emotions_expressions)
+        && isValidCatalogWordList(cats.action)
+        && isValidCatalogWordList(cats.nourriture)
+        && isValidCatalogWordList(cats.lieu)
+        && isValidCatalogWordList(cats.vehicule)
+        && isValidCatalogWordList(cats.costume)
+        && isValidCatalogWordList(cats.nature)
+        && isValidCatalogWordList(cats.style);
+    }
+
+    function isValidCatalogWordsDoc(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'version', 'categories', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'version', 'categories', 'createdAt', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.version is int && data.version >= 1 && data.version <= 1000
+        && isValidCatalogWordsMap(data.categories)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogChallengesList(items) {
+      return items is list
+        && items.size() <= 400
+        && (
+          items.size() == 0
+          || (
+            items[0] is map
+            && items[0].keys().hasAll(['id', 'title', 'detail', 'category', 'intensity', 'minAge', 'maxAge', 'isCustom'])
+            && items[0].keys().hasOnly(['id', 'title', 'detail', 'category', 'intensity', 'minAge', 'maxAge', 'isCustom'])
+            && items[0].id is string && items[0].id.size() >= 1 && items[0].id.size() <= 64
+            && items[0].title is string && items[0].title.size() >= 1 && items[0].title.size() <= 100
+            && items[0].detail is string && items[0].detail.size() >= 1 && items[0].detail.size() <= 300
+            && items[0].category is string && isValidChallengeCategory(items[0].category)
+            && items[0].intensity is string && isValidChallengeIntensity(items[0].intensity)
+            && items[0].minAge is int && items[0].minAge >= 4 && items[0].minAge <= 99
+            && items[0].maxAge is int && items[0].maxAge >= 4 && items[0].maxAge <= 120
+            && items[0].isCustom is bool
+          )
+        );
+    }
+
+    function isValidCatalogChallengesDoc(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'version', 'items', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'version', 'items', 'createdAt', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.version is int && data.version >= 1 && data.version <= 1000
+        && isValidCatalogChallengesList(data.items)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogPromptsList(items) {
+      return items is list
+        && items.size() <= 500
+        && (
+          items.size() == 0
+          || (
+            items[0] is map
+            && items[0].keys().hasAll([
+              'id', 'title', 'spark', 'carnageTip', 'mode', 'minAge', 'maxAge',
+              'isMashup', 'isAiGenerated', 'isCustom'
+            ])
+            && items[0].keys().hasOnly([
+              'id', 'title', 'spark', 'carnageTip', 'mode', 'minAge', 'maxAge',
+              'isMashup', 'isAiGenerated', 'isCustom'
+            ])
+            && items[0].id is string && items[0].id.size() >= 1 && items[0].id.size() <= 64
+            && items[0].title is string && items[0].title.size() >= 1 && items[0].title.size() <= 180
+            && items[0].spark is string && items[0].spark.size() <= 450
+            && items[0].carnageTip is string && items[0].carnageTip.size() <= 320
+            && items[0].mode is string && isValidPromptMode(items[0].mode)
+            && items[0].minAge is int && items[0].minAge >= 4 && items[0].minAge <= 99
+            && items[0].maxAge is int && items[0].maxAge >= 4 && items[0].maxAge <= 120
+            && items[0].isMashup is bool
+            && items[0].isAiGenerated is bool
+            && items[0].isCustom is bool
+          )
+        );
+    }
+
+    function isValidCatalogPromptsDoc(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'version', 'items', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'version', 'items', 'createdAt', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.version is int && data.version >= 1 && data.version <= 1000
+        && isValidCatalogPromptsList(data.items)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCustomWord(data, wordId, userId) {
       return data.keys().hasAll(['id', 'ownerUid', 'word', 'category', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'ownerUid', 'word', 'category', 'createdAt', 'updatedAt'])
@@ -339,19 +468,24 @@ service cloud.firestore {
           'referenceImages', 'status', 'completedAtIso', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'acceptedAtIso', 'artistId', 'artistName', 'gameType',
-          'themeMode', 'graphicStyleTitle', 'graphicStyleInstruction',
+          'id', 'ownerUid', 'acceptedAtIso', 'artistId', 'artistName', 'participantArtistIds',
+          'gameType', 'themeMode', 'durationMinutes', 'intensity',
+          'graphicStyleTitle', 'graphicStyleInstruction',
           'promptTitle', 'promptSpark', 'promptCarnageTip', 'promptMode',
           'promptWords', 'promptComicPanels', 'challenges', 'expectedSummary',
-          'geminiTips', 'referenceImages', 'status', 'completedAtIso', 'createdAt', 'updatedAt'
+          'geminiTips', 'referenceImages', 'status', 'completedAtIso',
+          'driveRefFolderUrl', 'driveDrawingUrl', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == missionId && isValidId(data.id)
         && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
         && data.acceptedAtIso is string && data.acceptedAtIso.size() >= 1 && data.acceptedAtIso.size() <= 40
         && data.artistId is string && data.artistId.size() >= 1 && data.artistId.size() <= 64
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 80
+        && (!('participantArtistIds' in data) || isValidMissionStringList(data.participantArtistIds, 10, 64))
         && data.gameType is string && isValidGameType(data.gameType)
         && data.themeMode is string && isValidThemeMode(data.themeMode)
+        && (!('durationMinutes' in data) || (data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 180))
+        && (!('intensity' in data) || (data.intensity is string && isValidChallengeIntensity(data.intensity)))
         && data.graphicStyleTitle is string && data.graphicStyleTitle.size() <= 80
         && data.graphicStyleInstruction is string && data.graphicStyleInstruction.size() <= 240
         && data.promptTitle is string && data.promptTitle.size() >= 1 && data.promptTitle.size() <= 200
@@ -366,6 +500,8 @@ service cloud.firestore {
         && isValidMissionReferences(data.referenceImages)
         && data.status is string && data.status in ['active', 'completed']
         && data.completedAtIso is string && data.completedAtIso.size() <= 40
+        && (!('driveRefFolderUrl' in data) || (data.driveRefFolderUrl is string && data.driveRefFolderUrl.size() <= 500))
+        && (!('driveDrawingUrl' in data) || (data.driveDrawingUrl is string && data.driveDrawingUrl.size() <= 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -407,6 +543,44 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['artists', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      match /catalog/{catalogId} {
+        allow get: if isOwner(userId) && catalogId in ['words', 'challenges', 'prompts'];
+        allow list: if false;
+
+        allow create: if isOwner(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (catalogId == 'words' && isValidCatalogWordsDoc(incoming(), userId))
+            || (catalogId == 'challenges' && isValidCatalogChallengesDoc(incoming(), userId))
+            || (catalogId == 'prompts' && isValidCatalogPromptsDoc(incoming(), userId))
+          );
+
+        allow update: if isOwner(userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              catalogId == 'words'
+              && isValidCatalogWordsDoc(incoming(), userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['categories', 'version', 'updatedAt'])
+            )
+            || (
+              catalogId == 'challenges'
+              && isValidCatalogChallengesDoc(incoming(), userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'version', 'updatedAt'])
+            )
+            || (
+              catalogId == 'prompts'
+              && isValidCatalogPromptsDoc(incoming(), userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'version', 'updatedAt'])
+            )
+          );
 
         allow delete: if false;
       }
@@ -505,8 +679,10 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            // Action 1: Toggle mission status (complete or reopen)
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAtIso', 'updatedAt'])
+            // Action 1: Toggle mission status (complete or reopen) and optionally record Drive /réf & drawing archive links
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'completedAtIso', 'driveRefFolderUrl', 'driveDrawingUrl', 'updatedAt'
+            ])
             ||
             // Action 2: Attach or update Gemini advice tips & summary
             incoming().diff(existing()).affectedKeys().hasOnly(['geminiTips', 'expectedSummary', 'updatedAt'])
@@ -514,11 +690,12 @@ service cloud.firestore {
             // Action 3: Add / reorder / remove reference images
             incoming().diff(existing()).affectedKeys().hasOnly(['referenceImages', 'updatedAt'])
             ||
-            // Action 4: Refresh an active mission's challenges/theme/prompt
+            // Action 4: Refresh an active mission's players/duration/challenges/theme/prompt
             (
               existing().status == 'active'
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'acceptedAtIso', 'artistId', 'artistName', 'gameType', 'themeMode',
+                'acceptedAtIso', 'artistId', 'artistName', 'participantArtistIds',
+                'gameType', 'themeMode', 'durationMinutes', 'intensity',
                 'graphicStyleTitle', 'graphicStyleInstruction', 'promptTitle', 'promptSpark',
                 'promptCarnageTip', 'promptMode', 'promptWords', 'promptComicPanels',
                 'challenges', 'expectedSummary', 'geminiTips', 'referenceImages', 'updatedAt'

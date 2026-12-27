@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Cloud,
+  CloudUpload,
   Flame,
   Loader2,
   Plus,
@@ -20,7 +22,7 @@ import {
 } from '../types';
 import {
   CATEGORY_LABELS,
-  CHALLENGE_CARDS,
+  getAllChallenges,
   INTENSITY_LABELS,
   isChallengeTitleInBase,
   normalizeWordKey,
@@ -32,6 +34,11 @@ interface ChallengeBankExplorerModalProps {
   initialTab?: 'browse' | 'gemini';
   ages: number[];
   customChallenges: ChallengeCard[];
+  catalogRevision?: number;
+  firestoreConnected?: boolean;
+  fullCatalogSynced?: boolean;
+  catalogMigrating?: boolean;
+  onSeedFullCatalog?: () => void;
   onAddCustomChallenge: (challenge: ChallengeCard) => void;
   onAddMultipleCustomChallenges: (challenges: ChallengeCard[]) => void;
   onRemoveCustomChallenge: (challengeId: string) => void;
@@ -61,6 +68,11 @@ export const ChallengeBankExplorerModal: React.FC<ChallengeBankExplorerModalProp
   initialTab = 'browse',
   ages,
   customChallenges,
+  catalogRevision = 0,
+  firestoreConnected = false,
+  fullCatalogSynced = false,
+  catalogMigrating = false,
+  onSeedFullCatalog,
   onAddCustomChallenge,
   onAddMultipleCustomChallenges,
   onRemoveCustomChallenge,
@@ -113,8 +125,8 @@ export const ChallengeBankExplorerModal: React.FC<ChallengeBankExplorerModalProp
   );
 
   const allChallenges = useMemo(
-    () => [...customChallenges, ...CHALLENGE_CARDS],
-    [customChallenges]
+    () => getAllChallenges(customChallenges),
+    [customChallenges, catalogRevision]
   );
 
   const normalizedQuery = normalizeWordKey(query.trim());
@@ -271,14 +283,37 @@ export const ChallengeBankExplorerModal: React.FC<ChallengeBankExplorerModalProp
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer la base des défis"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {firestoreConnected && fullCatalogSynced && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
+                <Cloud className="w-3.5 h-3.5 text-emerald-600" />
+                <span>100 % sur Firebase</span>
+              </span>
+            )}
+            {firestoreConnected && !fullCatalogSynced && onSeedFullCatalog && (
+              <button
+                type="button"
+                disabled={catalogMigrating}
+                onClick={onSeedFullCatalog}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                {catalogMigrating ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-3.5 h-3.5" />
+                )}
+                <span>{catalogMigrating ? 'Transfert…' : 'Tout basculer sur Firebase'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer la base des défis"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Mode Switcher Bar */}
@@ -645,12 +680,16 @@ export const ChallengeBankExplorerModal: React.FC<ChallengeBankExplorerModalProp
                           <p className="text-xs text-zinc-600 leading-relaxed">{card.detail}</p>
                         </div>
 
-                        {isCustom && (
+                        {(isCustom || fullCatalogSynced) && (
                           <button
                             type="button"
                             onClick={() => onRemoveCustomChallenge(card.id)}
                             aria-label={`Supprimer le défi ${card.title}`}
-                            title="Retirer ce défi ajouté"
+                            title={
+                              fullCatalogSynced
+                                ? 'Retirer ce défi de ta base Firebase'
+                                : 'Retirer ce défi ajouté'
+                            }
                             className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />

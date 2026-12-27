@@ -502,6 +502,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "participantArtistIds": {
+          "type": "array",
+          "description": "Optional ordered list (max 10) of artist IDs participating in this mission."
+        },
         "gameType": {
           "type": "string",
           "enum": ["classic", "rotating_sheet", "word_clash", "comic_3_panels"]
@@ -509,6 +513,15 @@
         "themeMode": {
           "type": "string",
           "enum": ["all", "delire", "gribouillis", "detournement", "bd"]
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Optional planned drawing duration in minutes (1..180)."
+        },
+        "intensity": {
+          "type": "string",
+          "enum": ["cool", "pimente", "carnage"],
+          "description": "Optional challenge intensity used for this mission."
         },
         "graphicStyleTitle": {
           "type": "string",
@@ -567,6 +580,16 @@
           "type": "string",
           "maxLength": 40
         },
+        "driveRefFolderUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional Google Drive folder link where mission references were archived (/réf)."
+        },
+        "driveDrawingUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional Google Drive link to the finished uploaded drawing."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -600,6 +623,90 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "FamilyCatalogWords": {
+      "title": "FamilyCatalogWords",
+      "description": "Full editable word bank catalog (all 24 categories, built-in + family words) stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "version": {
+          "type": "integer"
+        },
+        "categories": {
+          "type": "object",
+          "description": "Map of the 24 WordBankCategory keys, each holding up to 800 strings (max 60 chars each)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "version", "categories", "createdAt", "updatedAt"]
+    },
+    "FamilyCatalogChallenges": {
+      "title": "FamilyCatalogChallenges",
+      "description": "Full editable drawing challenges catalog (built-in + custom challenges) stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "version": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list (max 400) of challenge cards."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "version", "items", "createdAt", "updatedAt"]
+    },
+    "FamilyCatalogPrompts": {
+      "title": "FamilyCatalogPrompts",
+      "description": "Full editable drawing prompts catalog (built-in + custom prompts) stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "version": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list (max 500) of drawing prompt cards."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "version", "items", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -626,6 +733,24 @@
         "$ref": "#/entities/FamilyStudioProfile"
       },
       "description": "Owner family studio profile (artists roster and scores)."
+    },
+    "/users/{userId}/catalog/words": {
+      "schema": {
+        "$ref": "#/entities/FamilyCatalogWords"
+      },
+      "description": "Full family word bank catalog across all 24 categories."
+    },
+    "/users/{userId}/catalog/challenges": {
+      "schema": {
+        "$ref": "#/entities/FamilyCatalogChallenges"
+      },
+      "description": "Full family drawing challenges catalog."
+    },
+    "/users/{userId}/catalog/prompts": {
+      "schema": {
+        "$ref": "#/entities/FamilyCatalogPrompts"
+      },
+      "description": "Full family drawing prompts catalog."
     },
     "/users/{userId}/customWords/{wordId}": {
       "schema": {

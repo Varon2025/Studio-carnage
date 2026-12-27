@@ -2,8 +2,11 @@ import React from 'react';
 import {
   BookOpen,
   CheckCircle2,
+  Clock,
   Cloud,
+  ExternalLink,
   Flame,
+  FolderOpen,
   ImagePlus,
   Palette,
   Play,
@@ -92,6 +95,30 @@ export const MissionBriefPanel: React.FC<MissionBriefPanelProps> = ({
                     : `Collectif · ${mission.artistName}`}
                 </span>
               </span>
+              {mission.durationMinutes && (
+                <>
+                  <span className="text-zinc-500">·</span>
+                  <span className="text-zinc-300 inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>{mission.durationMinutes} min</span>
+                  </span>
+                </>
+              )}
+              {mission.driveRefFolderUrl && (
+                <>
+                  <span className="text-zinc-500">·</span>
+                  <a
+                    href={mission.driveRefFolderUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-blue-300 hover:text-blue-200 font-semibold underline"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>Dossier Drive /réf</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </>
+              )}
             </div>
 
             <h2 className="font-display font-extrabold text-2xl sm:text-3xl leading-tight">
