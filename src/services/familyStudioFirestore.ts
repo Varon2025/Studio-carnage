@@ -492,9 +492,9 @@ export async function upsertMissionToFirestore(
   const driveDrawingUrl = String(mission.driveDrawingUrl || '').trim().slice(0, 495);
 
   const updatableActiveFields = {
-    acceptedAtIso: (mission.acceptedAtIso || new Date().toISOString()).slice(0, 40),
-    artistId: String(mission.artistId || 'all').slice(0, 64),
-    artistName: (mission.artistName || 'Famille').trim().slice(0, 80),
+    acceptedAtIso: (mission.acceptedAtIso || new Date().toISOString()).trim().slice(0, 40) || new Date().toISOString(),
+    artistId: (String(mission.artistId || 'all').trim().slice(0, 64)) || 'all',
+    artistName: (mission.artistName || 'Famille').trim().slice(0, 80) || 'Famille',
     participantArtistIds,
     gameType,
     themeMode,
@@ -502,7 +502,7 @@ export async function upsertMissionToFirestore(
     intensity,
     graphicStyleTitle: (mission.graphicStyle?.title || '').trim().slice(0, 80),
     graphicStyleInstruction: (mission.graphicStyle?.instruction || '').trim().slice(0, 240),
-    promptTitle: (mission.prompt.title || 'Dessin libre').trim().slice(0, 200),
+    promptTitle: (mission.prompt.title || 'Dessin libre').trim().slice(0, 200) || 'Dessin libre',
     promptSpark: (mission.prompt.spark || '').trim().slice(0, 500),
     promptCarnageTip: (mission.prompt.carnageTip || '').trim().slice(0, 320),
     promptMode,
@@ -578,7 +578,8 @@ export async function updateMissionTipsInFirestore(
   uid: string,
   missionIdRaw: string,
   geminiTips: MissionGeminiTips,
-  expectedSummary?: string
+  expectedSummary?: string,
+  fallbackMission?: AcceptedMission
 ): Promise<void> {
   if (!uid || !missionIdRaw) return;
   const missionId = sanitizeFirestoreId(missionIdRaw, 'mission');
@@ -594,6 +595,18 @@ export async function updateMissionTipsInFirestore(
   try {
     await updateDoc(doc(db, 'users', uid, 'missions', missionId), patch);
   } catch (err) {
+    if (fallbackMission) {
+      await upsertMissionToFirestore(uid, {
+        ...fallbackMission,
+        id: missionId,
+        geminiTips,
+        expectedSummary:
+          typeof expectedSummary === 'string' && expectedSummary.trim().length > 0
+            ? expectedSummary.trim()
+            : fallbackMission.expectedSummary,
+      });
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -601,7 +614,8 @@ export async function updateMissionTipsInFirestore(
 export async function updateMissionReferencesInFirestore(
   uid: string,
   missionIdRaw: string,
-  referenceImages: ReferenceImageItem[]
+  referenceImages: ReferenceImageItem[],
+  fallbackMission?: AcceptedMission
 ): Promise<void> {
   if (!uid || !missionIdRaw) return;
   const missionId = sanitizeFirestoreId(missionIdRaw, 'mission');
@@ -612,6 +626,14 @@ export async function updateMissionReferencesInFirestore(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    if (fallbackMission) {
+      await upsertMissionToFirestore(uid, {
+        ...fallbackMission,
+        id: missionId,
+        referenceImages,
+      });
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }

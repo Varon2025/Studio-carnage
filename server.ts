@@ -12,6 +12,7 @@ import {
   generatePhotoAwardsWithGemini,
 } from './server/geminiService.ts';
 import { attachTraitRapideServer } from './server/traitRapideServer.ts';
+import { resolveReferenceImageFromUrl } from './server/referenceImageService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -123,6 +124,27 @@ async function startServer() {
         err instanceof Error && err.message
           ? err.message
           : 'Erreur lors de la remise des prix rigolos avec Gemini.';
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/reference-image', async (req, res) => {
+    try {
+      const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+      const resolved = await resolveReferenceImageFromUrl(rawUrl);
+      res.json(resolved);
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'statusCode' in err &&
+        typeof (err as { statusCode?: unknown }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 500;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Impossible de récupérer cette image depuis le lien.';
       res.status(status).json({ error: message });
     }
   });

@@ -27,6 +27,8 @@ import gameRotatingSheetImg from '../assets/images/game_rotating_sheet_179827714
 import gameWordClashImg from '../assets/images/game_word_clash_1798277147375.jpg';
 import gameComicStripImg from '../assets/images/game_comic_strip_1798277148103.jpg';
 import hubFamilyGamesImg from '../assets/images/hub_family_games_1798279014692.jpg';
+import hubFamilyMissionsImg from '../assets/images/hub_family_missions_1798367463119.jpg';
+import hubMonBookImg from '../assets/images/hub_mon_book_1798368037981.jpg';
 import {
   CATEGORY_COUNT,
   DUO_CATEGORY_PRESETS,
@@ -78,6 +80,8 @@ export const STUDIO_ASSETS = {
   gameWordClash: gameWordClashImg,
   gameComicStrip: gameComicStripImg,
   hubFamilyGames: hubFamilyGamesImg,
+  hubFamilyMissions: hubFamilyMissionsImg,
+  hubMonBook: hubMonBookImg,
 } as const;
 
 export interface AgeTierMeta {

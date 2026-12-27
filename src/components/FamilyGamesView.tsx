@@ -45,6 +45,7 @@ const PAPER_GAME_CARDS: {
   id: Exclude<FamilyGameId, 'hub' | 'trait_rapide'>;
   title: string;
   players: string;
+  minPlayers: number;
   duration: string;
   tagline: string;
   icon: typeof ShieldAlert;
@@ -57,6 +58,7 @@ const PAPER_GAME_CARDS: {
     id: 'imposteur',
     title: 'L’Imposteur du Dessin',
     players: '3 à 8 joueurs',
+    minPlayers: 3,
     duration: '5 min',
     tagline:
       'Tout le monde connaît le mot secret sauf 1 Imposteur ! Chacun trace 1 trait sur la même feuille, puis votez pour démasquer le bluffeur.',
@@ -70,6 +72,7 @@ const PAPER_GAME_CARDS: {
     id: 'cadavre_exquis',
     title: 'Cadavre Exquis plié',
     players: '2 à 6 joueurs',
+    minPlayers: 2,
     duration: '5 min',
     tagline:
       'Feuille A4 pliée en 3 : on dessine la tête, on plie et on passe au voisin pour le corps, puis les pieds… avant de tout déplier ensemble !',
@@ -83,6 +86,7 @@ const PAPER_GAME_CARDS: {
     id: 'dessin_dicte',
     title: 'Le Dessin Dicté (À l’aveugle)',
     players: '2 à 8 joueurs',
+    minPlayers: 2,
     duration: '3 min',
     tagline:
       'Un Chef d’orchestre voit le sujet secret et le dicte uniquement avec des formes géométriques (ronds, triangles, traits) !',
@@ -96,6 +100,7 @@ const PAPER_GAME_CARDS: {
     id: 'chrono_escalade',
     title: 'Chrono Escalade (10 s → 30 s → 2 min)',
     players: '1 à 8 joueurs',
+    minPlayers: 1,
     duration: '3 min',
     tagline:
       'Le même sujet dessiné 3 fois de suite : 10 secondes de panique, 30 secondes de survie, puis 2 minutes pour le chef-d’œuvre !',
@@ -118,6 +123,11 @@ export const FamilyGamesView: React.FC<FamilyGamesViewProps> = ({
   onQuickSaveDrawing,
 }) => {
   const [activeGame, setActiveGame] = useState<FamilyGameId>('hub');
+  const activePlayerCount = Math.max(1, familyArtists.filter((a) => a.active).length);
+  const isSolo = activePlayerCount === 1;
+  const visiblePaperGames = isSolo
+    ? PAPER_GAME_CARDS.filter((c) => c.minPlayers <= 1)
+    : PAPER_GAME_CARDS;
 
   if (activeGame === 'trait_rapide') {
     return (
@@ -184,13 +194,17 @@ export const FamilyGamesView: React.FC<FamilyGamesViewProps> = ({
         <div className="space-y-1.5">
           <div className="inline-flex items-center gap-2 text-xs font-bold text-amber-700 uppercase tracking-wider">
             <Gamepad2 className="w-4 h-4" />
-            <span>5 jeux d’ambiance en famille</span>
+            <span>
+              {isSolo ? 'Mode 1 joueur · Jeu solo rapide' : '5 jeux d’ambiance en famille'}
+            </span>
           </div>
           <h1 className="font-display font-extrabold text-3xl sm:text-4xl text-zinc-950 tracking-tight leading-tight">
-            Jeux famille
+            {isSolo ? 'Défi rapide en solo' : 'Jeux famille'}
           </h1>
           <p className="text-sm text-zinc-600 max-w-2xl">
-            Un jeu sur smartphones (<strong>Trait Rapide</strong>) et <strong>4 jeux rapides sur papier</strong> inspirés des meilleurs jeux de société — prêts en 1 clic autour de la table !
+            {isSolo
+              ? 'Un seul joueur sélectionné : voici le jeu chrono jouable en solo ! Choisis 2 joueurs ou plus sur l’Accueil pour débloquer les jeux de groupe.'
+              : 'Un jeu sur smartphones (Trait Rapide) et 4 jeux rapides sur papier inspirés des meilleurs jeux de société — prêts en 1 clic autour de la table !'}
           </p>
         </div>
 
@@ -219,18 +233,18 @@ export const FamilyGamesView: React.FC<FamilyGamesViewProps> = ({
         </div>
       </section>
 
-      {/* Section 1: 4 Paper Party Games */}
+      {/* Section 1: Paper Party Games (filtered to solo-only when 1 player) */}
       <section aria-label="Jeux sur papier autour de la table" className="space-y-3.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-display font-extrabold text-xl text-zinc-950 flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-blue-700" />
-            <span>Jeux sur papier autour de la table</span>
+            <span>{isSolo ? 'Jeu rapide sur papier (1 joueur)' : 'Jeux sur papier autour de la table'}</span>
           </h2>
-          <span className="text-xs text-zinc-500">1 seul écran au centre + feuilles & feutres</span>
+          <span className="text-xs text-zinc-500">1 seul écran + feuilles & feutres</span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-          {PAPER_GAME_CARDS.map((card) => {
+        <div className={`grid grid-cols-1 gap-4 sm:gap-5 ${isSolo ? '' : 'md:grid-cols-2'}`}>
+          {visiblePaperGames.map((card) => {
             const Icon = card.icon;
             return (
               <button
@@ -274,43 +288,45 @@ export const FamilyGamesView: React.FC<FamilyGamesViewProps> = ({
         </div>
       </section>
 
-      {/* Section 2: Trait Rapide (Digital Multi-Phone / Pass-and-Play) */}
-      <section aria-label="Jeu sur écrans et smartphones" className="space-y-3.5 pt-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display font-extrabold text-xl text-zinc-950 flex items-center gap-2">
-            <Smartphone className="w-5 h-5 text-amber-600" />
-            <span>Jeu sur ardoises tactiles (Multi-téléphones)</span>
-          </h2>
-          <span className="text-xs text-zinc-500">Chacun sur son smartphone avec un code à 4 lettres</span>
-        </div>
+      {/* Section 2: Trait Rapide (uniquement à partir de 2 joueurs) */}
+      {!isSolo && (
+        <section aria-label="Jeu sur écrans et smartphones" className="space-y-3.5 pt-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-display font-extrabold text-xl text-zinc-950 flex items-center gap-2">
+              <Smartphone className="w-5 h-5 text-amber-600" />
+              <span>Jeu sur ardoises tactiles (Multi-téléphones)</span>
+            </h2>
+            <span className="text-xs text-zinc-500">Chacun sur son smartphone avec un code à 4 lettres</span>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveGame('trait_rapide');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className="group w-full text-left bg-white border-2 border-zinc-200 hover:border-amber-500 rounded-3xl p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5 transition-all cursor-pointer"
-        >
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-xs font-bold text-amber-700 uppercase tracking-wider">
-              <Users className="w-4 h-4" />
-              <span>3 à 6 joueurs · 300 mots · Signal STOP !</span>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveGame('trait_rapide');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="group w-full text-left bg-white border-2 border-zinc-200 hover:border-amber-500 rounded-3xl p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5 transition-all cursor-pointer"
+          >
+            <div className="space-y-2 max-w-2xl">
+              <div className="inline-flex items-center gap-2 text-xs font-bold text-amber-700 uppercase tracking-wider">
+                <Users className="w-4 h-4" />
+                <span>3 à 6 joueurs · 300 mots · Signal STOP !</span>
+              </div>
+              <h3 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950">
+                Trait Rapide
+              </h3>
+              <p className="text-sm text-zinc-600 leading-relaxed">
+                Tout le monde dessine le même mot en direct sur son écran. Le premier qui fait deviner le mot crie <strong>STOP !</strong> — les autres doivent lâcher le doigt immédiatement !
+              </p>
             </div>
-            <h3 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950">
-              Trait Rapide
-            </h3>
-            <p className="text-sm text-zinc-600 leading-relaxed">
-              Tout le monde dessine le même mot en direct sur son écran. Le premier qui fait deviner le mot crie <strong>STOP !</strong> — les autres doivent lâcher le doigt immédiatement !
-            </p>
-          </div>
 
-          <div className="inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[50px] rounded-2xl bg-amber-500 group-hover:bg-amber-600 text-zinc-950 text-sm font-extrabold transition-colors whitespace-nowrap shrink-0">
-            <span>Lancer Trait Rapide</span>
-            <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-          </div>
-        </button>
-      </section>
+            <div className="inline-flex items-center justify-center gap-2 px-6 py-3.5 min-h-[50px] rounded-2xl bg-amber-500 group-hover:bg-amber-600 text-zinc-950 text-sm font-extrabold transition-colors whitespace-nowrap shrink-0">
+              <span>Lancer Trait Rapide</span>
+              <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+            </div>
+          </button>
+        </section>
+      )}
     </div>
   );
 };

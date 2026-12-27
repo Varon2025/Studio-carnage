@@ -7,6 +7,7 @@ import { STUDIO_ASSETS } from '../data/carnageData';
 interface GameModeMenuProps {
   activeGame: GameModeType;
   onSelectGame: (game: GameModeType) => void;
+  playerCount?: number;
   title?: string;
   subtitle?: string;
 }
@@ -40,9 +41,12 @@ const GAME_IMAGES: Record<GameModeType, { src: string; alt: string }> = {
 export const GameModeMenu: React.FC<GameModeMenuProps> = ({
   activeGame,
   onSelectGame,
+  playerCount = 2,
   title = 'Choisir un jeu',
   subtitle = 'Cliquez sur une carte pour configurer vos idées',
 }) => {
+  const visibleCards = GAME_MODE_CARDS.filter((card) => (card.minPlayers ?? 1) <= playerCount);
+
   return (
     <section aria-label="Choisir le type de jeu" className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -52,8 +56,12 @@ export const GameModeMenu: React.FC<GameModeMenuProps> = ({
         <p className="text-xs sm:text-sm text-zinc-500">{subtitle}</p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
-        {GAME_MODE_CARDS.map((card) => {
+      <div
+        className={`grid grid-cols-1 gap-4 sm:gap-5 ${
+          visibleCards.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+        }`}
+      >
+        {visibleCards.map((card) => {
           const Icon = GAME_ICONS[card.id];
           const visual = GAME_IMAGES[card.id];
           const isSelected = activeGame === card.id;

@@ -626,3 +626,130 @@ export async function uploadMissionReferencesToDrive(
     uploadedFilesCount,
   };
 }
+
+/**
+ * Immediately saves a single fetched/imported reference image into
+ * Google Drive folder: "dessins/<Prénom>/réf/"
+ */
+export async function uploadSingleReferenceImageToDrive(
+  accessToken: string,
+  params: {
+    artistName: string;
+    missionTitle?: string;
+    label: string;
+    dataUrl: string;
+    sourceUrl?: string;
+    dateIso?: string;
+    folderId?: string;
+  }
+): Promise<{
+  fileId: string;
+  fileName: string;
+  refFolderId: string;
+  refFolderUrl: string;
+  artistFolderName: string;
+}> {
+  if (!params.dataUrl || !params.dataUrl.startsWith('data:image/')) {
+    throw new Error('Image de référence invalide.');
+  }
+
+  const rootFolderId = params.folderId ?? (await findOrCreateDessinsFolder(accessToken)).id;
+  const childFolder = await findOrCreateChildFolder(accessToken, rootFolderId, params.artistName);
+  const refFolder = await findOrCreateChildFolder(accessToken, childFolder.id, 'réf');
+
+  const dateIso = params.dateIso ?? new Date().toISOString();
+  const safeMission = sanitizeReadableName(params.missionTitle || '', '', 34);
+  const safeLabel = sanitizeReadableName(params.label || 'reference', 'reference', 32);
+  const baseName = safeMission ? `${safeMission} - ref ${safeLabel}` : `ref ${safeLabel}`;
+
+  const imageBlob = dataUrlToBlob(params.dataUrl);
+  const mime = imageBlob.type.toLowerCase();
+  const ext = mime.includes('png')
+    ? 'png'
+    : mime.includes('webp')
+      ? 'webp'
+      : mime.includes('gif')
+        ? 'gif'
+        : 'jpg';
+  const fileName = buildDatedDrawingFilename(baseName, dateIso, ext);
+
+  const descriptionParts = [
+    `Référence « ${params.label} » (${childFolder.name})`,
+    params.missionTitle ? `Dessin : ${params.missionTitle}` : '',
+    params.sourceUrl ? `Source : ${sanitizeSafeHttpUrl(params.sourceUrl)}` : '',
+  ].filter(Boolean);
+
+  const uploaded = await uploadBlobToDriveFolder(accessToken, {
+    folderId: refFolder.id,
+    fileName,
+    blob: imageBlob,
+    description: descriptionParts.join(' · '),
+    appProperties: {
+      artistName: childFolder.name.slice(0, 80),
+      title: (params.missionTitle || params.label).slice(0, 90),
+      entryType: 'mission_reference',
+      dateIso: dateIso.slice(0, 30),
+    },
+  });
+
+  return {
+    fileId: uploaded.id,
+    fileName: uploaded.name || fileName,
+    refFolderId: refFolder.id,
+    refFolderUrl: refFolder.webViewLink,
+    artistFolderName: childFolder.name,
+  };
+}
+
+/**
+ * Lists image files stored inside each artist's "dessins/<Prénom>/réf/" folder
+ * so Mon Book can automatically arrange reference photos around matching drawings.
+ */
+export async function listDriveReferenceFiles(
+  accessToken: string,
+  childFolders: DriveChildFolder[]
+): Promise<DriveDrawingFile[]> {
+  if (!childFolders || childFolders.length === 0) return [];
+
+  const fetchRefsForChild = async (child: DriveChildFolder): Promise<DriveDrawingFile[]> => {
+    try {
+      const refFolderQuery = encodeURIComponent(
+        `'${child.id}' in parents and name='réf' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+      );
+      const refFolderRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${refFolderQuery}&pageSize=5&fields=files(id,name)`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      const refFolderData = (await handleDriveResponse(refFolderRes)) as {
+        files?: { id: string; name: string }[];
+      };
+      const refFolder = refFolderData.files?.[0];
+      if (!refFolder) return [];
+
+      const imgsQuery = encodeURIComponent(
+        `'${refFolder.id}' in parents and mimeType contains 'image/' and trashed=false`
+      );
+      const imgsRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${imgsQuery}&orderBy=createdTime%20desc&pageSize=60&fields=files(id,name,mimeType,createdTime,webViewLink,thumbnailLink,description,appProperties)`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      const imgsData = (await handleDriveResponse(imgsRes)) as {
+        files?: DriveDrawingFile[];
+      };
+      return (imgsData.files ?? []).map((file) => ({
+        ...file,
+        childFolderName: child.name,
+      }));
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        throw err;
+      }
+      return [];
+    }
+  };
+
+  const batches = await Promise.all(childFolders.map(fetchRefsForChild));
+  return batches.flat();
+}
+
+

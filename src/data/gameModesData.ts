@@ -10,6 +10,7 @@ export interface GameModeCardMeta {
   description: string;
   meta: string;
   accentClass: string;
+  minPlayers: number;
 }
 
 export const GAME_MODE_CARDS: GameModeCardMeta[] = [
@@ -22,6 +23,7 @@ export const GAME_MODE_CARDS: GameModeCardMeta[] = [
       'Tirez 3 idées décalées (ou inventez-en avec Gemini), ajoutez des défis adaptés à chaque âge et lancez le chrono.',
     meta: '3 à 10 min · 1 à 6 joueurs',
     accentClass: 'text-blue-700',
+    minPlayers: 1,
   },
   {
     id: 'rotating_sheet',
@@ -32,6 +34,7 @@ export const GAME_MODE_CARDS: GameModeCardMeta[] = [
       'Toutes les 1 ou 2 minutes, un bip sonne et tout le monde passe sa feuille au voisin pour continuer son dessin avec un twist !',
     meta: '4 à 8 min · 2+ joueurs',
     accentClass: 'text-red-600',
+    minPlayers: 2,
   },
   {
     id: 'word_clash',
@@ -40,8 +43,9 @@ export const GAME_MODE_CARDS: GameModeCardMeta[] = [
     kicker: `${TOTAL_WORD_COUNT.toLocaleString('fr-FR')} mots en ${CATEGORY_COUNT} thèmes`,
     description:
       'Piochez de 2 à 4 mots improbables (Tendances & Auras, Célébrités, Manga, BD, Animaux…) ou entrez vos propres mots secrets pour créer un mashup.',
-    meta: '30 s à 5 min · Rapide',
+    meta: '30 s à 5 min · Solo ou multi',
     accentClass: 'text-amber-700',
+    minPlayers: 1,
   },
   {
     id: 'comic_3_panels',
@@ -50,8 +54,9 @@ export const GAME_MODE_CARDS: GameModeCardMeta[] = [
     kicker: 'Histoire guidée',
     description:
       'Tracez 3 cases sur votre feuille : le jeu vous guide case par case avec une situation, un rebondissement et une chute absurde.',
-    meta: '3 à 6 min · Scénario clé en main',
+    meta: '3 à 6 min · Solo ou multi',
     accentClass: 'text-emerald-700',
+    minPlayers: 1,
   },
 ];
 

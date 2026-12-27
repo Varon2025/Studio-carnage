@@ -236,12 +236,47 @@ async function requestGisAccessToken(
   });
 }
 
-async function bridgeTokenToFirebaseAuth(accessToken: string): Promise<void> {
+async function bridgeTokenToFirebaseAuth(accessToken: string): Promise<boolean> {
+  if (auth.currentUser && auth.currentUser.emailVerified && isAllowedOwnerEmail(auth.currentUser.email)) {
+    return true;
+  }
   try {
     const firebaseCred = GoogleAuthProvider.credential(null, accessToken);
-    await signInWithCredential(auth, firebaseCred);
-  } catch {
-    // Non-blocking: Drive remains usable even if Firebase Auth credential bridge is rejected
+    const result = await signInWithCredential(auth, firebaseCred);
+    return Boolean(result.user?.uid && result.user.emailVerified);
+  } catch (err) {
+    console.warn('[FirebaseAuth] GIS -> Firebase Auth bridge failed:', err);
+    return false;
+  }
+}
+
+export async function ensureFirebaseCloudAuth(): Promise<boolean> {
+  if (auth.currentUser && auth.currentUser.emailVerified && isAllowedOwnerEmail(auth.currentUser.email)) {
+    return true;
+  }
+  if (cachedAccessToken) {
+    const bridged = await bridgeTokenToFirebaseAuth(cachedAccessToken);
+    if (bridged) return true;
+  }
+  try {
+    const result = await signInWithPopup(auth, provider);
+    if (!isAllowedOwnerEmail(result.user.email)) {
+      await auth.signOut().catch(() => {});
+      throw new UnauthorizedAccountError();
+    }
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
+      cachedGisUser = {
+        email: result.user.email,
+        displayName: result.user.displayName,
+      };
+      setOwnerConnectedHint(true);
+    }
+    return Boolean(result.user.uid && result.user.emailVerified);
+  } catch (err) {
+    console.warn('[FirebaseAuth] ensureFirebaseCloudAuth popup failed:', err);
+    return false;
   }
 }
 

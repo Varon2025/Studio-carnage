@@ -25,6 +25,8 @@ interface MissionBriefPanelProps {
   mission: AcceptedMission;
   artists: Artist[];
   firestoreConnected: boolean;
+  driveToken?: string | null;
+  refOwnerArtistName?: string;
   onClose: () => void;
   onLaunchContest: (mission: AcceptedMission) => void;
   onUploadDrawing: (mission: AcceptedMission) => void;
@@ -36,6 +38,8 @@ export const MissionBriefPanel: React.FC<MissionBriefPanelProps> = ({
   mission,
   artists,
   firestoreConnected,
+  driveToken = null,
+  refOwnerArtistName = 'Famille',
   onClose,
   onLaunchContest,
   onUploadDrawing,
@@ -273,6 +277,8 @@ export const MissionBriefPanel: React.FC<MissionBriefPanelProps> = ({
             onChange={(nextRefs) => onSaveMissionReferences(mission.id, nextRefs)}
             suggestedTerms={suggestedTerms}
             subjectTitle={mission.prompt.title}
+            driveToken={driveToken}
+            refOwnerArtistName={isSolo ? mission.artistName : refOwnerArtistName}
           />
 
           {/* Action Footer */}

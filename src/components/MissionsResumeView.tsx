@@ -32,6 +32,8 @@ interface MissionsResumeViewProps {
   artists: Artist[];
   activeChildId?: string | null;
   firestoreConnected: boolean;
+  cloudSyncError?: string | null;
+  onReconnectCloud?: () => void;
   onOpenMissionBrief: (mission: AcceptedMission) => void;
   onResumeToContest: (mission: AcceptedMission) => void;
   onResumeToWorkshop: (mission: AcceptedMission) => void;
@@ -60,6 +62,8 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
   artists,
   activeChildId = null,
   firestoreConnected,
+  cloudSyncError = null,
+  onReconnectCloud,
   onOpenMissionBrief,
   onResumeToContest,
   onResumeToWorkshop,
@@ -127,25 +131,29 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
       <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-            <span className="inline-flex items-center gap-1.5 text-emerald-700">
+            <span
+              className={`inline-flex items-center gap-1.5 ${
+                firestoreConnected ? 'text-emerald-700' : 'text-amber-700'
+              }`}
+            >
               {firestoreConnected ? (
                 <>
                   <Cloud className="w-4 h-4" />
-                  <span>Synchronisé dans Firebase (mots, défis, conseils & références)</span>
+                  <span>Cloud actif · synchronisé automatiquement entre PC et téléphone</span>
                 </>
               ) : (
                 <>
                   <BookmarkCheck className="w-4 h-4" />
-                  <span>Carnet de missions enregistré</span>
+                  <span>Mode local · connecte Google pour synchroniser entre appareils</span>
                 </>
               )}
             </span>
           </div>
           <h1 className="font-display font-extrabold text-3xl sm:text-4xl text-zinc-950 tracking-tight leading-tight">
-            Reprendre un dessin ou une mission
+            Base familiale · Fiches missions, conseils & références
           </h1>
           <p className="text-sm text-zinc-600 max-w-2xl">
-            Retrouve tout ce qui a été choisi pour chaque dessin : joueurs, mots, thème, style, défis, conseils Gemini, liens Pinterest et images de référence — prêt à rouvrir en Mode Pupitre plein écran ou à finir plus tard.
+            Retrouve tous les dessins choisis (joueurs, mots, thème, style, défis, conseils Gemini et modèles photo en Mode Pupitre plein écran) sur tous tes appareils.
           </p>
         </div>
 
@@ -158,6 +166,26 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
           <span>Nouvelle mission</span>
         </button>
       </section>
+
+      {/* Cloud Sync Warning / 1-Click Reconnect if needed */}
+      {(!firestoreConnected || cloudSyncError) && (
+        <section className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-semibold text-amber-950 leading-relaxed">
+            {cloudSyncError ||
+              'La synchronisation cloud n’est pas encore active sur cet appareil. Connecte ton compte Google pour retrouver et partager automatiquement tes fiches entre PC et téléphone.'}
+          </p>
+          {onReconnectCloud && (
+            <button
+              type="button"
+              onClick={onReconnectCloud}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Activer la synchro cloud</span>
+            </button>
+          )}
+        </section>
+      )}
 
       {/* Filters & Search Bar */}
       <section className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3">

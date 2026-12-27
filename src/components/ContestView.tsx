@@ -77,6 +77,7 @@ interface ContestViewProps {
   onConsumeAutoStart?: () => void;
   driveToken: string | null;
   driveUserEmail: string | null;
+  refOwnerArtistName?: string;
   isLoggingIn: boolean;
   onGoogleLogin: () => void;
   onDriveAuthExpired: () => void;
@@ -130,6 +131,7 @@ export const ContestView: React.FC<ContestViewProps> = ({
   onConsumeAutoStart,
   driveToken,
   driveUserEmail,
+  refOwnerArtistName = 'Famille',
   isLoggingIn,
   onGoogleLogin,
   onDriveAuthExpired,
@@ -1419,6 +1421,8 @@ export const ContestView: React.FC<ContestViewProps> = ({
                   : []
             }
             subjectTitle={draw.sharedPrompt?.title ?? ''}
+            driveToken={driveToken}
+            refOwnerArtistName={refOwnerArtistName}
             compact
           />
         )}

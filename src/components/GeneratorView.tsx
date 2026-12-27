@@ -75,7 +75,6 @@ import { RoundSettingsDrawer } from './RoundSettingsDrawer';
 import { VersusChallengesGrid } from './VersusChallengesGrid';
 import { WordBankExplorerModal } from './WordBankExplorerModal';
 import { ChallengeBankExplorerModal } from './ChallengeBankExplorerModal';
-import { AcceptedMissionsBoard } from './AcceptedMissionsBoard';
 import { PWAInstallButton } from './PWAInstallButton';
 import { GeminiDrawingCoach } from './GeminiDrawingCoach';
 import { ReferenceImagesPanel } from './ReferenceImagesPanel';
@@ -98,6 +97,8 @@ interface GeneratorViewProps {
   onSeedFullCatalog?: () => void;
   draftReferenceImages: ReferenceImageItem[];
   onChangeDraftReferenceImages: (refs: ReferenceImageItem[]) => void;
+  driveToken?: string | null;
+  refOwnerArtistName?: string;
   onAcceptMission: (payload: {
     artistId: string | 'all';
     artistName: string;
@@ -155,6 +156,8 @@ interface GeneratorViewProps {
   onQuickSaveDrawing: () => void;
   onOpenFamilyGames: () => void;
   onOpenMissionsView?: () => void;
+  onOpenSketchbook?: () => void;
+  totalDrawingsCount?: number;
 }
 
 type WizardStep = 'home' | 'game' | 'ideas' | 'challenges';
@@ -228,12 +231,14 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   onSeedFullCatalog,
   draftReferenceImages,
   onChangeDraftReferenceImages,
+  driveToken = null,
+  refOwnerArtistName = 'Famille',
   onAcceptMission,
-  onOpenMissionBrief,
-  onResumeMission,
-  onUploadDrawingForMission,
-  onToggleMissionCompleted,
-  onDeleteMission,
+  onOpenMissionBrief: _onOpenMissionBrief,
+  onResumeMission: _onResumeMission,
+  onUploadDrawingForMission: _onUploadDrawingForMission,
+  onToggleMissionCompleted: _onToggleMissionCompleted,
+  onDeleteMission: _onDeleteMission,
   onAddCustomWord,
   onAddMultipleCustomWords,
   onRemoveCustomWord,
@@ -270,6 +275,8 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   onQuickSaveDrawing,
   onOpenFamilyGames,
   onOpenMissionsView,
+  onOpenSketchbook,
+  totalDrawingsCount = 0,
 }) => {
   const [step, setStep] = useState<WizardStep>('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -375,7 +382,10 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   const effectiveArtists = activeArtists.length > 0 ? activeArtists : artists.slice(0, 1);
   const isSoloMode = effectiveArtists.length === 1;
   const soloArtist = isSoloMode ? effectiveArtists[0] : null;
-  const activeGame: GameModeType = settings.gameType ?? 'classic';
+  const activeGame: GameModeType =
+    isSoloMode && settings.gameType === 'rotating_sheet'
+      ? 'classic'
+      : settings.gameType ?? 'classic';
   const activeGameMeta =
     GAME_MODE_CARDS.find((g) => g.id === activeGame) ?? GAME_MODE_CARDS[0];
   const rotatingIntervalSec = settings.rotatingIntervalSec ?? 90;
@@ -993,21 +1003,6 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {onOpenMissionsView && (
-                <button
-                  type="button"
-                  onClick={onOpenMissionsView}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-extrabold text-emerald-950 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 rounded-xl transition-colors cursor-pointer"
-                >
-                  <BookmarkCheck className="w-4 h-4 text-emerald-700" />
-                  <span>Reprendre un dessin</span>
-                  {acceptedMissions.filter((m) => m.status === 'active').length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-emerald-700 text-white text-[10px] font-mono font-bold tabular-nums">
-                      {acceptedMissions.filter((m) => m.status === 'active').length}
-                    </span>
-                  )}
-                </button>
-              )}
               <button
                 type="button"
                 onClick={onQuickExpressPlay}
@@ -1092,10 +1087,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
             </section>
           )}
 
-          {/* Three Big Illustrated Main Action Cards: JOUER vs CHARGER UN DESSIN vs JEUX EN FAMILLE */}
+          {/* Main Action Cards: JOUER · BASE FAMILIALE · MON BOOK · CHARGER UN DESSIN (+ JEUX EN FAMILLE when 2+ players) */}
           <section
             aria-label="Actions principales"
-            className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6"
+            className={`grid grid-cols-1 gap-5 sm:gap-6 ${
+              isSoloMode ? 'md:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-3'
+            }`}
           >
             {/* Card 1: JOUER & DESSINER */}
             <button
@@ -1112,7 +1109,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                 />
               </div>
 
-              <div className="p-5 sm:p-7 flex-1 flex flex-col justify-between gap-5">
+              <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
                 <div className="space-y-2">
                   <p className="text-xs font-bold text-blue-700 uppercase tracking-wider">
                     {isSoloMode && soloArtist
@@ -1121,7 +1118,7 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                         ? `Duel à 2 · ${playersHeadline}`
                         : `Session à ${effectiveArtists.length} joueurs`}
                   </p>
-                  <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950 leading-tight">
+                  <h2 className="font-display font-extrabold text-2xl text-zinc-950 leading-tight">
                     {isSoloMode && soloArtist
                       ? `Choisir un dessin pour ${soloArtist.name}`
                       : effectiveArtists.length === 2
@@ -1147,7 +1144,111 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               </div>
             </button>
 
-            {/* Card 2: CHARGER / RANGER UN DESSIN */}
+            {/* Card 2: BASE FAMILIALE · FICHES MISSIONS, CONSEILS GEMINI & RÉFÉRENCES */}
+            {onOpenMissionsView && (() => {
+              const activeMissionsCount = acceptedMissions.filter(
+                (m) => m.status === 'active'
+              ).length;
+              return (
+                <button
+                  type="button"
+                  onClick={onOpenMissionsView}
+                  className="group text-left bg-white border-2 border-zinc-200 hover:border-indigo-600 rounded-3xl overflow-hidden transition-all flex flex-col cursor-pointer"
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden bg-zinc-100 border-b border-zinc-100 relative">
+                    <img
+                      src={STUDIO_ASSETS.hubFamilyMissions}
+                      alt="Carnet familial de fiches missions, conseils créatifs et photos de référence"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    {activeMissionsCount > 0 && (
+                      <span className="absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-indigo-700 text-white text-xs font-extrabold shadow-sm tabular-nums">
+                        {activeMissionsCount} en cours
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-indigo-700 uppercase tracking-wider flex items-center gap-1.5">
+                        {firestoreConnected ? (
+                          <>
+                            <Cloud className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>Base familiale · Cloud synchronisé</span>
+                          </>
+                        ) : (
+                          <>
+                            <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
+                            <span>Base familiale · Carnet</span>
+                          </>
+                        )}
+                      </p>
+                      <h2 className="font-display font-extrabold text-2xl text-zinc-950 leading-tight">
+                        Fiches missions, conseils Gemini & références
+                      </h2>
+                      <p className="text-sm text-zinc-600 leading-relaxed">
+                        Retrouve tous les dessins choisis, les conseils Gemini et tes modèles en <strong>Mode Pupitre plein écran</strong> — synchronisés automatiquement entre PC et téléphone.
+                      </p>
+                    </div>
+
+                    <div className="inline-flex items-center justify-center gap-2 w-full py-3.5 px-5 min-h-[50px] rounded-2xl bg-indigo-700 group-hover:bg-indigo-800 text-white text-sm font-bold transition-colors">
+                      <BookmarkCheck className="w-4 h-4" />
+                      <span>
+                        {activeMissionsCount > 0
+                          ? `Reprendre une mission (${activeMissionsCount})`
+                          : 'Ouvrir la base familiale'}
+                      </span>
+                      <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  </div>
+                </button>
+              );
+            })()}
+
+            {/* Card 3: MON BOOK · CAHIER DE DESSIN FEUILLETABLE */}
+            {onOpenSketchbook && (
+              <button
+                type="button"
+                onClick={onOpenSketchbook}
+                className="group text-left bg-white border-2 border-zinc-200 hover:border-amber-600 rounded-3xl overflow-hidden transition-all flex flex-col cursor-pointer"
+              >
+                <div className="aspect-[4/3] w-full overflow-hidden bg-zinc-100 border-b border-zinc-100">
+                  <img
+                    src={STUDIO_ASSETS.hubMonBook}
+                    alt="Cahier de dessin ouvert sur un bureau en bois avec des dessins colorés entourés de leurs photos de référence"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                  />
+                </div>
+
+                <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-amber-700 uppercase tracking-wider">
+                      Cahier feuilletable · Atelier Carnage & Libre
+                    </p>
+                    <h2 className="font-display font-extrabold text-2xl text-zinc-950 leading-tight">
+                      {activeChildName ? `Le Book de ${activeChildName}` : 'Mon Book'}
+                    </h2>
+                    <p className="text-sm text-zinc-600 leading-relaxed">
+                      Feuilletez vos dessins comme un vrai cahier : pages qui tournent, modèles de référence disposés autour du dessin et filtre <strong>Atelier Carnage</strong> ou <strong>Libre</strong>.
+                    </p>
+                  </div>
+
+                  <div className="inline-flex items-center justify-center gap-2 w-full py-3.5 px-5 min-h-[50px] rounded-2xl bg-amber-600 group-hover:bg-amber-700 text-white text-sm font-bold transition-colors">
+                    <BookOpen className="w-4 h-4" />
+                    <span>
+                      {totalDrawingsCount > 0
+                        ? `Feuilleter Mon Book (${totalDrawingsCount})`
+                        : 'Ouvrir Mon Book'}
+                    </span>
+                    <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                  </div>
+                </div>
+              </button>
+            )}
+
+            {/* Card 4: CHARGER / RANGER UN DESSIN */}
             <button
               type="button"
               onClick={onQuickSaveDrawing}
@@ -1162,12 +1263,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                 />
               </div>
 
-              <div className="p-5 sm:p-7 flex-1 flex flex-col justify-between gap-5">
+              <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
                 <div className="space-y-2">
                   <p className="text-xs font-bold text-emerald-700 uppercase tracking-wider">
                     Même hors jeu ou hors concours
                   </p>
-                  <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950 leading-tight">
+                  <h2 className="font-display font-extrabold text-2xl text-zinc-950 leading-tight">
                     {activeChildName
                       ? `Ranger un dessin de ${activeChildName}`
                       : 'Charger & ranger un dessin'}
@@ -1185,95 +1286,96 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               </div>
             </button>
 
-            {/* Card 3: JEUX EN FAMILLE (TRAIT RAPIDE) */}
-            <button
-              type="button"
-              onClick={onOpenFamilyGames}
-              className="group text-left bg-white border-2 border-zinc-200 hover:border-amber-500 rounded-3xl overflow-hidden transition-all flex flex-col cursor-pointer"
-            >
-              <div className="aspect-[4/3] w-full overflow-hidden bg-zinc-100 border-b border-zinc-100">
-                <img
-                  src={STUDIO_ASSETS.hubFamilyGames}
-                  alt="Quatre ardoises blanches avec feutres noirs, dessins rapides et jetons colorés autour d’une table familiale"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-              </div>
-
-              <div className="p-5 sm:p-7 flex-1 flex flex-col justify-between gap-5">
-                <div className="space-y-2">
-                  <p className="text-xs font-bold text-amber-700 uppercase tracking-wider">
-                    5 jeux d’ambiance · Papier & écrans
-                  </p>
-                  <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-950 leading-tight">
-                    Jeux en famille
-                  </h2>
-                  <p className="text-sm text-zinc-600 leading-relaxed">
-                    <strong>Imposteur du Dessin</strong>, <strong>Cadavre Exquis plié</strong>, <strong>Dessin Dicté</strong>, <strong>Chrono Escalade</strong> et <strong>Trait Rapide</strong> !
-                  </p>
+            {/* Card 4: JEUX EN FAMILLE (uniquement à partir de 2 joueurs) */}
+            {!isSoloMode && (
+              <button
+                type="button"
+                onClick={onOpenFamilyGames}
+                className="group text-left bg-white border-2 border-zinc-200 hover:border-amber-500 rounded-3xl overflow-hidden transition-all flex flex-col cursor-pointer"
+              >
+                <div className="aspect-[4/3] w-full overflow-hidden bg-zinc-100 border-b border-zinc-100">
+                  <img
+                    src={STUDIO_ASSETS.hubFamilyGames}
+                    alt="Quatre ardoises blanches avec feutres noirs, dessins rapides et jetons colorés autour d’une table familiale"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                  />
                 </div>
 
-                <div className="inline-flex items-center justify-center gap-2 w-full py-3.5 px-5 min-h-[50px] rounded-2xl bg-amber-500 group-hover:bg-amber-600 text-zinc-950 text-sm font-extrabold transition-colors">
-                  <Users className="w-4 h-4" />
-                  <span>Explorer les 5 jeux famille</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-amber-700 uppercase tracking-wider">
+                      5 jeux d’ambiance · Papier & écrans
+                    </p>
+                    <h2 className="font-display font-extrabold text-2xl text-zinc-950 leading-tight">
+                      Jeux en famille
+                    </h2>
+                    <p className="text-sm text-zinc-600 leading-relaxed">
+                      <strong>Imposteur du Dessin</strong>, <strong>Cadavre Exquis plié</strong>, <strong>Dessin Dicté</strong>, <strong>Chrono Escalade</strong> et <strong>Trait Rapide</strong> !
+                    </p>
+                  </div>
+
+                  <div className="inline-flex items-center justify-center gap-2 w-full py-3.5 px-5 min-h-[50px] rounded-2xl bg-amber-500 group-hover:bg-amber-600 text-zinc-950 text-sm font-extrabold transition-colors">
+                    <Users className="w-4 h-4" />
+                    <span>Explorer les 5 jeux famille</span>
+                    <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+            )}
           </section>
 
-          {/* Saved Missions & Accepted Challenges Board (persisted in Firestore + local) */}
-          <AcceptedMissionsBoard
-            missions={acceptedMissions}
-            artists={artists}
-            activeChildId={activeChildId}
-            activeChildName={activeChildName}
-            onOpenMissionBrief={onOpenMissionBrief}
-            onResumeMission={(mission) => {
-              onResumeMission(mission);
-              goToStep('challenges');
-            }}
-            onUploadDrawingForMission={onUploadDrawingForMission}
-            onToggleMissionCompleted={onToggleMissionCompleted}
-            onDeleteMission={onDeleteMission}
-          />
-
-          {/* Direct 1-Tap Shortcut to the 4 Games */}
+          {/* Direct 1-Tap Shortcut to Compatible Games (1-player games only when solo) */}
           <section aria-label="Accès rapide aux jeux" className="space-y-3 pt-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="font-display font-bold text-lg text-zinc-900">
-                Ou sautez directement dans un jeu
+                {isSoloMode
+                  ? 'Ou sautez directement dans un mode solo'
+                  : 'Ou sautez directement dans un jeu'}
               </h3>
               <span className="text-xs text-zinc-500">1 clic pour passer direct aux idées</span>
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              {GAME_MODE_CARDS.map((card) => (
-                <button
-                  key={card.id}
-                  type="button"
-                  onClick={() => handleChooseGameAndContinue(card.id)}
-                  className="group text-left bg-white border border-zinc-200 hover:border-blue-700 rounded-2xl overflow-hidden transition-all flex flex-col cursor-pointer"
+            {(() => {
+              const quickGames = GAME_MODE_CARDS.filter(
+                (card) => (card.minPlayers ?? 1) <= effectiveArtists.length
+              );
+              return (
+                <div
+                  className={`grid gap-3 ${
+                    quickGames.length === 3
+                      ? 'grid-cols-1 sm:grid-cols-3'
+                      : 'grid-cols-2 lg:grid-cols-4'
+                  }`}
                 >
-                  <div className="aspect-[16/10] w-full overflow-hidden bg-zinc-100">
-                    <img
-                      src={QUICK_GAME_IMAGES[card.id]}
-                      alt={card.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
-                    />
-                  </div>
-                  <div className="p-3 space-y-0.5">
-                    <p className={`text-[11px] font-semibold truncate ${card.accentClass}`}>
-                      {card.kicker}
-                    </p>
-                    <p className="font-display font-bold text-sm text-zinc-950 truncate">
-                      {card.title}
-                    </p>
-                  </div>
-                </button>
-              ))}
-            </div>
+                  {quickGames.map((card) => (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => handleChooseGameAndContinue(card.id)}
+                      className="group text-left bg-white border border-zinc-200 hover:border-blue-700 rounded-2xl overflow-hidden transition-all flex flex-col cursor-pointer"
+                    >
+                      <div className="aspect-[16/10] w-full overflow-hidden bg-zinc-100">
+                        <img
+                          src={QUICK_GAME_IMAGES[card.id]}
+                          alt={card.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                        />
+                      </div>
+                      <div className="p-3 space-y-0.5">
+                        <p className={`text-[11px] font-semibold truncate ${card.accentClass}`}>
+                          {card.kicker}
+                        </p>
+                        <p className="font-display font-bold text-sm text-zinc-950 truncate">
+                          {card.title}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </section>
         </div>
       )}
@@ -1288,7 +1390,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
           <GameModeMenu
             activeGame={activeGame}
             onSelectGame={handleChooseGameAndContinue}
-            title="Étape 1 · Choisissez votre jeu"
+            playerCount={effectiveArtists.length}
+            title={
+              isSoloMode && soloArtist
+                ? `Étape 1 · Choisis ton mode solo, ${soloArtist.name}`
+                : 'Étape 1 · Choisissez votre jeu'
+            }
             subtitle="Touchez une carte pour passer directement aux idées"
           />
         </div>
@@ -2658,6 +2765,8 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                   : []
             }
             subjectTitle={draw.sharedPrompt?.title ?? ''}
+            driveToken={driveToken}
+            refOwnerArtistName={isSoloMode && soloArtist ? soloArtist.name : refOwnerArtistName}
             compact
           />
 

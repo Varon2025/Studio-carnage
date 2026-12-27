@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Calendar,
   Camera,
   Check,
@@ -83,6 +84,7 @@ interface ArchivesViewProps {
     driveFolderName?: string
   ) => void;
   onUpdateRoundAiAwards?: (roundId: string, awards: AiPhotoAward[]) => void;
+  onOpenSketchbook?: () => void;
   onGoToGenerator: () => void;
 }
 
@@ -133,6 +135,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
   onDeleteRound,
   onMarkPhotoUploadedToDrive,
   onUpdateRoundAiAwards,
+  onOpenSketchbook,
   onGoToGenerator,
 }) => {
   const isParent = activeSession.role === 'parent';
@@ -500,6 +503,8 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
       eventsTriggered: [],
       awards: [],
       photos: savedPhotos,
+      missionId: linkedMissionId || undefined,
+      referenceImages: linkedMissionRefs.length > 0 ? linkedMissionRefs : undefined,
       note,
     };
 
@@ -782,6 +787,16 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenSketchbook && (
+            <button
+              type="button"
+              onClick={onOpenSketchbook}
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4" />
+              Feuilleter Mon Book
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

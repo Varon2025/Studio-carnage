@@ -1,12 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clipboard,
+  Cloud,
+  Download,
   ExternalLink,
   Image as ImageIcon,
   Link2,
+  Loader2,
   Maximize2,
   Minimize2,
   Plus,
@@ -16,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { ReferenceImageItem } from '../types';
+import { uploadSingleReferenceImageToDrive } from '../services/googleDrive';
 
 interface ReferenceImagesPanelProps {
   references: ReferenceImageItem[];
@@ -24,10 +29,34 @@ interface ReferenceImagesPanelProps {
   subjectTitle?: string;
   compact?: boolean;
   readOnly?: boolean;
+  driveToken?: string | null;
+  refOwnerArtistName?: string;
 }
 
 const MAX_REFERENCES = 10;
 const MAX_DATAURL_LENGTH = 74000;
+const MAX_HIRES_CACHE_ITEMS = 40;
+
+// Session-scoped high-resolution image cache so fullscreen Mode Pupitre renders crisp photos
+// even while Firestore persists a compact <= 74KB thumbnail copy.
+const SESSION_HIRES_BY_ID = new Map<string, string>();
+
+function rememberHiResPreview(id: string, dataUrl: string): void {
+  if (!id || !dataUrl.startsWith('data:image/')) return;
+  if (SESSION_HIRES_BY_ID.size >= MAX_HIRES_CACHE_ITEMS) {
+    const oldestKey = SESSION_HIRES_BY_ID.keys().next().value;
+    if (oldestKey) SESSION_HIRES_BY_ID.delete(oldestKey);
+  }
+  SESSION_HIRES_BY_ID.set(id, dataUrl);
+}
+
+function getBestImageSrc(item: ReferenceImageItem, isBroken: boolean): string {
+  const hiRes = SESSION_HIRES_BY_ID.get(item.id);
+  if (hiRes) return hiRes;
+  if (item.dataUrl && item.dataUrl.startsWith('data:image/')) return item.dataUrl;
+  if (item.kind === 'url' && item.url && !isBroken) return item.url;
+  return '';
+}
 
 function isSafeHttpUrl(raw: string): boolean {
   try {
@@ -53,7 +82,11 @@ function looksLikeDirectImageUrl(raw: string): boolean {
     const path = parsed.pathname.toLowerCase();
     if (/\.(jpg|jpeg|png|webp|gif|avif|bmp)$/i.test(path)) return true;
     const host = parsed.hostname.toLowerCase();
-    if (host.includes('pinimg.com') || host.includes('unsplash.com') || host.includes('googleusercontent.com')) {
+    if (
+      host.includes('pinimg.com') ||
+      host.includes('unsplash.com') ||
+      host.includes('googleusercontent.com')
+    ) {
       return true;
     }
     return false;
@@ -62,7 +95,7 @@ function looksLikeDirectImageUrl(raw: string): boolean {
   }
 }
 
-async function compressReferenceImageBlob(blob: Blob): Promise<string> {
+async function readBlobAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Lecture du fichier impossible'));
@@ -72,43 +105,77 @@ async function compressReferenceImageBlob(blob: Blob): Promise<string> {
         reject(new Error('Image vide'));
         return;
       }
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format d’image non reconnu'));
-      img.onload = () => {
-        const tryCompress = (maxDim: number, quality: number): string => {
-          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-          const w = Math.max(1, Math.round(img.width * scale));
-          const h = Math.max(1, Math.round(img.height * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return src;
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          return canvas.toDataURL('image/jpeg', quality);
-        };
-
-        const attempts: [number, number][] = [
-          [600, 0.72],
-          [520, 0.65],
-          [440, 0.58],
-          [360, 0.52],
-        ];
-        for (const [dim, q] of attempts) {
-          const dataUrl = tryCompress(dim, q);
-          if (dataUrl.length <= MAX_DATAURL_LENGTH) {
-            resolve(dataUrl);
-            return;
-          }
-        }
-        resolve(tryCompress(300, 0.45).slice(0, MAX_DATAURL_LENGTH));
-      };
-      img.src = src;
+      resolve(src);
     };
     reader.readAsDataURL(blob);
   });
+}
+
+async function compressDataUrlForStorage(src: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('Format d’image non reconnu'));
+    img.onload = () => {
+      const tryCompress = (maxDim: number, quality: number): string => {
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return src;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        return canvas.toDataURL('image/jpeg', quality);
+      };
+
+      const attempts: [number, number][] = [
+        [760, 0.78],
+        [660, 0.74],
+        [580, 0.68],
+        [500, 0.62],
+        [420, 0.54],
+        [340, 0.46],
+      ];
+      for (const [dim, q] of attempts) {
+        const dataUrl = tryCompress(dim, q);
+        if (dataUrl.length <= MAX_DATAURL_LENGTH) {
+          resolve(dataUrl);
+          return;
+        }
+      }
+      resolve(tryCompress(280, 0.42).slice(0, MAX_DATAURL_LENGTH));
+    };
+    img.src = src;
+  });
+}
+
+async function extractImageFromRemoteUrl(url: string): Promise<{
+  imageDataUrl: string;
+  resolvedImageUrl: string;
+  suggestedTitle: string;
+}> {
+  const res = await fetch('/api/reference-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    imageDataUrl?: string;
+    resolvedImageUrl?: string;
+    suggestedTitle?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.imageDataUrl) {
+    throw new Error(data.error || 'Impossible de récupérer automatiquement la photo depuis ce lien.');
+  }
+  return {
+    imageDataUrl: data.imageDataUrl,
+    resolvedImageUrl: data.resolvedImageUrl || url,
+    suggestedTitle: data.suggestedTitle || '',
+  };
 }
 
 export interface ReferencePupitreFullscreenProps {
@@ -129,8 +196,33 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
   );
   const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [showHud, setShowHud] = useState(true);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
+
+  const scheduleHudHide = useCallback(() => {
+    if (hudTimerRef.current !== null) {
+      window.clearTimeout(hudTimerRef.current);
+    }
+    hudTimerRef.current = window.setTimeout(() => {
+      setShowHud(false);
+    }, 2600);
+  }, []);
+
+  const revealHudTemporarily = useCallback(() => {
+    setShowHud(true);
+    scheduleHudHide();
+  }, [scheduleHudHide]);
+
+  useEffect(() => {
+    scheduleHudHide();
+    return () => {
+      if (hudTimerRef.current !== null) {
+        window.clearTimeout(hudTimerRef.current);
+      }
+    };
+  }, [scheduleHudHide]);
 
   useEffect(() => {
     if (references.length === 0) {
@@ -149,7 +241,7 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
     const el = rootRef.current ?? document.documentElement;
     if (el && typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
       el.requestFullscreen().catch(() => {
-        // Fallback smoothly to 100dvh fixed viewport overlay if iframe/browser blocks native fullscreen
+        // Fallback cleanly to edge-to-edge 100dvh fixed overlay
       });
     }
 
@@ -166,6 +258,8 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
         setActiveIndex((idx) => (idx + 1) % references.length);
       } else if (e.key === 'ArrowLeft' && references.length > 1) {
         setActiveIndex((idx) => (idx - 1 + references.length) % references.length);
+      } else if (e.key === ' ' || e.key === 'h' || e.key === 'H') {
+        setShowHud((v) => !v);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -180,7 +274,9 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
     };
   }, [references.length, onClose]);
 
-  const toggleNativeFullscreen = () => {
+  const toggleNativeFullscreen = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    revealHudTemporarily();
     if (document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
     } else {
@@ -192,14 +288,19 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
   const activeItem = references[activeIndex] ?? null;
   if (!activeItem || typeof document === 'undefined') return null;
 
-  const hasInlineImg =
-    Boolean(activeItem.dataUrl) ||
-    (activeItem.kind === 'url' && Boolean(activeItem.url) && !brokenIds[activeItem.id]);
-  const imgSrc = activeItem.dataUrl || activeItem.url;
+  const imgSrc = getBestImageSrc(activeItem, Boolean(brokenIds[activeItem.id]));
+  const hasInlineImg = Boolean(imgSrc);
 
-  const goPrev = () =>
+  const goPrev = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
     setActiveIndex((idx) => (idx - 1 + references.length) % references.length);
-  const goNext = () => setActiveIndex((idx) => (idx + 1) % references.length);
+    revealHudTemporarily();
+  };
+  const goNext = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setActiveIndex((idx) => (idx + 1) % references.length);
+    revealHudTemporarily();
+  };
 
   return createPortal(
     <div
@@ -207,6 +308,14 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
       role="dialog"
       aria-modal="true"
       aria-label="Mode Pupitre plein écran"
+      onMouseMove={revealHudTemporarily}
+      onClick={() => {
+        if (showHud) {
+          setShowHud(false);
+        } else {
+          revealHudTemporarily();
+        }
+      }}
       onTouchStart={(e) => {
         touchStartXRef.current = e.changedTouches[0]?.clientX ?? null;
       }}
@@ -216,39 +325,60 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
         if (startX === null || references.length <= 1) return;
         const endX = e.changedTouches[0]?.clientX ?? startX;
         const delta = endX - startX;
-        if (Math.abs(delta) > 50) {
+        if (Math.abs(delta) > 48) {
           if (delta < 0) goNext();
           else goPrev();
         }
       }}
-      className="fixed inset-0 z-[9999] w-screen h-[100dvh] bg-zinc-950 text-white flex flex-col select-none"
+      className="fixed inset-0 z-[9999] w-screen h-[100dvh] bg-black text-white select-none overflow-hidden"
     >
-      {/* Compact Top Bar */}
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-zinc-950/90 border-b border-white/10 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-mono text-xs font-bold tabular-nums shrink-0">
-            {activeIndex + 1} / {references.length}
-          </span>
-          <div className="min-w-0">
-            <h4 className="font-display font-bold text-sm sm:text-base text-white truncate">
-              {activeItem.label}
-            </h4>
-            {subjectTitle && (
-              <p className="text-[11px] text-zinc-400 truncate hidden sm:block">
-                Pupitre · {subjectTitle}
-              </p>
-            )}
+      {/* Pure Edge-to-Edge Fullscreen Image Surface (100% viewport, zero permanent bars) */}
+      <div className="w-full h-full flex items-center justify-center">
+        {hasInlineImg ? (
+          <img
+            src={imgSrc}
+            alt={activeItem.label}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            onError={() => setBrokenIds((prev) => ({ ...prev, [activeItem.id]: true }))}
+            className="w-full h-full object-contain"
+          />
+        ) : (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-md w-[90%] rounded-3xl border border-white/15 bg-zinc-900/95 p-7 text-center space-y-3"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-white/10 text-zinc-200 flex items-center justify-center">
+              <ImageIcon className="w-6 h-6" />
+            </div>
+            <p className="font-display font-extrabold text-lg text-white">{activeItem.label}</p>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              Cette ancienne référence n’a pas encore d’image locale. Ferme le pupitre et clique sur « Récupérer la photo » dans la fiche pour l’afficher plein écran sans quitter l’atelier.
+            </p>
           </div>
-          {activeItem.url && (
-            <a
-              href={activeItem.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-blue-200 transition-colors shrink-0"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>{activeItem.kind === 'pinterest' ? 'Pinterest' : 'Source'}</span>
-            </a>
+        )}
+      </div>
+
+      {/* Auto-Hiding Discreet Floating Top HUD (zero external Pinterest links!) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`fixed top-3 sm:top-4 inset-x-3 sm:inset-x-5 z-20 flex items-center justify-between gap-3 transition-opacity duration-300 ${
+          showHud ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-2xl bg-black/65 backdrop-blur-md border border-white/15 min-w-0 max-w-[68vw]">
+          {references.length > 1 && (
+            <span className="font-mono text-xs font-bold text-blue-300 tabular-nums shrink-0">
+              {activeIndex + 1}/{references.length}
+            </span>
+          )}
+          <span className="font-display font-bold text-xs sm:text-sm text-white truncate">
+            {activeItem.label}
+          </span>
+          {subjectTitle && (
+            <span className="hidden md:inline text-[11px] text-zinc-400 truncate">
+              · {subjectTitle}
+            </span>
           )}
         </div>
 
@@ -256,26 +386,25 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
           <button
             type="button"
             onClick={toggleNativeFullscreen}
-            title={isNativeFullscreen ? 'Quitter le plein écran navigateur' : 'Plein écran navigateur'}
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors cursor-pointer"
+            title={isNativeFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+            aria-label={isNativeFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+            className="w-10 h-10 rounded-2xl bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             {isNativeFullscreen ? (
-              <>
-                <Minimize2 className="w-4 h-4" />
-                <span>Fenêtre</span>
-              </>
+              <Minimize2 className="w-4 h-4" />
             ) : (
-              <>
-                <Maximize2 className="w-4 h-4" />
-                <span>Plein écran</span>
-              </>
+              <Maximize2 className="w-4 h-4" />
             )}
           </button>
 
           <button
             type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-extrabold transition-colors cursor-pointer"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            aria-label="Fermer le mode pupitre"
+            className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-2xl bg-white/95 hover:bg-white text-zinc-950 text-xs font-extrabold transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>Fermer</span>
@@ -283,120 +412,72 @@ export const ReferencePupitreFullscreen: React.FC<ReferencePupitreFullscreenProp
         </div>
       </div>
 
-      {/* Edge-to-Edge Image Stage */}
-      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center p-2 sm:p-5 overflow-hidden">
-        {references.length > 1 && (
+      {/* Auto-Hiding Left / Right Navigation Arrows */}
+      {references.length > 1 && (
+        <>
           <button
             type="button"
             onClick={goPrev}
             aria-label="Référence précédente"
-            className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-10 w-12 h-12 rounded-2xl bg-black/60 hover:bg-black/80 border border-white/15 text-white items-center justify-center transition-colors cursor-pointer"
+            className={`fixed left-3 sm:left-5 top-1/2 -translate-y-1/2 z-20 w-12 h-12 rounded-2xl bg-black/60 hover:bg-black/85 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-opacity duration-300 cursor-pointer ${
+              showHud ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+            }`}
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
-        )}
-
-        {hasInlineImg && imgSrc ? (
-          <img
-            src={imgSrc}
-            alt={activeItem.label}
-            referrerPolicy="no-referrer"
-            onError={() => setBrokenIds((prev) => ({ ...prev, [activeItem.id]: true }))}
-            className="w-full h-full object-contain rounded-lg"
-          />
-        ) : (
-          <div className="max-w-lg w-full rounded-3xl border border-white/15 bg-zinc-900 p-7 sm:p-9 text-center space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/20 text-rose-300 flex items-center justify-center">
-              <Link2 className="w-7 h-7" />
-            </div>
-            <div className="space-y-1.5">
-              <p className="font-display font-extrabold text-xl text-white">{activeItem.label}</p>
-              <p className="text-sm text-zinc-300 leading-relaxed">
-                {activeItem.kind === 'pinterest'
-                  ? 'Épingle Pinterest enregistrée ! Ouvre-la dans un nouvel onglet, ou fais une capture d’écran (Ctrl+V) dans la fiche pour l’afficher plein écran.'
-                  : 'Ce site bloque l’aperçu direct. Ouvre le lien ci-dessous ou colle une capture d’écran dans la fiche.'}
-              </p>
-            </div>
-            {activeItem.url && (
-              <a
-                href={activeItem.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition-colors"
-              >
-                <ExternalLink className="w-4 h-4" />
-                <span>{activeItem.kind === 'pinterest' ? 'Ouvrir sur Pinterest' : 'Ouvrir le lien'}</span>
-              </a>
-            )}
-          </div>
-        )}
-
-        {references.length > 1 && (
           <button
             type="button"
             onClick={goNext}
             aria-label="Référence suivante"
-            className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-10 w-12 h-12 rounded-2xl bg-black/60 hover:bg-black/80 border border-white/15 text-white items-center justify-center transition-colors cursor-pointer"
+            className={`fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-20 w-12 h-12 rounded-2xl bg-black/60 hover:bg-black/85 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-opacity duration-300 cursor-pointer ${
+              showHud ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+            }`}
           >
             <ChevronRight className="w-6 h-6" />
           </button>
-        )}
-      </div>
+        </>
+      )}
 
-      {/* Bottom Thumbnail + Navigation Bar */}
+      {/* Auto-Hiding Floating Bottom Thumbnail Switcher */}
       {references.length > 1 && (
-        <div className="px-3 sm:px-6 py-2.5 bg-zinc-950/95 border-t border-white/10 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 overflow-x-auto max-w-full pb-0.5">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`fixed bottom-4 inset-x-4 z-20 flex justify-center transition-opacity duration-300 ${
+            showHud ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          <div className="flex items-center gap-2 px-2.5 py-2 rounded-2xl bg-black/70 backdrop-blur-md border border-white/15 overflow-x-auto max-w-full">
             {references.map((item, idx) => {
               const selected = idx === activeIndex;
-              const thumbSrc =
-                item.dataUrl || (item.kind === 'url' && !brokenIds[item.id] ? item.url : '');
+              const thumbSrc = getBestImageSrc(item, Boolean(brokenIds[item.id]));
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveIndex(idx)}
-                  className={`flex items-center gap-2 p-1 pr-2.5 rounded-xl border-2 transition-all shrink-0 cursor-pointer ${
+                  onClick={() => {
+                    setActiveIndex(idx);
+                    revealHudTemporarily();
+                  }}
+                  className={`w-11 h-11 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer bg-zinc-900 flex items-center justify-center ${
                     selected
-                      ? 'border-blue-500 bg-blue-600/25 text-white'
-                      : 'border-white/15 bg-white/5 hover:border-white/40 text-zinc-300'
+                      ? 'border-blue-400 scale-105'
+                      : 'border-white/20 opacity-70 hover:opacity-100'
                   }`}
+                  title={item.label}
                 >
-                  <div className="w-9 h-9 rounded-lg overflow-hidden bg-zinc-800 flex items-center justify-center shrink-0">
-                    {thumbSrc ? (
-                      <img
-                        src={thumbSrc}
-                        alt={item.label}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Link2 className="w-4 h-4 text-rose-400" />
-                    )}
-                  </div>
-                  <span className="text-xs font-bold max-w-[96px] truncate">{item.label}</span>
+                  {thumbSrc ? (
+                    <img
+                      src={thumbSrc}
+                      alt={item.label}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <ImageIcon className="w-4 h-4 text-zinc-400" />
+                  )}
                 </button>
               );
             })}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={goPrev}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              <span>Précédente</span>
-            </button>
-            <button
-              type="button"
-              onClick={goNext}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
-            >
-              <span>Suivante</span>
-              <ChevronRight className="w-4 h-4" />
-            </button>
           </div>
         </div>
       )}
@@ -412,6 +493,8 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
   subjectTitle = '',
   compact = false,
   readOnly = false,
+  driveToken = null,
+  refOwnerArtistName = 'Famille',
 }) => {
   const [activeIndex, setActiveIndex] = useState(0);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
@@ -419,8 +502,13 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
   const [linkInput, setLinkInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
   const [error, setError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [busyText, setBusyText] = useState('');
+  const [upgradingId, setUpgradingId] = useState<string | null>(null);
   const [brokenPreviewIds, setBrokenPreviewIds] = useState<Record<string, boolean>>({});
+
+  const safeOwnerName = refOwnerArtistName.trim() || 'Famille';
 
   const searchTerms = useMemo(() => {
     const list: string[] = [];
@@ -449,6 +537,28 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
 
   const activeItem = references[activeIndex] ?? null;
 
+  const syncImageToDriveRefFolder = useCallback(
+    async (params: { label: string; hiResDataUrl: string; sourceUrl?: string }) => {
+      if (!driveToken) return;
+      try {
+        const res = await uploadSingleReferenceImageToDrive(driveToken, {
+          artistName: safeOwnerName,
+          missionTitle: subjectTitle,
+          label: params.label,
+          dataUrl: params.hiResDataUrl,
+          sourceUrl: params.sourceUrl,
+        });
+        setStatusMessage(
+          `Image rangée automatiquement dans Drive : dessins / ${res.artistFolderName} / réf`
+        );
+      } catch {
+        // Keep the local/Firestore image working even if Drive sync fails temporarily
+        setStatusMessage('Image ajoutée à la fiche (Drive non disponible pour le moment).');
+      }
+    },
+    [driveToken, safeOwnerName, subjectTitle]
+  );
+
   const appendReference = (item: ReferenceImageItem) => {
     if (references.length >= MAX_REFERENCES) {
       setError(`Maximum ${MAX_REFERENCES} références par dessin atteint.`);
@@ -462,30 +572,135 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
     setError('');
   };
 
-  const handleAddLink = () => {
+  const handleAddLink = async () => {
     const trimmed = linkInput.trim();
     if (!trimmed) {
-      setError('Colle un lien d’image ou un lien Pinterest.');
+      setError('Colle un lien Pinterest ou un lien d’image.');
+      return;
+    }
+    if (references.length >= MAX_REFERENCES) {
+      setError(`Maximum ${MAX_REFERENCES} références par dessin atteint.`);
       return;
     }
     const normalizedUrl = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     if (!isSafeHttpUrl(normalizedUrl)) {
-      setError('Ce lien ne semble pas valide (utilise un lien https://...).');
+      setError('Ce lien ne semble pas valide (utilise un lien https://…).');
       return;
     }
-    const pinterest = isPinterestUrl(normalizedUrl);
-    const label =
-      labelInput.trim() ||
-      searchTerms[references.length % Math.max(1, searchTerms.length)] ||
-      (pinterest ? 'Inspiration Pinterest' : `Référence ${references.length + 1}`);
 
-    appendReference({
-      id: `ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      label: label.slice(0, 75),
-      kind: pinterest && !looksLikeDirectImageUrl(normalizedUrl) ? 'pinterest' : 'url',
-      url: normalizedUrl.slice(0, 990),
-      dataUrl: '',
-    });
+    const pinterest = isPinterestUrl(normalizedUrl);
+    setBusy(true);
+    setBusyText(
+      pinterest ? 'Récupération de la photo Pinterest…' : 'Récupération de l’image…'
+    );
+    setError('');
+    setStatusMessage('');
+
+    try {
+      const extracted = await extractImageFromRemoteUrl(normalizedUrl);
+      const compactDataUrl = await compressDataUrlForStorage(extracted.imageDataUrl);
+      const id = `ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      rememberHiResPreview(id, extracted.imageDataUrl);
+
+      const label =
+        labelInput.trim() ||
+        extracted.suggestedTitle ||
+        searchTerms[references.length % Math.max(1, searchTerms.length)] ||
+        (pinterest ? 'Modèle Pinterest' : `Référence ${references.length + 1}`);
+
+      appendReference({
+        id,
+        label: label.slice(0, 75),
+        kind: 'image',
+        url: normalizedUrl.slice(0, 990),
+        dataUrl: compactDataUrl,
+      });
+
+      if (driveToken) {
+        setStatusMessage(
+          `Image récupérée ! Enregistrement dans Drive (dessins / ${safeOwnerName} / réf)…`
+        );
+        void syncImageToDriveRefFolder({
+          label: label.slice(0, 75),
+          hiResDataUrl: extracted.imageDataUrl,
+          sourceUrl: normalizedUrl,
+        });
+      } else {
+        setStatusMessage('Image récupérée et prête pour le mode Pupitre plein écran !');
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Impossible de récupérer automatiquement la photo depuis ce lien.';
+
+      // If it looks like a direct image URL, still allow saving it directly
+      if (looksLikeDirectImageUrl(normalizedUrl)) {
+        const label =
+          labelInput.trim() ||
+          searchTerms[references.length % Math.max(1, searchTerms.length)] ||
+          `Référence ${references.length + 1}`;
+        appendReference({
+          id: `ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          label: label.slice(0, 75),
+          kind: 'url',
+          url: normalizedUrl.slice(0, 990),
+          dataUrl: '',
+        });
+        setStatusMessage('Image ajoutée via son lien direct.');
+      } else {
+        setError(
+          `${msg} Astuce : fais clic droit → « Copier l’image » puis Ctrl+V ici pour l’afficher plein écran.`
+        );
+      }
+    } finally {
+      setBusy(false);
+      setBusyText('');
+    }
+  };
+
+  // Upgrade an older Pinterest/web link reference (that only stored a URL) into a real local/Drive image
+  const handleUpgradeLegacyReference = async (item: ReferenceImageItem) => {
+    if (!item.url || upgradingId) return;
+    setUpgradingId(item.id);
+    setError('');
+    setStatusMessage('');
+    try {
+      const extracted = await extractImageFromRemoteUrl(item.url);
+      const compactDataUrl = await compressDataUrlForStorage(extracted.imageDataUrl);
+      rememberHiResPreview(item.id, extracted.imageDataUrl);
+      const next = references.map((r) =>
+        r.id === item.id
+          ? {
+              ...r,
+              kind: 'image' as const,
+              dataUrl: compactDataUrl,
+              label:
+                r.label === 'Inspiration Pinterest' && extracted.suggestedTitle
+                  ? extracted.suggestedTitle.slice(0, 75)
+                  : r.label,
+            }
+          : r
+      );
+      onChange(next);
+      if (driveToken) {
+        void syncImageToDriveRefFolder({
+          label: item.label,
+          hiResDataUrl: extracted.imageDataUrl,
+          sourceUrl: item.url,
+        });
+      } else {
+        setStatusMessage('Photo récupérée ! Tu peux maintenant l’ouvrir en plein écran.');
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’extraire cette image automatiquement. Colle une capture (Ctrl+V).'
+      );
+    } finally {
+      setUpgradingId(null);
+    }
   };
 
   const handleImageBlob = async (blob: Blob, fallbackName: string) => {
@@ -494,27 +709,42 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
       return;
     }
     setBusy(true);
+    setBusyText('Préparation de l’image…');
     setError('');
+    setStatusMessage('');
     try {
-      const dataUrl = await compressReferenceImageBlob(blob);
+      const hiResDataUrl = await readBlobAsDataUrl(blob);
+      const compactDataUrl = await compressDataUrlForStorage(hiResDataUrl);
+      const id = `ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      rememberHiResPreview(id, hiResDataUrl);
+
       const label =
         labelInput.trim() ||
         searchTerms[references.length % Math.max(1, searchTerms.length)] ||
         fallbackName ||
         `Image ${references.length + 1}`;
       appendReference({
-        id: `ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        id,
         label: label.slice(0, 75),
         kind: 'image',
         url: '',
-        dataUrl,
+        dataUrl: compactDataUrl,
       });
+
+      if (driveToken) {
+        setStatusMessage(`Enregistrement dans Drive (dessins / ${safeOwnerName} / réf)…`);
+        void syncImageToDriveRefFolder({
+          label: label.slice(0, 75),
+          hiResDataUrl,
+        });
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Impossible de préparer cette image de référence.'
       );
     } finally {
       setBusy(false);
+      setBusyText('');
     }
   };
 
@@ -524,12 +754,18 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
     const remaining = MAX_REFERENCES - references.length;
     const filesToProcess = Array.from(files).slice(0, Math.max(1, remaining));
     setBusy(true);
+    setBusyText('Import des images…');
     setError('');
+    setStatusMessage('');
     try {
-      const created: ReferenceImageItem[] = [];
+      const created: { item: ReferenceImageItem; hiRes: string }[] = [];
       for (let i = 0; i < filesToProcess.length; i++) {
         const file = filesToProcess[i];
-        const dataUrl = await compressReferenceImageBlob(file);
+        const hiRes = await readBlobAsDataUrl(file);
+        const compactDataUrl = await compressDataUrlForStorage(hiRes);
+        const id = `ref_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 5)}`;
+        rememberHiResPreview(id, hiRes);
+
         const cleanName = file.name.replace(/\.[^/.]+$/, '').slice(0, 60);
         const label =
           (i === 0 && labelInput.trim()) ||
@@ -537,23 +773,39 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
           cleanName ||
           `Image ${references.length + i + 1}`;
         created.push({
-          id: `ref_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 5)}`,
-          label: label.slice(0, 75),
-          kind: 'image',
-          url: '',
-          dataUrl,
+          hiRes,
+          item: {
+            id,
+            label: label.slice(0, 75),
+            kind: 'image',
+            url: '',
+            dataUrl: compactDataUrl,
+          },
         });
       }
       if (created.length > 0) {
-        const next = [...references, ...created].slice(0, MAX_REFERENCES);
+        const next = [...references, ...created.map((c) => c.item)].slice(0, MAX_REFERENCES);
         onChange(next);
         setActiveIndex(next.length - 1);
         setLabelInput('');
+
+        if (driveToken) {
+          setStatusMessage(
+            `Enregistrement dans Drive (dessins / ${safeOwnerName} / réf)…`
+          );
+          for (const entry of created) {
+            void syncImageToDriveRefFolder({
+              label: entry.item.label,
+              hiResDataUrl: entry.hiRes,
+            });
+          }
+        }
       }
     } catch {
       setError('Impossible d’importer une des images. Essayez JPG, PNG ou capture d’écran.');
     } finally {
       setBusy(false);
+      setBusyText('');
       e.target.value = '';
     }
   };
@@ -576,21 +828,22 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
   };
 
   const handleRemove = (id: string) => {
+    SESSION_HIRES_BY_ID.delete(id);
     const next = references.filter((r) => r.id !== id);
     onChange(next);
   };
 
-  const renderPreviewSurface = (item: ReferenceImageItem, isFullscreen: boolean) => {
-    const hasInlineImg =
-      Boolean(item.dataUrl) ||
-      (item.kind === 'url' && Boolean(item.url) && !brokenPreviewIds[item.id]);
-    const imgSrc = item.dataUrl || item.url;
+  const renderPreviewSurface = (item: ReferenceImageItem) => {
+    const imgSrc = getBestImageSrc(item, Boolean(brokenPreviewIds[item.id]));
 
-    if (hasInlineImg && imgSrc) {
+    if (imgSrc) {
       return (
-        <div
-          className={`relative w-full overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950/5 flex items-center justify-center ${
-            isFullscreen ? 'h-[68vh]' : compact ? 'h-56 sm:h-64' : 'h-64 sm:h-80'
+        <button
+          type="button"
+          onClick={() => setFullscreenOpen(true)}
+          title="Cliquer pour afficher plein écran sans perturbation (Mode Pupitre)"
+          className={`group relative w-full overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 flex items-center justify-center cursor-zoom-in ${
+            compact ? 'h-56 sm:h-64' : 'h-64 sm:h-80'
           }`}
         >
           <img
@@ -600,40 +853,57 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
             onError={() =>
               setBrokenPreviewIds((prev) => ({ ...prev, [item.id]: true }))
             }
-            className="max-w-full max-h-full object-contain"
+            className="max-w-full max-h-full object-contain transition-transform duration-200 group-hover:scale-[1.01]"
           />
-        </div>
+          <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/70 text-white text-[11px] font-bold backdrop-blur-xs opacity-90 group-hover:opacity-100">
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>Plein écran</span>
+          </span>
+        </button>
       );
     }
 
     return (
-      <div
-        className={`w-full rounded-xl border border-dashed border-zinc-300 bg-zinc-50 flex flex-col items-center justify-center text-center p-6 gap-3 ${
-          isFullscreen ? 'h-[55vh]' : 'min-h-[190px]'
-        }`}
-      >
+      <div className="w-full min-h-[190px] rounded-xl border border-dashed border-zinc-300 bg-zinc-50 flex flex-col items-center justify-center text-center p-6 gap-3">
         <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center">
           <Link2 className="w-6 h-6" />
         </div>
         <div className="space-y-1 max-w-md">
           <p className="font-display font-bold text-base text-zinc-950">{item.label}</p>
           <p className="text-xs text-zinc-600 leading-relaxed">
-            {item.kind === 'pinterest'
-              ? 'Lien Pinterest enregistré ! Ouvre-le en 1 clic pour voir l’épingle, ou colle une capture d’écran ici pour l’afficher en grand.'
-              : 'Ce site bloque l’aperçu direct. Ouvre le lien ou fais une capture d’écran (Ctrl+V) pour l’afficher ici.'}
+            Référence enregistrée en lien seul. Récupère automatiquement la photo pour l’afficher en plein écran sans quitter l’app !
           </p>
         </div>
-        {item.url && (
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
-          >
-            <ExternalLink className="w-4 h-4" />
-            <span>{item.kind === 'pinterest' ? 'Ouvrir sur Pinterest' : 'Ouvrir le lien'}</span>
-          </a>
-        )}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {!readOnly && item.url && (
+            <button
+              type="button"
+              disabled={upgradingId === item.id}
+              onClick={() => void handleUpgradeLegacyReference(item)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              {upgradingId === item.id ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>
+                {upgradingId === item.id ? 'Récupération…' : 'Récupérer la photo'}
+              </span>
+            </button>
+          )}
+          {item.url && (
+            <a
+              href={item.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 text-xs font-bold transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Voir lien</span>
+            </a>
+          )}
+        </div>
       </div>
     );
   };
@@ -653,8 +923,16 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
             <h3 className="font-display font-bold text-sm sm:text-base text-zinc-950">
               Images de référence ({references.length}/{MAX_REFERENCES})
             </h3>
-            <p className="text-[11px] text-zinc-500">
-              Cherche sur Pinterest / Google, ajoute des liens ou images et passe de l’une à l’autre en dessinant !
+            <p className="text-[11px] text-zinc-500 flex flex-wrap items-center gap-1.5">
+              <span>
+                Colle un lien Pinterest ou une photo : l’image est récupérée automatiquement pour le Pupitre plein écran.
+              </span>
+              {driveToken && (
+                <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                  <Cloud className="w-3 h-3" />
+                  <span>Auto-rangée dans Drive / {safeOwnerName} / réf</span>
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -688,7 +966,7 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
         <div className="space-y-2 rounded-xl bg-zinc-50 border border-zinc-200/80 p-3">
           <p className="text-[11px] font-bold text-zinc-600 flex items-center gap-1.5">
             <Search className="w-3.5 h-3.5 text-rose-600" />
-            <span>Trouver des modèles en 1 clic pour chaque mot :</span>
+            <span>Trouver des modèles en 1 clic puis coller le lien ou l’image ici :</span>
           </p>
           <div className="flex flex-wrap gap-2">
             {searchTerms.map((term) => {
@@ -733,6 +1011,14 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
         </div>
       )}
 
+      {/* Status Confirmation Banner (Drive /réf auto-save) */}
+      {statusMessage && (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 flex items-center gap-2 text-xs font-semibold text-emerald-900">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{statusMessage}</span>
+        </div>
+      )}
+
       {/* Active Reference Carousel / Switcher */}
       {activeItem && (
         <div className="space-y-3">
@@ -744,17 +1030,6 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
               <p className="font-display font-bold text-sm sm:text-base text-zinc-950 truncate">
                 {activeItem.label}
               </p>
-              {activeItem.url && (
-                <a
-                  href={activeItem.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline shrink-0"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  <span>Source</span>
-                </a>
-              )}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -793,14 +1068,14 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
             </div>
           </div>
 
-          {renderPreviewSurface(activeItem, false)}
+          {renderPreviewSurface(activeItem)}
 
           {/* Quick Thumbnail Switcher Strip */}
           {references.length > 1 && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               {references.map((item, idx) => {
                 const selected = idx === activeIndex;
-                const thumbSrc = item.dataUrl || (item.kind === 'url' && !brokenPreviewIds[item.id] ? item.url : '');
+                const thumbSrc = getBestImageSrc(item, Boolean(brokenPreviewIds[item.id]));
                 return (
                   <button
                     key={item.id}
@@ -836,7 +1111,7 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
         </div>
       )}
 
-      {/* Add URL / Pinterest OR Upload / Paste Image */}
+      {/* Add Pinterest / Web URL (auto-extracted!) OR Upload / Paste Image */}
       {!readOnly && showAdder && references.length < MAX_REFERENCES && (
         <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -844,14 +1119,16 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
               type="text"
               value={labelInput}
               onChange={(e) => setLabelInput(e.target.value)}
+              disabled={busy}
               placeholder="Étiquette (ex. Dragon, Pose, Costume…)"
               maxLength={70}
-              className="sm:col-span-4 px-3 py-2 min-h-[42px] text-base sm:text-xs bg-white border border-zinc-300 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-700"
+              className="sm:col-span-4 px-3 py-2 min-h-[42px] text-base sm:text-xs bg-white border border-zinc-300 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-700 disabled:opacity-60"
             />
             <div className="sm:col-span-8 flex gap-2">
               <input
                 type="url"
                 value={linkInput}
+                disabled={busy}
                 onChange={(e) => {
                   setLinkInput(e.target.value);
                   if (error) setError('');
@@ -859,19 +1136,24 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleAddLink();
+                    void handleAddLink();
                   }
                 }}
-                placeholder="Coller un lien d’image ou Pinterest (https://…)"
-                className="flex-1 min-w-0 px-3 py-2 min-h-[42px] text-base sm:text-xs bg-white border border-zinc-300 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                placeholder="Coller un lien Pinterest ou d’image (photo récupérée auto)"
+                className="flex-1 min-w-0 px-3 py-2 min-h-[42px] text-base sm:text-xs bg-white border border-zinc-300 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-700 disabled:opacity-60"
               />
               <button
                 type="button"
-                onClick={handleAddLink}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-xs font-bold text-white bg-zinc-950 hover:bg-zinc-800 rounded-xl transition-colors shrink-0 cursor-pointer"
+                disabled={busy}
+                onClick={() => void handleAddLink()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-xs font-bold text-white bg-zinc-950 hover:bg-zinc-800 disabled:opacity-60 rounded-xl transition-colors shrink-0 cursor-pointer"
               >
-                <Link2 className="w-3.5 h-3.5" />
-                <span>Ajouter lien</span>
+                {busy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{busy ? 'Extraction…' : 'Récupérer photo'}</span>
               </button>
             </div>
           </div>
@@ -880,7 +1162,7 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-bold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors cursor-pointer">
                 <Upload className="w-3.5 h-3.5" />
-                <span>{busy ? 'Préparation…' : 'Importer image(s) / photo'}</span>
+                <span>{busy && busyText ? busyText : 'Importer image(s) / photo'}</span>
                 <input
                   type="file"
                   accept="image/*"
@@ -902,7 +1184,7 @@ export const ReferenceImagesPanel: React.FC<ReferenceImagesPanelProps> = ({
         </div>
       )}
 
-      {/* True Fullscreen "Mode Pupitre de Dessin" Portal */}
+      {/* True Distraction-Free Fullscreen "Mode Pupitre de Dessin" Portal */}
       {fullscreenOpen && references.length > 0 && (
         <ReferencePupitreFullscreen
           references={references}

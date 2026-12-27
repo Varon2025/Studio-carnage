@@ -586,7 +586,7 @@ service cloud.firestore {
       }
 
       match /customWords/{wordId} {
-        allow get: if isOwner(userId) && isValidId(wordId) && existing().ownerUid == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(wordId) && (resource == null || existing().ownerUid == request.auth.uid);
         allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
 
         allow create: if isOwner(userId)
@@ -610,7 +610,7 @@ service cloud.firestore {
       }
 
       match /customChallenges/{challengeId} {
-        allow get: if isOwner(userId) && isValidId(challengeId) && existing().ownerUid == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(challengeId) && (resource == null || existing().ownerUid == request.auth.uid);
         allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
 
         allow create: if isOwner(userId)
@@ -636,7 +636,7 @@ service cloud.firestore {
       }
 
       match /customPrompts/{promptId} {
-        allow get: if isOwner(userId) && isValidId(promptId) && existing().ownerUid == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(promptId) && (resource == null || existing().ownerUid == request.auth.uid);
         allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
 
         allow create: if isOwner(userId)
@@ -662,7 +662,7 @@ service cloud.firestore {
       }
 
       match /missions/{missionId} {
-        allow get: if isOwner(userId) && isValidId(missionId) && existing().ownerUid == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(missionId) && (resource == null || existing().ownerUid == request.auth.uid);
         allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
 
         allow create: if isOwner(userId)

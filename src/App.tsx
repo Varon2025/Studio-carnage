@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, BookmarkCheck, Cloud, Dices, Gamepad2, ShieldCheck, Timer, Users } from 'lucide-react';
+import { Archive, BookmarkCheck, BookOpen, Cloud, Dices, Gamepad2, ShieldCheck, Users } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   AcceptedMission,
@@ -71,6 +71,7 @@ import { playDrawSound, playRerollSound } from './utils/soundFx';
 import {
   clearAccessToken,
   DriveAuthUser,
+  ensureFirebaseCloudAuth,
   googleSignIn,
   initAuth,
   logout,
@@ -108,13 +109,14 @@ import { FamilyGamesView } from './components/FamilyGamesView';
 import { FamilyLoginScreen } from './components/FamilyLoginScreen';
 import { MissionBriefPanel } from './components/MissionBriefPanel';
 import { MissionsResumeView } from './components/MissionsResumeView';
+import { SketchbookView } from './components/SketchbookView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Dices }[] = [
   { id: 'generator', label: 'Atelier', icon: Dices },
+  { id: 'book', label: 'Mon Book', icon: BookOpen },
   { id: 'missions', label: 'Reprendre', icon: BookmarkCheck },
   { id: 'family_games', label: 'Jeux famille', icon: Gamepad2 },
-  { id: 'contest', label: 'Concours', icon: Timer },
   { id: 'artists', label: 'Artistes', icon: Users },
   { id: 'archives', label: 'Archives', icon: Archive },
 ];
@@ -168,8 +170,11 @@ export default function App() {
   const [offlineMode, setOfflineMode] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const autoSyncingIdsRef = useRef<Set<string>>(new Set());
   const localSeededUidRef = useRef<string | null>(null);
+  const missionsReconciledUidRef = useRef<string | null>(null);
+  const syncingMissionIdsRef = useRef<Set<string>>(new Set());
 
   const fullCatalogSynced =
     catalogSyncStatus.words && catalogSyncStatus.challenges && catalogSyncStatus.prompts;
@@ -261,30 +266,77 @@ export default function App() {
         });
       },
       onMissions: (remoteMissions) => {
+        setCloudSyncError(null);
+        const isFirstReconcile = missionsReconciledUidRef.current !== uid;
+        if (isFirstReconcile) {
+          missionsReconciledUidRef.current = uid;
+          localSeededUidRef.current = uid;
+        }
+        const toPushToCloud: AcceptedMission[] = [];
+
         setAcceptedMissions((localMissions) => {
           const map = new Map<string, AcceptedMission>();
           remoteMissions.forEach((m) => {
-            const localMatch = localMissions.find((l) => sanitizeFirestoreId(l.id, 'mission') === m.id || l.id === m.id);
+            const localMatch = localMissions.find(
+              (l) => sanitizeFirestoreId(l.id, 'mission') === m.id || l.id === m.id
+            );
             map.set(m.id, {
               ...m,
+              syncedToFirestore: true,
               drawSnapshot: localMatch?.drawSnapshot,
             });
           });
-          if (localSeededUidRef.current !== uid) {
-            localSeededUidRef.current = uid;
-            localMissions.forEach((local) => {
-              const safeId = sanitizeFirestoreId(local.id, 'mission');
-              if (!map.has(safeId) && !map.has(local.id)) {
-                const normalized = { ...local, id: safeId };
-                map.set(safeId, normalized);
-                void upsertMissionToFirestore(uid, normalized).catch(() => {});
+
+          localMissions.forEach((local) => {
+            const safeId = sanitizeFirestoreId(local.id, 'mission');
+            if (map.has(safeId) || map.has(local.id)) return;
+            // On first cloud connect for this session, push any pre-existing local mission
+            // (including missions saved earlier on PC before rules were fixed).
+            // Afterwards, keep & push any newly created mission not yet confirmed in Firestore.
+            if (isFirstReconcile || !local.syncedToFirestore) {
+              const normalized: AcceptedMission = {
+                ...local,
+                id: safeId,
+                syncedToFirestore: false,
+              };
+              map.set(safeId, normalized);
+              if (!syncingMissionIdsRef.current.has(safeId)) {
+                toPushToCloud.push(normalized);
               }
-            });
-          }
+            }
+          });
+
           return Array.from(map.values()).sort((a, b) =>
             b.acceptedAtIso.localeCompare(a.acceptedAtIso)
           );
         });
+
+        toPushToCloud.forEach((missionToSync) => {
+          syncingMissionIdsRef.current.add(missionToSync.id);
+          void upsertMissionToFirestore(uid, missionToSync)
+            .then(() => {
+              syncingMissionIdsRef.current.delete(missionToSync.id);
+              setCloudSyncError(null);
+              setAcceptedMissions((prev) =>
+                prev.map((m) =>
+                  m.id === missionToSync.id ? { ...m, syncedToFirestore: true } : m
+                )
+              );
+            })
+            .catch((err) => {
+              syncingMissionIdsRef.current.delete(missionToSync.id);
+              console.error('[Firestore] Auto-sync mission failed:', err);
+              setCloudSyncError(
+                'Certaines fiches missions attendent la synchronisation cloud. Vérifie la connexion Google.'
+              );
+            });
+        });
+      },
+      onError: (_section, err) => {
+        console.warn('[Firestore] Sync listener error:', err);
+        setCloudSyncError(
+          'Connexion à la base cloud interrompue temporairement. Reconnecte Google si besoin.'
+        );
       },
     });
 
@@ -584,7 +636,7 @@ export default function App() {
           expectedSummary,
           referenceImages: refs.length > 0 ? refs : existingMission.referenceImages ?? [],
           drawSnapshot: payload.drawSnapshot,
-          syncedToFirestore: Boolean(firebaseUid) || existingMission.syncedToFirestore,
+          syncedToFirestore: false,
         }
       : {
           id: sanitizeFirestoreId(
@@ -607,7 +659,7 @@ export default function App() {
           referenceImages: refs,
           status: 'active',
           drawSnapshot: payload.drawSnapshot,
-          syncedToFirestore: Boolean(firebaseUid),
+          syncedToFirestore: false,
         };
 
     setAcceptedMissions((prev) => {
@@ -621,7 +673,26 @@ export default function App() {
     });
 
     if (firebaseUid) {
-      void upsertMissionToFirestore(firebaseUid, savedMission).catch(() => {});
+      syncingMissionIdsRef.current.add(savedMission.id);
+      void upsertMissionToFirestore(firebaseUid, savedMission)
+        .then(() => {
+          syncingMissionIdsRef.current.delete(savedMission.id);
+          setCloudSyncError(null);
+          setAcceptedMissions((prev) =>
+            prev.map((m) => (m.id === savedMission.id ? { ...m, syncedToFirestore: true } : m))
+          );
+        })
+        .catch((err) => {
+          syncingMissionIdsRef.current.delete(savedMission.id);
+          console.error('[Firestore] Save mission failed:', err);
+          setCloudSyncError(
+            'La fiche mission est enregistrée localement mais n’a pas encore pu être envoyée sur le cloud.'
+          );
+        });
+    } else {
+      setCloudSyncError(
+        'Connecté en mode local uniquement : active la connexion Google pour synchroniser entre PC et téléphone.'
+      );
     }
 
     if (payload.openBrief !== false) {
@@ -632,12 +703,29 @@ export default function App() {
     return savedMission;
   };
 
+  const handleReconnectCloud = useCallback(async () => {
+    setCloudSyncError(null);
+    const ok = await ensureFirebaseCloudAuth();
+    if (!ok) {
+      await handleGoogleLogin();
+    }
+  }, [handleGoogleLogin]);
+
   const handleUpdateMissionTips = (missionId: string, tips: MissionGeminiTips) => {
+    const currentMission = acceptedMissions.find((m) => m.id === missionId);
     setAcceptedMissions((prev) =>
       prev.map((m) => (m.id === missionId ? { ...m, geminiTips: tips } : m))
     );
     if (firebaseUid) {
-      void updateMissionTipsInFirestore(firebaseUid, missionId, tips).catch(() => {});
+      void updateMissionTipsInFirestore(
+        firebaseUid,
+        missionId,
+        tips,
+        undefined,
+        currentMission
+      ).catch((err) => {
+        console.error('[Firestore] Update tips failed:', err);
+      });
     }
   };
 
@@ -645,14 +733,20 @@ export default function App() {
     missionId: string,
     referenceImages: ReferenceImageItem[]
   ) => {
+    const currentMission = acceptedMissions.find((m) => m.id === missionId);
     setAcceptedMissions((prev) =>
       prev.map((m) => (m.id === missionId ? { ...m, referenceImages } : m))
     );
     setDraftReferenceImages(referenceImages);
     if (firebaseUid) {
-      void updateMissionReferencesInFirestore(firebaseUid, missionId, referenceImages).catch(
-        () => {}
-      );
+      void updateMissionReferencesInFirestore(
+        firebaseUid,
+        missionId,
+        referenceImages,
+        currentMission
+      ).catch((err) => {
+        console.error('[Firestore] Update references failed:', err);
+      });
     }
   };
 
@@ -1092,12 +1186,19 @@ export default function App() {
   const handleSelectSoloArtist = (artistId: string) => {
     if (!artists.some((a) => a.id === artistId)) return;
     const updated = artists.map((a) => ({ ...a, active: a.id === artistId }));
+    const nextSettings =
+      settings.gameType === 'rotating_sheet'
+        ? { ...settings, gameType: 'classic' as GameModeType }
+        : settings;
+    if (nextSettings !== settings) {
+      setSettings(nextSettings);
+    }
     setArtists(updated);
-    setDraw((prev) => createActiveDraw(updated, settings, prev));
+    setDraw((prev) => createActiveDraw(updated, nextSettings, prev));
     if (firebaseUid) {
       void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
     }
-    playRerollSound(settings.soundEnabled);
+    playRerollSound(nextSettings.soundEnabled);
   };
 
   const handleSelectArtistsGroup = (orderedArtistIds: string[]) => {
@@ -1116,12 +1217,19 @@ export default function App() {
       .filter((a) => !seen.has(a.id))
       .map((a) => ({ ...a, active: false }));
     const updated = [...selectedOrdered, ...inactiveRest];
+    const nextSettings =
+      selectedOrdered.length === 1 && settings.gameType === 'rotating_sheet'
+        ? { ...settings, gameType: 'classic' as GameModeType }
+        : settings;
+    if (nextSettings !== settings) {
+      setSettings(nextSettings);
+    }
     setArtists(updated);
-    setDraw((prev) => createActiveDraw(updated, settings, prev));
+    setDraw((prev) => createActiveDraw(updated, nextSettings, prev));
     if (firebaseUid) {
       void saveStudioArtistsToFirestore(firebaseUid, updated).catch(() => {});
     }
-    playRerollSound(settings.soundEnabled);
+    playRerollSound(nextSettings.soundEnabled);
   };
 
   const handleCreateArtistForSlot = (
@@ -1657,6 +1765,15 @@ export default function App() {
   const activePlayerStyle = activePlayerArtist
     ? ARTIST_COLOR_STYLES[activePlayerArtist.color]
     : null;
+  const activeArtistsList = artists.filter((a) => a.active);
+  // 1 player -> save refs in that player's /réf; multiple players -> save in the user who opened the session at start
+  const refOwnerArtistName =
+    activeArtistsList.length === 1
+      ? activeArtistsList[0].name
+      : activePlayerArtist?.name ||
+        (activeSession.role === 'parent' ? activeSession.displayName : undefined) ||
+        activeArtistsList[0]?.name ||
+        'Famille';
 
   return (
     <div className="min-h-screen flex flex-col overflow-x-clip">
@@ -1767,6 +1884,8 @@ export default function App() {
             }}
             draftReferenceImages={draftReferenceImages}
             onChangeDraftReferenceImages={setDraftReferenceImages}
+            driveToken={driveToken}
+            refOwnerArtistName={refOwnerArtistName}
             onAcceptMission={handleAcceptMission}
             onOpenMissionBrief={(mission) => setActiveBriefMissionId(mission.id)}
             onResumeMission={handleResumeMission}
@@ -1819,6 +1938,37 @@ export default function App() {
               setView('missions');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            onOpenSketchbook={() => {
+              setView('book');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            totalDrawingsCount={archives.reduce((acc, r) => acc + r.photos.length, 0)}
+          />
+        )}
+
+        {view === 'book' && (
+          <SketchbookView
+            archives={archives}
+            acceptedMissions={acceptedMissions}
+            artists={artists}
+            activeSession={activeSession}
+            driveToken={driveToken}
+            isLoggingIn={isLoggingIn}
+            onGoogleLogin={handleGoogleLogin}
+            onDriveAuthExpired={handleDriveAuthExpired}
+            onQuickSaveDrawing={() => {
+              setAutoOpenUploader(true);
+              setView('archives');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenArchives={() => {
+              setView('archives');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onGoToGenerator={() => {
+              setView('generator');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
@@ -1828,6 +1978,10 @@ export default function App() {
             artists={artists}
             activeChildId={activeChild?.id ?? null}
             firestoreConnected={Boolean(firebaseUid)}
+            cloudSyncError={cloudSyncError}
+            onReconnectCloud={() => {
+              void handleReconnectCloud();
+            }}
             onOpenMissionBrief={(mission) => setActiveBriefMissionId(mission.id)}
             onResumeToContest={(mission) => {
               handleResumeMission(mission);
@@ -1883,6 +2037,7 @@ export default function App() {
             onConsumeAutoStart={() => setExpressAutoStartNonce(0)}
             driveToken={driveToken}
             driveUserEmail={driveUser?.email ?? null}
+            refOwnerArtistName={refOwnerArtistName}
             isLoggingIn={isLoggingIn}
             onGoogleLogin={handleGoogleLogin}
             onDriveAuthExpired={handleDriveAuthExpired}
@@ -1935,6 +2090,10 @@ export default function App() {
             onDeleteRound={handleDeleteRound}
             onMarkPhotoUploadedToDrive={handleMarkPhotoUploadedToDrive}
             onUpdateRoundAiAwards={handleUpdateRoundAiAwards}
+            onOpenSketchbook={() => {
+              setView('book');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onGoToGenerator={() => setView('generator')}
           />
         )}
@@ -2000,6 +2159,8 @@ export default function App() {
             mission={activeBriefMission}
             artists={artists}
             firestoreConnected={Boolean(firebaseUid)}
+            driveToken={driveToken}
+            refOwnerArtistName={refOwnerArtistName}
             onClose={() => setActiveBriefMissionId(null)}
             onLaunchContest={(mission) => {
               handleResumeMission(mission);

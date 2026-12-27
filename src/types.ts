@@ -10,7 +10,14 @@ export type DistributionMode = 'shared_adapted' | 'shared_identical' | 'custom_p
 
 export type ChallengeCategory = 'geste' | 'matiere' | 'secret' | 'style';
 
-export type AppView = 'generator' | 'missions' | 'family_games' | 'contest' | 'artists' | 'archives';
+export type AppView =
+  | 'generator'
+  | 'book'
+  | 'missions'
+  | 'family_games'
+  | 'contest'
+  | 'artists'
+  | 'archives';
 
 export type ArtistColorKey = 'cobalt' | 'crimson' | 'amber' | 'emerald' | 'violet' | 'slate';
 
@@ -202,6 +209,8 @@ export interface ContestRound {
   funAwards?: FunAward[];
   aiPhotoAwards?: AiPhotoAward[];
   photos: SavedDrawingPhoto[];
+  missionId?: string;
+  referenceImages?: ReferenceImageItem[];
   note: string;
 }
 
