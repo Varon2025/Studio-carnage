@@ -2331,54 +2331,60 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               </div>
             )}
 
-            {/* DIRECT PROPOSAL HEADER WITH REROLL & RESET RIGHT ON THE PROPOSED IDEAS */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-              <div className="min-w-0">
-                <h3 className="font-display font-bold text-base sm:text-lg text-zinc-950">
-                  {draw.distributionMode === 'custom_per_artist' && !draw.sharedPrompt
-                    ? 'Idées proposées par joueur'
-                    : activeGame === 'comic_3_panels'
-                      ? '3 Mini-BD proposées'
-                      : ideaTab === 'duo'
-                        ? 'Idée issue de vos mots'
-                        : 'Idées proposées'}
-                </h3>
-                <p className="text-xs text-zinc-500">
-                  Cliquez sur une carte pour la choisir, ou relancez un nouveau tirage.
-                </p>
-              </div>
+            {/* DIRECT PROPOSAL HEADER WITH REROLL & RESET STRICTLY ABOVE THE PROPOSED IDEAS */}
+            {(ideaTab === 'draw' ||
+              ideaTab === 'ai' ||
+              draw.sharedPromptChoices.length > 1) && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                <div className="min-w-0">
+                  <h3 className="font-display font-bold text-base sm:text-lg text-zinc-950">
+                    {draw.distributionMode === 'custom_per_artist' && !draw.sharedPrompt
+                      ? 'Idées proposées par joueur'
+                      : activeGame === 'comic_3_panels'
+                        ? '3 Mini-BD proposées'
+                        : ideaTab === 'duo' || ideaTab === 'words'
+                          ? '3 scénarios issus de vos mots'
+                          : 'Idées proposées'}
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    {ideaTab === 'duo' || ideaTab === 'words'
+                      ? 'Cliquez sur une carte pour choisir votre scénario préféré.'
+                      : 'Cliquez sur une carte pour la choisir, ou relancez un nouveau tirage.'}
+                  </p>
+                </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleBottomRerollIdeas}
-                  disabled={isGeneratingAi || isGeneratingMashup}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-extrabold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-60 rounded-xl transition-all cursor-pointer whitespace-nowrap shadow-xs"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>
-                    {ideaTab === 'duo'
-                      ? `Nouveau tirage (${expressWordCount} mots)`
-                      : ideaTab === 'ai'
-                        ? '3 nouvelles idées IA'
-                        : activeGame === 'comic_3_panels'
-                          ? '3 nouvelles Mini-BD'
-                          : 'Nouvelles propositions'}
-                  </span>
-                </button>
+                {(ideaTab === 'draw' || ideaTab === 'ai') && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleBottomRerollIdeas}
+                      disabled={isGeneratingAi || isGeneratingMashup}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-extrabold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-60 rounded-xl transition-all cursor-pointer whitespace-nowrap shadow-xs"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>
+                        {ideaTab === 'ai'
+                          ? '3 nouvelles idées IA'
+                          : activeGame === 'comic_3_panels'
+                            ? '3 nouvelles Mini-BD'
+                            : 'Nouvelles propositions'}
+                      </span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={handleResetCurrentDraw}
-                  disabled={isGeneratingAi || isGeneratingMashup}
-                  title="Réinitialiser tout le tirage (déverrouille et retire de nouvelles propositions)"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold text-zinc-700 bg-white hover:bg-zinc-100 border border-zinc-300 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Réinitialiser le tirage</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={handleResetCurrentDraw}
+                      disabled={isGeneratingAi || isGeneratingMashup}
+                      title="Réinitialiser tout le tirage (déverrouille et retire de nouvelles propositions)"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold text-zinc-700 bg-white hover:bg-zinc-100 border border-zinc-300 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Réinitialiser le tirage</span>
+                    </button>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
 
             {/* DISPLAYED IDEAS — 3 Choice Cards + Spotlight OR Per-Artist Custom Subjects */}
             {draw.distributionMode === 'custom_per_artist' && !draw.sharedPrompt ? (
@@ -2749,26 +2755,8 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
               )
             )}
 
-            {/* ACTION BAR DIRECTLY BELOW THE IDEAS: "NOUVEAU TIRAGE" + "ENREGISTRER" + "VOIR LES DÉFIS" */}
-            <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={handleBottomRerollIdeas}
-                disabled={isGeneratingAi}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 min-h-[50px] text-sm font-bold text-zinc-900 bg-zinc-100 hover:bg-zinc-200 active:scale-[0.99] rounded-xl transition-all cursor-pointer"
-              >
-                <Dices className="w-4 h-4 text-blue-700" />
-                <span>
-                  {ideaTab === 'duo'
-                    ? `Nouveau tirage (${expressWordCount} mots)`
-                    : ideaTab === 'ai'
-                      ? 'Nouveau tirage IA'
-                      : activeGame === 'comic_3_panels'
-                        ? 'Nouveau tirage (3 BD)'
-                        : 'Nouveau tirage d’idées'}
-                </span>
-              </button>
-
+            {/* ACTION BAR BELOW THE IDEAS: "VALIDER" + "VOIR LES DÉFIS" */}
+            <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 {(() => {
                   const targetArtistId =

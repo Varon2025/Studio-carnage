@@ -1088,7 +1088,7 @@ export async function saveChallengesCatalogToFirestore(
   const seen = new Set<string>();
   const items: ReturnType<typeof sanitizeCatalogChallengeItem>[] = [];
   for (const ch of challenges) {
-    if (items.length >= 600) break;
+    if (items.length >= 800) break;
     const item = sanitizeCatalogChallengeItem(
       ch,
       customIdSet ? customIdSet.has(ch.id) : ch.id.startsWith('custom')
@@ -1129,7 +1129,7 @@ export async function savePromptsCatalogToFirestore(
   const seen = new Set<string>();
   const items: ReturnType<typeof sanitizeCatalogPromptItem>[] = [];
   for (const p of prompts) {
-    if (items.length >= 500) break;
+    if (items.length >= 800) break;
     const item = sanitizeCatalogPromptItem(
       p,
       customIdSet ? customIdSet.has(p.id) : p.id.startsWith('custom')
@@ -1181,8 +1181,8 @@ export async function seedFullCatalogToFirestore(
   );
   return {
     wordsCount,
-    challengesCount: Math.min(600, params.mergedChallenges.length),
-    promptsCount: Math.min(500, params.mergedPrompts.length),
+    challengesCount: Math.min(800, params.mergedChallenges.length),
+    promptsCount: Math.min(800, params.mergedPrompts.length),
   };
 }
 

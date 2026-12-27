@@ -949,21 +949,22 @@ export default function App() {
     setCatalogMigrating(true);
     setCatalogFeedback(null);
     try {
-      let targetUid = firebaseUid || (auth.currentUser?.emailVerified ? auth.currentUser.uid : null);
+      const authRes = await ensureFirebaseCloudAuth(true);
+      const targetUid =
+        authRes.ok && auth.currentUser?.uid && auth.currentUser.emailVerified
+          ? auth.currentUser.uid
+          : null;
       if (!targetUid) {
-        const authRes = await ensureFirebaseCloudAuth();
-        if (authRes.ok && auth.currentUser?.uid) {
-          targetUid = auth.currentUser.uid;
-          setFirebaseUid(targetUid);
-        } else {
-          setCatalogFeedback({
-            type: 'error',
-            message:
-              authRes.error ||
-              'Connecte d’abord ton compte Google pour enregistrer le catalogue sur Firebase.',
-          });
-          return;
-        }
+        setCatalogFeedback({
+          type: 'error',
+          message:
+            authRes.error ||
+            'Connecte d’abord ton compte Google pour enregistrer le catalogue sur Firebase.',
+        });
+        return;
+      }
+      if (targetUid !== firebaseUid) {
+        setFirebaseUid(targetUid);
       }
 
       const mergedWordsByCategory = {} as Record<WordBankCategory, string[]>;
@@ -1018,9 +1019,19 @@ export default function App() {
     } catch (err) {
       console.error('[Firestore] Full catalog migration failed:', err);
       const rawMsg = err instanceof Error ? err.message : '';
-      let readable = 'Impossible d’enregistrer le catalogue sur Firebase pour le moment.';
+      let detailTag = '';
+      try {
+        const parsed = JSON.parse(rawMsg) as { path?: string };
+        if (parsed?.path) {
+          const shortPath = parsed.path.split('/').slice(-2).join('/');
+          detailTag = ` (${shortPath})`;
+        }
+      } catch {
+        // Non-JSON error message
+      }
+      let readable = `Impossible d’enregistrer le catalogue sur Firebase pour le moment${detailTag}.`;
       if (rawMsg.toLowerCase().includes('permission') || rawMsg.toLowerCase().includes('denied')) {
-        readable = 'Accès refusé par les règles Firestore. Reconnecte ton compte Google puis réessaie.';
+        readable = `Accès refusé par les règles Firestore${detailTag}. Reconnecte ton compte Google puis réessaie.`;
       } else if (rawMsg.toLowerCase().includes('network') || rawMsg.toLowerCase().includes('unavailable')) {
         readable = 'Réseau indisponible : impossible de joindre Firebase pour l’instant.';
       }

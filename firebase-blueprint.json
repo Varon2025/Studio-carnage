@@ -667,7 +667,7 @@
         },
         "items": {
           "type": "array",
-          "description": "Bounded list (max 600) of challenge cards."
+          "description": "Bounded list (max 800) of challenge cards."
         },
         "createdAt": {
           "type": "string",
@@ -695,7 +695,7 @@
         },
         "items": {
           "type": "array",
-          "description": "Bounded list (max 500) of drawing prompt cards."
+          "description": "Bounded list (max 800) of drawing prompt cards."
         },
         "createdAt": {
           "type": "string",

@@ -277,13 +277,31 @@ async function bridgeTokenToFirebaseAuth(accessToken: string): Promise<{ ok: boo
   }
 }
 
-export async function ensureFirebaseCloudAuth(): Promise<{ ok: boolean; error?: string }> {
+export async function ensureFirebaseCloudAuth(
+  forceRefresh = false
+): Promise<{ ok: boolean; error?: string }> {
   if (auth.currentUser && auth.currentUser.emailVerified && isAllowedOwnerEmail(auth.currentUser.email)) {
-    return { ok: true };
+    try {
+      const tokenResult = await auth.currentUser.getIdTokenResult(forceRefresh);
+      if (tokenResult.claims.email_verified === true) {
+        return { ok: true };
+      }
+    } catch (tokenErr) {
+      console.warn('[FirebaseAuth] ID token refresh failed, re-authenticating:', tokenErr);
+    }
   }
   if (cachedAccessToken) {
     const bridged = await bridgeTokenToFirebaseAuth(cachedAccessToken);
-    if (bridged.ok) return { ok: true };
+    if (bridged.ok && auth.currentUser) {
+      try {
+        const tokenResult = await auth.currentUser.getIdTokenResult(true);
+        if (tokenResult.claims.email_verified === true) {
+          return { ok: true };
+        }
+      } catch {
+        // Fall through to popup sign-in
+      }
+    }
   }
   try {
     const result = await signInWithPopup(auth, provider);
@@ -301,6 +319,7 @@ export async function ensureFirebaseCloudAuth(): Promise<{ ok: boolean; error?: 
       setOwnerConnectedHint(true);
     }
     if (result.user.uid && result.user.emailVerified) {
+      await result.user.getIdToken(true).catch(() => {});
       return { ok: true };
     }
     return { ok: false, error: 'Compte connecté mais email non vérifié pour Firestore.' };

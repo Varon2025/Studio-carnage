@@ -282,7 +282,7 @@ service cloud.firestore {
 
     function isValidCatalogChallengesList(items) {
       return items is list
-        && items.size() <= 600
+        && items.size() <= 800
         && (
           items.size() == 0
           || (
@@ -313,7 +313,7 @@ service cloud.firestore {
 
     function isValidCatalogPromptsList(items) {
       return items is list
-        && items.size() <= 500
+        && items.size() <= 800
         && (
           items.size() == 0
           || (
