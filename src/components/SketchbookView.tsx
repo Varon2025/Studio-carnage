@@ -2,27 +2,59 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   BookOpen,
   Calendar,
+  Check,
   ChevronLeft,
   ChevronRight,
   Cloud,
   ExternalLink,
   ImagePlus,
   LayoutGrid,
+  Link2,
   Loader2,
   Maximize2,
   Minimize2,
   Pin,
   RefreshCw,
+  RotateCw,
+  Scissors,
+  Shuffle,
+  Sparkles,
   Square,
+  Sticker,
+  Upload,
+  User,
+  X,
   ZoomIn,
 } from 'lucide-react';
 import { BookZoomSlide, SketchbookZoomModal } from './SketchbookZoomModal';
 import {
+  BookStickerTag,
+  BookTapeOverlay,
+  FRAME_OPTIONS,
+  generateRandomCollagePatch,
+  generateStraightenPatch,
+  resolveEffectiveCollageStyle,
+  STICKER_PRESETS,
+  TAPE_OPTIONS,
+} from './SketchbookCollageDecor';
+import {
+  OrganizerDrawingSummary,
+  SketchbookOrganizerModal,
+} from './SketchbookOrganizerModal';
+import {
   AcceptedMission,
   Artist,
   ArtistColorKey,
+  BookDrawingLink,
+  BookFrameStyle,
+  BookLayoutConfig,
+  BookLinksMap,
+  BookPresentationStyle,
+  BookSortMode,
+  BookTapeStyle,
   ContestRound,
   DrawingOriginKey,
   FamilyProfileSession,
@@ -37,7 +69,10 @@ import {
   listDriveDrawings,
   listDriveReferenceFiles,
   resolveDrawingOriginKey,
+  updateDriveDrawingMetadata,
+  uploadSingleReferenceImageToDrive,
 } from '../services/googleDrive';
+import { compressImageFile } from '../utils/storage';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface SketchbookViewProps {
@@ -46,6 +81,12 @@ interface SketchbookViewProps {
   artists: Artist[];
   activeSession: FamilyProfileSession;
   driveToken: string | null;
+  firestoreConnected?: boolean;
+  bookLinks: BookLinksMap;
+  bookLayout: BookLayoutConfig;
+  onUpdateBookLink: (drawingKey: string, patch: BookDrawingLink) => void;
+  onBatchUpdateBookLinks: (patches: Record<string, BookDrawingLink>) => void;
+  onUpdateBookLayout: (patch: Partial<BookLayoutConfig>) => void;
   isLoggingIn: boolean;
   onGoogleLogin: () => void;
   onDriveAuthExpired: () => void;
@@ -56,7 +97,7 @@ interface SketchbookViewProps {
 
 type BookTypeFilter = 'all' | 'carnage' | 'libre';
 type BookDensityMode = 'smart' | 'single';
-type BookSortOrder = 'newest' | 'oldest';
+type EntryEditorTab = 'collage' | 'links';
 
 interface BookRefItem {
   id: string;
@@ -69,6 +110,7 @@ interface BookRefItem {
 
 interface BookEntry {
   id: string;
+  drawingKey: string;
   title: string;
   artistName: string;
   artistColor?: ArtistColorKey;
@@ -79,6 +121,7 @@ interface BookEntry {
   src: string;
   driveFileId?: string;
   driveWebViewLink?: string;
+  missionId?: string;
   note?: string;
   challenges?: string[];
   references: BookRefItem[];
@@ -234,17 +277,25 @@ function extractDatePrefix(raw: string, fallbackIso?: string): string {
   return (fallbackIso || '').slice(0, 10);
 }
 
+function datesWithinDays(dateA: string, dateB: string, maxDays = 2): boolean {
+  if (!dateA || !dateB) return false;
+  const ta = Date.parse(dateA);
+  const tb = Date.parse(dateB);
+  if (Number.isNaN(ta) || Number.isNaN(tb)) return false;
+  return Math.abs(ta - tb) <= maxDays * 24 * 60 * 60 * 1000;
+}
+
 function titlesLookRelated(a: string, b: string): boolean {
   const ka = extractCoreKey(a);
   const kb = extractCoreKey(b);
   if (!ka || !kb) return false;
   if (ka === kb) return true;
-  if (ka.length >= 5 && kb.includes(ka)) return true;
-  if (kb.length >= 5 && ka.includes(kb)) return true;
+  if (ka.length >= 4 && kb.includes(ka)) return true;
+  if (kb.length >= 4 && ka.includes(kb)) return true;
   const wordsA = ka.split(/\s+/).filter((w) => w.length >= 4);
   const wordsB = new Set(kb.split(/\s+/).filter((w) => w.length >= 4));
   const shared = wordsA.filter((w) => wordsB.has(w));
-  return shared.length >= 2;
+  return shared.length >= 1 && (wordsA.length <= 2 || shared.length >= 2);
 }
 
 function buildReferenceSrc(ref: ReferenceImageItem): string {
@@ -258,13 +309,20 @@ function buildReferenceSrc(ref: ReferenceImageItem): string {
   return '';
 }
 
-function buildBookSpreads(entries: BookEntry[], density: BookDensityMode): BookSpread[] {
+function buildBookSpreads(
+  entries: BookEntry[],
+  density: BookDensityMode,
+  bookLinks: BookLinksMap,
+  pageBreakBeforeKeys: string[]
+): BookSpread[] {
   const spreads: BookSpread[] = [{ id: 'cover', kind: 'cover' }];
+  const breakSet = new Set(pageBreakBeforeKeys);
   let pageCursor = 1;
   let i = 0;
 
   while (i < entries.length) {
     const current = entries[i];
+    const currentOwnSpread = Boolean(bookLinks[current.drawingKey]?.forceOwnSpread);
 
     // Any drawing with reference images always gets a featured showcase spread with its refs around it
     if (current.references.length > 0) {
@@ -280,12 +338,33 @@ function buildBookSpreads(entries: BookEntry[], density: BookDensityMode): BookS
       continue;
     }
 
+    // Spotlight standalone drawing forced onto its own full spread
+    if (currentOwnSpread) {
+      spreads.push({
+        id: `spotlight-${current.id}`,
+        kind: 'gallery_spread',
+        leftEntries: [current],
+        rightEntries: [],
+        pageStart: pageCursor,
+        pageEnd: pageCursor + 1,
+      });
+      pageCursor += 2;
+      i += 1;
+      continue;
+    }
+
     // Standalone drawings (no references)
     if (density === 'single') {
       const leftEntries = [current];
       const rightEntries: BookEntry[] = [];
-      if (i + 1 < entries.length && entries[i + 1].references.length === 0) {
-        rightEntries.push(entries[i + 1]);
+      const next = entries[i + 1];
+      if (
+        next &&
+        next.references.length === 0 &&
+        !bookLinks[next.drawingKey]?.forceOwnSpread &&
+        !breakSet.has(next.drawingKey)
+      ) {
+        rightEntries.push(next);
         i += 2;
       } else {
         i += 1;
@@ -304,8 +383,12 @@ function buildBookSpreads(entries: BookEntry[], density: BookDensityMode): BookS
 
     // Smart density ("si seul tu peux en mettre plusieurs"): group up to 4 consecutive solo drawings per open double-page spread
     const soloBatch: BookEntry[] = [];
-    while (i < entries.length && entries[i].references.length === 0 && soloBatch.length < 4) {
-      soloBatch.push(entries[i]);
+    while (i < entries.length && soloBatch.length < 4) {
+      const candidate = entries[i];
+      if (candidate.references.length > 0) break;
+      if (bookLinks[candidate.drawingKey]?.forceOwnSpread) break;
+      if (soloBatch.length > 0 && breakSet.has(candidate.drawingKey)) break;
+      soloBatch.push(candidate);
       i += 1;
     }
 
@@ -338,7 +421,15 @@ function buildBookSpreads(entries: BookEntry[], density: BookDensityMode): BookS
   return spreads;
 }
 
-const TAPE_ROTATIONS = ['-rotate-2', 'rotate-1', 'rotate-2', '-rotate-1', '-rotate-2', 'rotate-1'];
+const TAPE_ROTATIONS = ['-rotate-2', 'rotate-2', 'rotate-1', '-rotate-3', '-rotate-1', 'rotate-2'];
+const REF_TAPE_CLASSES = [
+  'book-tape-scotch',
+  'book-tape-kraft',
+  'book-tape-sage',
+  'book-tape-blue',
+  'book-tape-mustard',
+  'book-tape-rose',
+];
 
 export const SketchbookView: React.FC<SketchbookViewProps> = ({
   archives,
@@ -346,6 +437,12 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   artists,
   activeSession,
   driveToken,
+  firestoreConnected = false,
+  bookLinks,
+  bookLayout,
+  onUpdateBookLink,
+  onBatchUpdateBookLinks,
+  onUpdateBookLayout,
   isLoggingIn,
   onGoogleLogin,
   onDriveAuthExpired,
@@ -365,13 +462,33 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   const [artistFilter, setArtistFilter] = useState<string>(defaultArtistFilter);
   const [onlyWithRefs, setOnlyWithRefs] = useState(false);
   const [densityMode, setDensityMode] = useState<BookDensityMode>('smart');
-  const [sortOrder, setSortOrder] = useState<BookSortOrder>('newest');
+
+  const sortMode: BookSortMode = bookLayout.sortMode;
+  const bookStyle: BookPresentationStyle = bookLayout.bookStyle;
 
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [turnDirection, setTurnDirection] = useState<'next' | 'prev' | null>(null);
   const [turnAnimNonce, setTurnAnimNonce] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [zoomSlideIndex, setZoomSlideIndex] = useState<number | null>(null);
+  const [organizerOpen, setOrganizerOpen] = useState(false);
+
+  // Interactive "Collage / Scotch & Réfs / Artiste" modal state
+  const [editingEntryKey, setEditingEntryKey] = useState<string | null>(null);
+  const [editorTab, setEditorTab] = useState<EntryEditorTab>('collage');
+  const [editArtistName, setEditArtistName] = useState<string>('');
+  const [editMissionId, setEditMissionId] = useState<string>('');
+  const [editRefDriveIds, setEditRefDriveIds] = useState<string[]>([]);
+  const [editShowAllDriveRefs, setEditShowAllDriveRefs] = useState<boolean>(false);
+  const [editTiltDeg, setEditTiltDeg] = useState<number>(0);
+  const [editTapeStyle, setEditTapeStyle] = useState<BookTapeStyle>('top');
+  const [editFrameStyle, setEditFrameStyle] = useState<BookFrameStyle>('polaroid');
+  const [editPinnedSticker, setEditPinnedSticker] = useState<string>('');
+  const [editForceOwnSpread, setEditForceOwnSpread] = useState<boolean>(false);
+  const [isSavingLink, setIsSavingLink] = useState(false);
+  const [isUploadingNewRef, setIsUploadingNewRef] = useState(false);
+  const [linkModalFeedback, setLinkModalFeedback] = useState<string | null>(null);
+  const newRefFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Google Drive drawings & /réf images state
   const [driveFiles, setDriveFiles] = useState<DriveDrawingFile[]>([]);
@@ -469,23 +586,55 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     }
   }, [driveToken, loadDriveBookAssets, revokeAllBlobUrls]);
 
-  // Build unified deduplicated book entries with automatic reference linking
+  // Build unified deduplicated book entries with automatic + manual cloud-synced reference & artist linking
   const allEntries = useMemo<BookEntry[]>(() => {
     const artistColorByName = new Map<string, ArtistColorKey>();
+    const artistIdByNormName = new Map<string, string>();
+    const artistNameById = new Map<string, string>();
     for (const a of artists) {
-      artistColorByName.set(normalizeWordKey(a.name), a.color);
+      const norm = normalizeWordKey(a.name);
+      artistColorByName.set(norm, a.color);
+      artistIdByNormName.set(norm, a.id);
+      artistNameById.set(a.id, a.name);
     }
 
+    const driveRefById = new Map<string, DriveDrawingFile>();
+    for (const rf of driveRefFiles) {
+      driveRefById.set(rf.id, rf);
+    }
+
+    const pushDriveRefFile = (
+      pushRef: (item: BookRefItem) => void,
+      refFile: DriveDrawingFile
+    ) => {
+      const cleanRefLabel = cleanDrawingTitle(refFile.name)
+        .replace(/^.*-\s*ref\s*\d*\s*/i, '')
+        .trim();
+      pushRef({
+        id: `drive-ref-${refFile.id}`,
+        label: cleanRefLabel || refFile.appProperties?.title || 'Référence',
+        src: driveBlobUrls[refFile.id] || '',
+        externalUrl: refFile.webViewLink,
+        kind: 'drive_ref',
+        driveFileId: refFile.id,
+      });
+    };
+
     const collectMatchedReferences = (params: {
+      drawingKey: string;
       title: string;
       artistName: string;
       dateIso: string;
       driveFileId?: string;
       missionId?: string;
       directRefs?: ReferenceImageItem[];
-    }): { refs: BookRefItem[]; matchedMission?: AcceptedMission } => {
+      driveLinkedRefIds?: string[];
+    }): { refs: BookRefItem[]; matchedMission?: AcceptedMission; resolvedArtistName: string } => {
       const results: BookRefItem[] = [];
       const seenKeys = new Set<string>();
+      const manualLink = bookLinks[params.drawingKey];
+      const baseArtistName = manualLink?.artistName || params.artistName;
+      const effectiveMissionId = manualLink?.missionId || params.missionId;
 
       const pushRef = (item: BookRefItem) => {
         const dedupKey = item.driveFileId
@@ -499,6 +648,17 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         seenKeys.add(dedupKey);
         results.push(item);
       };
+
+      // 0. Explicitly linked Drive reference files (saved in Firestore bookLinks or Drive appProperties)
+      const explicitRefIds = Array.from(
+        new Set([...(manualLink?.refDriveFileIds ?? []), ...(params.driveLinkedRefIds ?? [])])
+      );
+      for (const refId of explicitRefIds) {
+        const refFile = driveRefById.get(refId);
+        if (refFile) {
+          pushDriveRefFile(pushRef, refFile);
+        }
+      }
 
       // 1. Direct references stored on the round itself
       for (const ref of params.directRefs ?? []) {
@@ -514,20 +674,38 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       }
 
       // 2. Match against acceptedMissions (Firestore + local)
-      const normArtist = normalizeWordKey(params.artistName);
+      const normArtist = normalizeWordKey(baseArtistName);
+      const drawingArtistId = artistIdByNormName.get(normArtist);
+      const isGenericArtist = !normArtist || normArtist === 'famille' || normArtist === 'collectif';
+
       const matchedMission = acceptedMissions.find((mission) => {
-        if (params.missionId && mission.id === params.missionId) return true;
+        if (effectiveMissionId && mission.id === effectiveMissionId) return true;
         if (params.driveFileId && mission.driveDrawingUrl?.includes(params.driveFileId)) return true;
 
         const missionArtist = normalizeWordKey(mission.artistName);
+        const participantMatches =
+          Boolean(drawingArtistId) &&
+          Array.isArray(mission.participantArtistIds) &&
+          mission.participantArtistIds.includes(drawingArtistId as string);
         const artistMatches =
-          !normArtist ||
+          isGenericArtist ||
           mission.artistId === 'all' ||
           missionArtist === normArtist ||
-          missionArtist.includes(normArtist);
+          missionArtist.includes(normArtist) ||
+          participantMatches;
         if (!artistMatches) return false;
         return titlesLookRelated(mission.prompt.title, params.title);
       });
+
+      // Infer real artist name when drawing was saved in root "dessins/" ("Famille") but matched a solo mission
+      let resolvedArtistName = baseArtistName;
+      if (isGenericArtist && matchedMission && matchedMission.artistId !== 'all') {
+        resolvedArtistName =
+          artistNameById.get(matchedMission.artistId) || matchedMission.artistName || baseArtistName;
+      }
+      const resolvedNormArtist = normalizeWordKey(resolvedArtistName);
+      const resolvedIsGeneric =
+        !resolvedNormArtist || resolvedNormArtist === 'famille' || resolvedNormArtist === 'collectif';
 
       if (matchedMission?.referenceImages && matchedMission.referenceImages.length > 0) {
         for (const ref of matchedMission.referenceImages) {
@@ -543,39 +721,61 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         }
       }
 
-      // 3. Match against Google Drive dessins/<Prénom>/réf/ files
+      // Build set of participant normalized names for multiplayer cross-artist /réf matching
+      const multiplayerArtistNames = new Set<string>();
+      if (matchedMission?.participantArtistIds) {
+        for (const pid of matchedMission.participantArtistIds) {
+          const nm = artistNameById.get(pid);
+          if (nm) multiplayerArtistNames.add(normalizeWordKey(nm));
+        }
+      }
+
+      // 3. Match against Google Drive dessins/<Prénom>/réf/ (and root dessins/réf/) files
       const drawingDate = extractDatePrefix(params.title, params.dateIso);
+      const drawingCoreKey = extractCoreKey(params.title);
+      const drawingKeywords = drawingCoreKey.split(/\s+/).filter((w) => w.length >= 3);
+
       for (const refFile of driveRefFiles) {
         const refArtist = normalizeWordKey(
           refFile.childFolderName || refFile.appProperties?.artistName || ''
         );
-        if (normArtist && refArtist && refArtist !== normArtist) continue;
+        const refMissionId = refFile.appProperties?.missionId;
+
+        // Exact missionId match always wins (even across multiplayer folders)
+        if (effectiveMissionId && refMissionId && refMissionId === effectiveMissionId) {
+          pushDriveRefFile(pushRef, refFile);
+          continue;
+        }
+
+        const artistCompatible =
+          resolvedIsGeneric ||
+          !refArtist ||
+          refArtist === 'famille' ||
+          refArtist === resolvedNormArtist ||
+          multiplayerArtistNames.has(refArtist);
+        if (!artistCompatible) continue;
 
         const refTitle = refFile.appProperties?.title || refFile.name;
         const refDate = extractDatePrefix(refFile.name, refFile.createdTime);
         const titleMatch =
-          titlesLookRelated(refTitle, params.title) || titlesLookRelated(refFile.name, params.title);
-        const sameDateLooseMatch =
-          Boolean(drawingDate && refDate && drawingDate === refDate) &&
-          extractCoreKey(params.title).length >= 3 &&
-          extractCoreKey(refFile.name).includes(extractCoreKey(params.title).split(' ')[0]);
+          titlesLookRelated(refTitle, params.title) ||
+          titlesLookRelated(refFile.name, params.title) ||
+          (matchedMission
+            ? titlesLookRelated(refTitle, matchedMission.prompt.title) ||
+              titlesLookRelated(refFile.name, matchedMission.prompt.title)
+            : false);
 
-        if (titleMatch || sameDateLooseMatch) {
-          const cleanRefLabel = cleanDrawingTitle(refFile.name)
-            .replace(/^.*-\s*ref\s*\d*\s*/i, '')
-            .trim();
-          pushRef({
-            id: `drive-ref-${refFile.id}`,
-            label: cleanRefLabel || refFile.appProperties?.title || 'Référence',
-            src: driveBlobUrls[refFile.id] || '',
-            externalUrl: refFile.webViewLink,
-            kind: 'drive_ref',
-            driveFileId: refFile.id,
-          });
+        const refCoreKey = extractCoreKey(refFile.name);
+        const sharedKeyword = drawingKeywords.some((kw) => refCoreKey.includes(kw));
+        const nearDateKeywordMatch =
+          datesWithinDays(drawingDate, refDate, 2) && sharedKeyword;
+
+        if (titleMatch || nearDateKeywordMatch) {
+          pushDriveRefFile(pushRef, refFile);
         }
       }
 
-      return { refs: results, matchedMission };
+      return { refs: results, matchedMission, resolvedArtistName };
     };
 
     const entries: BookEntry[] = [];
@@ -593,7 +793,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         const participantSnap = photo.artistId
           ? round.participantSummaries.find((p) => p.artistId === photo.artistId)
           : round.participantSummaries[0];
-        const artistName =
+        const rawArtistName =
           artistObj?.name ||
           participantSnap?.artistName ||
           photo.driveFolderName ||
@@ -603,18 +803,21 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
           localRoundByDriveId.set(photo.driveFileId, {
             round,
             photoCaption: photo.caption,
-            artistName,
+            artistName: rawArtistName,
           });
         }
 
+        const entryId = `local-${round.id}-${photo.id}`;
+        const drawingKey = photo.driveFileId ? `drive:${photo.driveFileId}` : entryId;
         const originKey = resolveDrawingOriginKey(round.entryType, round.gameType);
         const title =
           cleanDrawingTitle(round.promptSummary || photo.caption || photo.originalFileName || '') ||
           (originKey === 'free_drawing' ? 'Dessin libre' : GAME_ORIGIN_LABELS[originKey]);
 
-        const { refs, matchedMission } = collectMatchedReferences({
+        const { refs, matchedMission, resolvedArtistName } = collectMatchedReferences({
+          drawingKey,
           title,
-          artistName,
+          artistName: rawArtistName,
           dateIso: round.dateIso,
           driveFileId: photo.driveFileId,
           missionId: round.missionId,
@@ -630,18 +833,23 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
             : `Atelier Carnage · ${GAME_ORIGIN_LABELS[originKey === 'free_drawing' ? matchedMission?.gameType ?? 'classic' : originKey]}`;
 
         entries.push({
-          id: `local-${round.id}-${photo.id}`,
+          id: entryId,
+          drawingKey,
           title,
-          artistName,
-          artistColor: artistColorByName.get(normalizeWordKey(artistName)),
+          artistName: resolvedArtistName,
+          artistColor: artistColorByName.get(normalizeWordKey(resolvedArtistName)),
           dateIso: round.dateIso,
           category,
           originKey,
           originLabel,
           src: photo.dataUrl,
           driveFileId: photo.driveFileId,
+          missionId: bookLinks[drawingKey]?.missionId || round.missionId || matchedMission?.id,
           note: round.note || undefined,
-          challenges: participantSnap?.challengeTitles,
+          challenges:
+            participantSnap?.challengeTitles && participantSnap.challengeTitles.length > 0
+              ? participantSnap.challengeTitles
+              : matchedMission?.challenges.map((c) => c.title),
           references: refs,
           source: photo.driveFileId ? 'both' : 'local',
         });
@@ -662,20 +870,28 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       }
 
       const linkedLocal = localRoundByDriveId.get(file.id);
-      const artistName =
-        file.childFolderName ||
+      const rawArtistName =
         file.appProperties?.artistName ||
+        file.childFolderName ||
         linkedLocal?.artistName ||
         'Famille';
       const rawTitle = file.appProperties?.title || cleanDrawingTitle(file.name) || 'Dessin';
       const title = cleanDrawingTitle(rawTitle) || rawTitle;
       const dateIso = file.appProperties?.dateIso || file.createdTime || new Date().toISOString();
+      const drawingKey = `drive:${file.id}`;
+      const driveLinkedRefIds = (file.appProperties?.linkedRefIds || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
 
-      const { refs, matchedMission } = collectMatchedReferences({
+      const { refs, matchedMission, resolvedArtistName } = collectMatchedReferences({
+        drawingKey,
         title,
-        artistName,
+        artistName: rawArtistName,
         dateIso,
         driveFileId: file.id,
+        missionId: file.appProperties?.missionId,
+        driveLinkedRefIds,
       });
 
       const hasExplicitOrigin = Boolean(
@@ -700,9 +916,10 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
       entries.push({
         id: `drive-${file.id}`,
+        drawingKey,
         title,
-        artistName,
-        artistColor: artistColorByName.get(normalizeWordKey(artistName)),
+        artistName: resolvedArtistName,
+        artistColor: artistColorByName.get(normalizeWordKey(resolvedArtistName)),
         dateIso,
         category,
         originKey,
@@ -710,6 +927,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         src: driveBlobUrls[file.id] || '',
         driveFileId: file.id,
         driveWebViewLink: file.webViewLink,
+        missionId: bookLinks[drawingKey]?.missionId || file.appProperties?.missionId || matchedMission?.id,
         note: file.appProperties?.note || undefined,
         challenges: matchedMission?.challenges.map((c) => c.title),
         references: refs,
@@ -717,14 +935,39 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       });
     }
 
-    entries.sort((a, b) => {
-      const ta = new Date(a.dateIso).getTime() || 0;
-      const tb = new Date(b.dateIso).getTime() || 0;
-      return sortOrder === 'newest' ? tb - ta : ta - tb;
-    });
+    if (sortMode === 'custom' && bookLayout.customOrder.length > 0) {
+      const rankMap = new Map<string, number>();
+      bookLayout.customOrder.forEach((key, idx) => rankMap.set(key, idx));
+      entries.sort((a, b) => {
+        const ra = rankMap.get(a.drawingKey);
+        const rb = rankMap.get(b.drawingKey);
+        if (ra !== undefined && rb !== undefined) return ra - rb;
+        if (ra !== undefined) return 1; // New drawings not yet ordered appear first
+        if (rb !== undefined) return -1;
+        const ta = new Date(a.dateIso).getTime() || 0;
+        const tb = new Date(b.dateIso).getTime() || 0;
+        return tb - ta;
+      });
+    } else {
+      entries.sort((a, b) => {
+        const ta = new Date(a.dateIso).getTime() || 0;
+        const tb = new Date(b.dateIso).getTime() || 0;
+        return sortMode === 'oldest' ? ta - tb : tb - ta;
+      });
+    }
 
     return entries;
-  }, [archives, acceptedMissions, artists, driveFiles, driveRefFiles, driveBlobUrls, sortOrder]);
+  }, [
+    archives,
+    acceptedMissions,
+    artists,
+    driveFiles,
+    driveRefFiles,
+    driveBlobUrls,
+    bookLinks,
+    sortMode,
+    bookLayout.customOrder,
+  ]);
 
   // Available artist tabs (family profiles + any extra Drive subfolder artists)
   const availableArtists = useMemo(() => {
@@ -771,9 +1014,21 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   }, [allEntries, artistFilter]);
 
   const spreads = useMemo(
-    () => buildBookSpreads(filteredEntries, densityMode),
-    [filteredEntries, densityMode]
+    () =>
+      buildBookSpreads(
+        filteredEntries,
+        densityMode,
+        bookLinks,
+        bookLayout.pageBreakBeforeKeys
+      ),
+    [filteredEntries, densityMode, bookLinks, bookLayout.pageBreakBeforeKeys]
   );
+
+  const entryOrderIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredEntries.forEach((e, idx) => map.set(e.drawingKey, idx));
+    return map;
+  }, [filteredEntries]);
 
   // Clamp spread index cleanly when filters change
   useEffect(() => {
@@ -920,22 +1175,240 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     }
   };
 
+  const editingEntry = useMemo(
+    () => (editingEntryKey ? allEntries.find((e) => e.drawingKey === editingEntryKey) ?? null : null),
+    [editingEntryKey, allEntries]
+  );
+
+  const openLinkEditor = (entry: BookEntry, initialTab: EntryEditorTab = 'links') => {
+    const existingLink = bookLinks[entry.drawingKey];
+    const effectiveStyle = resolveEffectiveCollageStyle(
+      entry.drawingKey,
+      entryOrderIndexMap.get(entry.drawingKey) ?? 0,
+      existingLink,
+      bookStyle
+    );
+    const currentDriveRefIds = Array.from(
+      new Set([
+        ...(existingLink?.refDriveFileIds ?? []),
+        ...entry.references
+          .map((r) => r.driveFileId)
+          .filter((id): id is string => Boolean(id)),
+      ])
+    );
+    setEditingEntryKey(entry.drawingKey);
+    setEditorTab(initialTab);
+    setEditArtistName(existingLink?.artistName || entry.artistName);
+    setEditMissionId(existingLink?.missionId || entry.missionId || '');
+    setEditRefDriveIds(currentDriveRefIds);
+    setEditTiltDeg(effectiveStyle.tiltDeg);
+    setEditTapeStyle(effectiveStyle.tapeStyle);
+    setEditFrameStyle(effectiveStyle.frameStyle);
+    setEditPinnedSticker(effectiveStyle.pinnedSticker);
+    setEditForceOwnSpread(effectiveStyle.forceOwnSpread);
+    setEditShowAllDriveRefs(false);
+    setLinkModalFeedback(null);
+  };
+
+  const handleQuickMoveEntry = (drawingKey: string, delta: -1 | 1) => {
+    const baseKeys = allEntries.map((e) => e.drawingKey);
+    const visibleKeys = filteredEntries.map((e) => e.drawingKey);
+    const visIdx = visibleKeys.indexOf(drawingKey);
+    const targetVisIdx = visIdx + delta;
+    if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visibleKeys.length) return;
+
+    const swapTargetKey = visibleKeys[targetVisIdx];
+    const nextOrder = [...baseKeys];
+    const fromFullIdx = nextOrder.indexOf(drawingKey);
+    const toFullIdx = nextOrder.indexOf(swapTargetKey);
+    if (fromFullIdx < 0 || toFullIdx < 0) return;
+
+    [nextOrder[fromFullIdx], nextOrder[toFullIdx]] = [
+      nextOrder[toFullIdx],
+      nextOrder[fromFullIdx],
+    ];
+    onUpdateBookLayout({
+      sortMode: 'custom',
+      customOrder: nextOrder,
+    });
+  };
+
+  const handleSaveOrganizedOrder = (nextFilteredKeys: string[], nextPageBreaks: string[]) => {
+    const filteredSet = new Set(nextFilteredKeys);
+    const currentAllKeys = allEntries.map((e) => e.drawingKey);
+    // Preserve relative placement of any entries hidden by active filters while applying exact new order for visible entries
+    const mergedOrder: string[] = [];
+    let visibleCursor = 0;
+    for (const k of currentAllKeys) {
+      if (filteredSet.has(k)) {
+        if (visibleCursor < nextFilteredKeys.length) {
+          mergedOrder.push(nextFilteredKeys[visibleCursor]);
+          visibleCursor += 1;
+        }
+      } else {
+        mergedOrder.push(k);
+      }
+    }
+    while (visibleCursor < nextFilteredKeys.length) {
+      mergedOrder.push(nextFilteredKeys[visibleCursor]);
+      visibleCursor += 1;
+    }
+
+    onUpdateBookLayout({
+      sortMode: 'custom',
+      customOrder: mergedOrder,
+      pageBreakBeforeKeys: nextPageBreaks,
+    });
+  };
+
+  const handleRandomizeCollage = () => {
+    const keys = filteredEntries.map((e) => e.drawingKey);
+    if (keys.length === 0) return;
+    onUpdateBookLayout({ bookStyle: 'collage' });
+    onBatchUpdateBookLinks(generateRandomCollagePatch(keys));
+  };
+
+  const handleStraightenAll = () => {
+    const keys = filteredEntries.map((e) => e.drawingKey);
+    if (keys.length === 0) return;
+    onBatchUpdateBookLinks(generateStraightenPatch(keys));
+  };
+
+  const handleToggleForceOwnSpread = (drawingKey: string) => {
+    const current = Boolean(bookLinks[drawingKey]?.forceOwnSpread);
+    onUpdateBookLink(drawingKey, { forceOwnSpread: !current });
+  };
+
+  const toggleEditRefDriveId = (fileId: string) => {
+    setEditRefDriveIds((prev) =>
+      prev.includes(fileId) ? prev.filter((id) => id !== fileId) : [...prev, fileId]
+    );
+  };
+
+  const handleUploadNewRefForEntry = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !editingEntry || !driveToken) return;
+    setIsUploadingNewRef(true);
+    setLinkModalFeedback(null);
+    try {
+      const dataUrl = await compressImageFile(file, 900);
+      const targetArtist = editArtistName || editingEntry.artistName || 'Famille';
+      const label = file.name.replace(/\.[^/.]+$/, '').slice(0, 40) || 'Modèle';
+      const uploaded = await uploadSingleReferenceImageToDrive(driveToken, {
+        artistName: targetArtist,
+        missionTitle: editingEntry.title,
+        missionId: editMissionId || undefined,
+        label,
+        dataUrl,
+      });
+
+      const newRefFile: DriveDrawingFile = {
+        id: uploaded.fileId,
+        name: uploaded.fileName,
+        mimeType: 'image/jpeg',
+        createdTime: new Date().toISOString(),
+        childFolderName: uploaded.artistFolderName,
+        appProperties: {
+          artistName: uploaded.artistFolderName,
+          title: editingEntry.title,
+          entryType: 'mission_reference',
+          ...(editMissionId ? { missionId: editMissionId } : {}),
+        },
+      };
+      setDriveRefFiles((prev) => [newRefFile, ...prev]);
+      blobUrlsRef.current[uploaded.fileId] = dataUrl;
+      setDriveBlobUrls({ ...blobUrlsRef.current });
+      setEditRefDriveIds((prev) =>
+        prev.includes(uploaded.fileId) ? prev : [uploaded.fileId, ...prev]
+      );
+      setLinkModalFeedback(`Référence ajoutée dans « dessins/${uploaded.artistFolderName}/réf » !`);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        onDriveAuthExpired();
+      }
+      setLinkModalFeedback('Impossible d’importer cette image de référence sur Drive.');
+    } finally {
+      setIsUploadingNewRef(false);
+    }
+  };
+
+  const handleSaveEntryLinks = async () => {
+    if (!editingEntry) return;
+    setIsSavingLink(true);
+    setLinkModalFeedback(null);
+    try {
+      const cleanArtist = editArtistName.trim() || editingEntry.artistName;
+      onUpdateBookLink(editingEntry.drawingKey, {
+        artistName: cleanArtist,
+        missionId: editMissionId || undefined,
+        refDriveFileIds: editRefDriveIds,
+        tiltDeg: editTiltDeg,
+        tapeStyle: editTapeStyle,
+        frameStyle: editFrameStyle,
+        pinnedSticker: editPinnedSticker.trim() || undefined,
+        forceOwnSpread: editForceOwnSpread,
+      });
+
+      if (driveToken && editingEntry.driveFileId) {
+        try {
+          await updateDriveDrawingMetadata(driveToken, editingEntry.driveFileId, {
+            artistName: cleanArtist,
+            missionId: editMissionId || '',
+            linkedRefIds: editRefDriveIds,
+          });
+          setDriveFiles((prev) =>
+            prev.map((f) =>
+              f.id === editingEntry.driveFileId
+                ? {
+                    ...f,
+                    appProperties: {
+                      ...(f.appProperties ?? {}),
+                      artistName: cleanArtist,
+                      missionId: editMissionId || undefined,
+                      linkedRefIds: editRefDriveIds.join(',').slice(0, 100),
+                    },
+                  }
+                : f
+            )
+          );
+        } catch (err) {
+          if (err instanceof DriveAuthError) {
+            onDriveAuthExpired();
+          } else {
+            console.warn('[Drive] PATCH drawing metadata failed (still saved in Firestore):', err);
+          }
+        }
+      }
+      setEditingEntryKey(null);
+    } finally {
+      setIsSavingLink(false);
+    }
+  };
+
   // Renders a pinned studio reference card around a drawing
   const renderReferencePin = (ref: BookRefItem, idx: number, entryId: string) => {
-    const rotation = TAPE_ROTATIONS[idx % TAPE_ROTATIONS.length];
+    const rotation =
+      bookStyle === 'collage' ? TAPE_ROTATIONS[idx % TAPE_ROTATIONS.length] : 'rotate-0';
+    const tapeColorClass =
+      bookStyle === 'collage'
+        ? REF_TAPE_CLASSES[idx % REF_TAPE_CLASSES.length]
+        : 'book-tape-scotch';
     return (
       <button
         key={ref.id}
         type="button"
         onClick={() => openRefZoom(ref, entryId)}
-        className={`group relative bg-white p-1.5 sm:p-2 rounded-lg border border-stone-200/95 shadow-[0_3px_10px_rgba(24,24,27,0.09)] hover:shadow-[0_10px_22px_rgba(24,24,27,0.16)] hover:scale-[1.03] hover:z-20 transition-all text-left cursor-pointer ${rotation}`}
+        className={`group relative bg-white p-1.5 sm:p-2 rounded-sm border border-stone-200/95 shadow-[0_5px_14px_rgba(24,24,27,0.11)] hover:shadow-[0_12px_24px_rgba(24,24,27,0.18)] hover:scale-[1.03] hover:z-20 transition-all text-left cursor-pointer ${rotation}`}
       >
-        {/* Subtle translucent masking tape accent at top center */}
+        {/* Serrated masking/washi tape strip at top center */}
         <span
           aria-hidden="true"
-          className="absolute -top-2 left-1/2 -translate-x-1/2 w-10 h-3 bg-amber-100/85 border border-amber-200/70 rounded-[2px] pointer-events-none"
+          className={`absolute -top-2 left-1/2 -translate-x-1/2 w-12 h-3.5 book-tape-strip pointer-events-none ${tapeColorClass} ${
+            idx % 2 === 0 ? '-rotate-2' : 'rotate-2'
+          }`}
         />
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded bg-stone-100 flex items-center justify-center">
+        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[2px] bg-stone-100 flex items-center justify-center">
           {ref.src ? (
             <>
               <img
@@ -971,61 +1444,115 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     );
   };
 
-  // Renders a single drawing plate mounted on cold-pressed paper with crisp photo-corners & zoom affordance
+  // Renders a single drawing plate mounted with scotch/washi tape, tilt angle, frame style, and quick actions
   const renderDrawingPlate = (entry: BookEntry, compact: boolean) => {
     const swatch = entry.artistColor ? ARTIST_COLOR_STYLES[entry.artistColor].swatch : 'bg-zinc-800';
+    const orderIdx = entryOrderIndexMap.get(entry.drawingKey) ?? 0;
+    const canMoveEarlier = orderIdx > 0;
+    const canMoveLater = orderIdx < filteredEntries.length - 1;
+    const effective = resolveEffectiveCollageStyle(
+      entry.drawingKey,
+      orderIdx,
+      bookLinks[entry.drawingKey],
+      bookStyle
+    );
+
+    const isPolaroid = effective.frameStyle === 'polaroid';
+    const isTorn = effective.frameStyle === 'torn_paper';
+    const showPhotoCorners = effective.frameStyle === 'photo_corners';
+
+    const frameShellClass = isPolaroid
+      ? 'book-polaroid-paper rounded-xs border border-stone-200/95 p-2.5 sm:p-3.5 pb-6 sm:pb-8'
+      : isTorn
+        ? 'book-frame-torn p-3 sm:p-4'
+        : effective.frameStyle === 'minimal'
+          ? 'bg-white rounded-md shadow-[0_6px_18px_rgba(24,24,27,0.09)] p-2'
+          : 'bg-white rounded-md border border-stone-300/80 shadow-[0_6px_18px_rgba(24,24,27,0.08)] p-2.5 sm:p-3.5';
+
     return (
       <figure
         key={entry.id}
-        className={`flex flex-col ${compact ? 'gap-2' : 'gap-3 h-full justify-center'}`}
+        className={`flex flex-col ${compact ? 'gap-2.5' : 'gap-3.5 h-full justify-center'}`}
       >
-        <button
-          type="button"
-          onClick={() => openEntryZoom(entry)}
-          className={`group relative w-full bg-white rounded-md border border-stone-300/80 shadow-[0_6px_18px_rgba(24,24,27,0.08)] hover:shadow-[0_12px_26px_rgba(24,24,27,0.14)] transition-all overflow-hidden flex items-center justify-center p-2.5 sm:p-3.5 cursor-pointer ${
-            compact ? 'aspect-[4/3] max-h-[255px]' : 'aspect-[4/3] max-h-[470px]'
-          }`}
+        <div
+          className="relative transition-transform duration-300 ease-out hover:z-20"
+          style={{
+            transform: effective.tiltDeg !== 0 ? `rotate(${effective.tiltDeg}deg)` : undefined,
+          }}
         >
-          {/* Subtle charcoal studio photo-corners */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1.5 left-1.5 w-3 h-3 border-t-2 border-l-2 border-stone-400/70"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1.5 right-1.5 w-3 h-3 border-t-2 border-r-2 border-stone-400/70"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-1.5 left-1.5 w-3 h-3 border-b-2 border-l-2 border-stone-400/70"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-1.5 right-1.5 w-3 h-3 border-b-2 border-r-2 border-stone-400/70"
-          />
+          {/* Masking / Washi Tape Overlay */}
+          <BookTapeOverlay tapeStyle={effective.tapeStyle} compact={compact} />
 
-          {entry.src ? (
-            <>
-              <img
-                src={entry.src}
-                alt={entry.title}
-                referrerPolicy="no-referrer"
-                className="max-w-full max-h-full object-contain rounded-[2px] transition-transform duration-300 group-hover:scale-[1.02]"
-              />
-              <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950/85 text-white text-[11px] font-semibold shadow-md">
-                <ZoomIn className="w-3.5 h-3.5" />
-                <span>Zoomer</span>
-              </span>
-            </>
-          ) : (
-            <div className="flex flex-col items-center justify-center gap-2 text-stone-400 py-8">
-              <Loader2 className="w-5 h-5 animate-spin" />
-              <span className="text-xs">Chargement du dessin…</span>
+          {/* Optional handwritten sticker tag */}
+          <BookStickerTag label={effective.pinnedSticker} />
+
+          <button
+            type="button"
+            onClick={() => openEntryZoom(entry)}
+            className={`group relative w-full ${frameShellClass} hover:shadow-[0_14px_28px_rgba(24,24,27,0.16)] transition-all overflow-hidden flex flex-col items-center justify-center cursor-pointer`}
+          >
+            {/* Subtle charcoal studio photo-corners */}
+            {showPhotoCorners && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1.5 left-1.5 w-3 h-3 border-t-2 border-l-2 border-stone-400/70"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1.5 right-1.5 w-3 h-3 border-t-2 border-r-2 border-stone-400/70"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-1.5 left-1.5 w-3 h-3 border-b-2 border-l-2 border-stone-400/70"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-1.5 right-1.5 w-3 h-3 border-b-2 border-r-2 border-stone-400/70"
+                />
+              </>
+            )}
+
+            <div
+              className={`relative w-full flex items-center justify-center overflow-hidden ${
+                compact ? 'aspect-[4/3] max-h-[240px]' : 'aspect-[4/3] max-h-[450px]'
+              } ${isPolaroid ? 'bg-stone-50/70' : ''}`}
+            >
+              {entry.src ? (
+                <>
+                  <img
+                    src={entry.src}
+                    alt={entry.title}
+                    referrerPolicy="no-referrer"
+                    className="max-w-full max-h-full object-contain rounded-[2px] transition-transform duration-300 group-hover:scale-[1.02]"
+                  />
+                  <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2 right-2 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950/85 text-white text-[11px] font-semibold shadow-md">
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    <span>Zoomer</span>
+                  </span>
+                </>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-2 text-stone-400 py-8">
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span className="text-xs">Chargement du dessin…</span>
+                </div>
+              )}
             </div>
-          )}
-        </button>
 
-        <figcaption className="px-1 space-y-0.5">
+            {isPolaroid && (
+              <div className="w-full pt-2.5 px-1 flex items-baseline justify-between gap-2 text-left">
+                <span className="font-display font-bold text-xs sm:text-sm text-stone-800 truncate">
+                  {entry.title}
+                </span>
+                <span className="font-mono text-[10px] text-stone-400 shrink-0 tabular-nums">
+                  {entry.artistName}
+                </span>
+              </div>
+            )}
+          </button>
+        </div>
+
+        <figcaption className="px-1 pt-1 space-y-0.5">
           <div className="flex items-baseline justify-between gap-2">
             <h3
               className={`font-display font-bold text-stone-900 truncate ${
@@ -1039,19 +1566,66 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-stone-500">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700">
-              <span className={`w-2 h-2 rounded-xs ${swatch}`} aria-hidden="true" />
-              {entry.artistName}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span
-              className={
-                entry.category === 'carnage' ? 'text-blue-700 font-medium' : 'text-emerald-700 font-medium'
-              }
-            >
-              {entry.originLabel}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-stone-500">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700">
+                <span className={`w-2 h-2 rounded-xs ${swatch}`} aria-hidden="true" />
+                {entry.artistName}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={
+                  entry.category === 'carnage' ? 'text-blue-700 font-medium' : 'text-emerald-700 font-medium'
+                }
+              >
+                {entry.originLabel}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1">
+              {filteredEntries.length > 1 && (
+                <div className="inline-flex items-center rounded-md border border-stone-200/90 bg-white/70 overflow-hidden mr-0.5">
+                  <button
+                    type="button"
+                    disabled={!canMoveEarlier}
+                    onClick={() => handleQuickMoveEntry(entry.drawingKey, -1)}
+                    title="Avancer ce dessin dans le book"
+                    className="p-1 text-stone-500 hover:text-stone-950 hover:bg-stone-100 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canMoveLater}
+                    onClick={() => handleQuickMoveEntry(entry.drawingKey, 1)}
+                    title="Reculer ce dessin dans le book"
+                    className="p-1 text-stone-500 hover:text-stone-950 hover:bg-stone-100 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => openLinkEditor(entry, 'collage')}
+                title="Mettre en biais, ajouter du scotch/washi ou changer le cadre"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-amber-900 hover:bg-amber-100/80 transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Scotch</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openLinkEditor(entry, 'links')}
+                title="Associer un artiste, une mission ou des images de référence"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-stone-600 hover:text-blue-700 hover:bg-stone-200/70 transition-colors cursor-pointer"
+              >
+                <Link2 className="w-3 h-3" />
+                <span>Réfs</span>
+              </button>
+            </div>
           </div>
 
           {entry.note && !compact && (
@@ -1387,9 +1961,27 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                               {entry.title}
                             </h2>
                           </div>
-                          <span className="text-xs font-medium text-stone-500 tabular-nums">
-                            {refs.length} référence{refs.length > 1 ? 's' : ''} autour du dessin
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-medium text-stone-500 tabular-nums">
+                              {refs.length} référence{refs.length > 1 ? 's' : ''} autour du dessin
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openLinkEditor(entry, 'collage')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300/90 text-[11px] font-semibold text-amber-950 transition-colors cursor-pointer"
+                            >
+                              <Sparkles className="w-3 h-3 text-amber-700" />
+                              <span>Scotch & biais</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openLinkEditor(entry, 'links')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/90 hover:bg-white border border-stone-300/90 text-[11px] font-semibold text-stone-700 hover:text-blue-700 transition-colors cursor-pointer"
+                            >
+                              <Link2 className="w-3 h-3" />
+                              <span>Réfs / Artiste</span>
+                            </button>
+                          </div>
                         </div>
 
                         {/* Surround layout: Left Refs — Hero Finished Drawing — Right Refs */}
@@ -1405,68 +1997,118 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                             )}
                           </div>
 
-                          {/* Central Hero Drawing */}
-                          <div
-                            className={`${
-                              rightRefs.length > 0 ? 'lg:col-span-6' : 'lg:col-span-8'
-                            } order-1 lg:order-2 flex flex-col items-center gap-3`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => openEntryZoom(entry)}
-                              className="group relative w-full bg-white rounded-md border border-stone-300/90 shadow-[0_10px_28px_rgba(24,24,27,0.12)] hover:shadow-[0_16px_36px_rgba(24,24,27,0.18)] transition-all p-3 sm:p-4 flex items-center justify-center min-h-[280px] sm:min-h-[390px] max-h-[510px] cursor-pointer"
-                            >
-                              <span
-                                aria-hidden="true"
-                                className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 border-stone-400/75"
-                              />
-                              <span
-                                aria-hidden="true"
-                                className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 border-stone-400/75"
-                              />
-                              <span
-                                aria-hidden="true"
-                                className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 border-stone-400/75"
-                              />
-                              <span
-                                aria-hidden="true"
-                                className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 border-stone-400/75"
-                              />
+                          {/* Central Hero Drawing with Collage Tape, Tilt & Frame */}
+                          {(() => {
+                            const heroIdx = entryOrderIndexMap.get(entry.drawingKey) ?? 0;
+                            const heroStyle = resolveEffectiveCollageStyle(
+                              entry.drawingKey,
+                              heroIdx,
+                              bookLinks[entry.drawingKey],
+                              bookStyle
+                            );
+                            const heroPolaroid = heroStyle.frameStyle === 'polaroid';
+                            const heroTorn = heroStyle.frameStyle === 'torn_paper';
+                            const heroCorners = heroStyle.frameStyle === 'photo_corners';
+                            const heroFrameClass = heroPolaroid
+                              ? 'book-polaroid-paper rounded-xs border border-stone-200/95 p-3 sm:p-4 pb-7 sm:pb-9'
+                              : heroTorn
+                                ? 'book-frame-torn p-3.5 sm:p-5'
+                                : heroStyle.frameStyle === 'minimal'
+                                  ? 'bg-white rounded-md shadow-[0_10px_28px_rgba(24,24,27,0.12)] p-2.5'
+                                  : 'bg-white rounded-md border border-stone-300/90 shadow-[0_10px_28px_rgba(24,24,27,0.12)] p-3 sm:p-4';
 
-                              {entry.src ? (
-                                <>
-                                  <img
-                                    src={entry.src}
-                                    alt={entry.title}
-                                    referrerPolicy="no-referrer"
-                                    className="max-w-full max-h-[460px] object-contain rounded-[2px] transition-transform duration-300 group-hover:scale-[1.015]"
-                                  />
-                                  <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/85 text-white text-xs font-semibold shadow-md">
-                                    <ZoomIn className="w-3.5 h-3.5" />
-                                    <span>Zoomer</span>
-                                  </span>
-                                </>
-                              ) : (
-                                <div className="flex flex-col items-center gap-2 text-stone-400">
-                                  <Loader2 className="w-6 h-6 animate-spin" />
-                                  <span className="text-xs">Chargement du dessin…</span>
+                            return (
+                              <div
+                                className={`${
+                                  rightRefs.length > 0 ? 'lg:col-span-6' : 'lg:col-span-8'
+                                } order-1 lg:order-2 flex flex-col items-center gap-3`}
+                              >
+                                <div
+                                  className="relative w-full transition-transform duration-300 ease-out"
+                                  style={{
+                                    transform:
+                                      heroStyle.tiltDeg !== 0
+                                        ? `rotate(${heroStyle.tiltDeg}deg)`
+                                        : undefined,
+                                  }}
+                                >
+                                  <BookTapeOverlay tapeStyle={heroStyle.tapeStyle} />
+                                  <BookStickerTag label={heroStyle.pinnedSticker} />
+
+                                  <button
+                                    type="button"
+                                    onClick={() => openEntryZoom(entry)}
+                                    className={`group relative w-full ${heroFrameClass} hover:shadow-[0_16px_36px_rgba(24,24,27,0.18)] transition-all flex flex-col items-center justify-center min-h-[280px] sm:min-h-[390px] max-h-[520px] cursor-pointer`}
+                                  >
+                                    {heroCorners && (
+                                      <>
+                                        <span
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 border-stone-400/75"
+                                        />
+                                        <span
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 border-stone-400/75"
+                                        />
+                                        <span
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 border-stone-400/75"
+                                        />
+                                        <span
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 border-stone-400/75"
+                                        />
+                                      </>
+                                    )}
+
+                                    {entry.src ? (
+                                      <>
+                                        <img
+                                          src={entry.src}
+                                          alt={entry.title}
+                                          referrerPolicy="no-referrer"
+                                          className="max-w-full max-h-[440px] object-contain rounded-[2px] transition-transform duration-300 group-hover:scale-[1.015]"
+                                        />
+                                        <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/85 text-white text-xs font-semibold shadow-md">
+                                          <ZoomIn className="w-3.5 h-3.5" />
+                                          <span>Zoomer</span>
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <div className="flex flex-col items-center gap-2 text-stone-400">
+                                        <Loader2 className="w-6 h-6 animate-spin" />
+                                        <span className="text-xs">Chargement du dessin…</span>
+                                      </div>
+                                    )}
+
+                                    {heroPolaroid && (
+                                      <div className="w-full pt-3 px-1 flex items-baseline justify-between gap-2 text-left">
+                                        <span className="font-display font-bold text-sm text-stone-800 truncate">
+                                          {entry.title}
+                                        </span>
+                                        <span className="font-mono text-[11px] text-stone-400 shrink-0">
+                                          {entry.artistName}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </button>
                                 </div>
-                              )}
-                            </button>
 
-                            {(entry.note || (entry.challenges && entry.challenges.length > 0)) && (
-                              <div className="text-center space-y-1 max-w-lg">
-                                {entry.challenges && entry.challenges.length > 0 && (
-                                  <p className="text-xs text-stone-600">
-                                    Défis : {entry.challenges.join(' · ')}
-                                  </p>
-                                )}
-                                {entry.note && (
-                                  <p className="text-xs text-stone-500 italic">« {entry.note} »</p>
+                                {(entry.note || (entry.challenges && entry.challenges.length > 0)) && (
+                                  <div className="text-center space-y-1 max-w-lg pt-1">
+                                    {entry.challenges && entry.challenges.length > 0 && (
+                                      <p className="text-xs text-stone-600">
+                                        Défis : {entry.challenges.join(' · ')}
+                                      </p>
+                                    )}
+                                    {entry.note && (
+                                      <p className="text-xs text-stone-500 italic">« {entry.note} »</p>
+                                    )}
+                                  </div>
                                 )}
                               </div>
-                            )}
-                          </div>
+                            );
+                          })()}
 
                           {/* Right reference column (when >= 2 refs) */}
                           {rightRefs.length > 0 && (
@@ -1730,6 +2372,29 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 </span>
               </>
             )}
+            {driveRefFiles.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-zinc-600">
+                  {driveRefFiles.length} réf{driveRefFiles.length > 1 ? 's' : ''} dans Drive
+                </span>
+              </>
+            )}
+            {(driveToken || firestoreConnected) && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>
+                    {driveToken && firestoreConnected
+                      ? 'En ligne · Drive & Cloud'
+                      : driveToken
+                        ? 'Google Drive actif'
+                        : 'Cloud actif'}
+                  </span>
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -1856,8 +2521,86 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
           )}
         </div>
 
-        {/* Layout Density & Sort Controls */}
+        {/* Layout Density, Book Style, Sort & Reorder Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Style Toggle: Collage (Scotch & Biais) vs Classique */}
+          <div
+            role="group"
+            aria-label="Style du cahier"
+            className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl"
+          >
+            <button
+              type="button"
+              onClick={() => onUpdateBookLayout({ bookStyle: 'collage' })}
+              title="Style carnet créatif avec scotch, washi tape et dessins en biais"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                bookStyle === 'collage'
+                  ? 'bg-white text-amber-950 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-950'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+              <span>Collage</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateBookLayout({ bookStyle: 'classic' })}
+              title="Présentation classique droite avec coins photo"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                bookStyle === 'classic'
+                  ? 'bg-white text-zinc-950 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-950'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Classique</span>
+            </button>
+          </div>
+
+          {/* Sort Mode: Par date (Récent / Ancien) ou Par choix (Mon ordre) */}
+          <div
+            role="group"
+            aria-label="Classer les dessins"
+            className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl"
+          >
+            {(
+              [
+                { id: 'newest', label: 'Récent' },
+                { id: 'oldest', label: 'Ancien' },
+                { id: 'custom', label: 'Mon ordre' },
+              ] as { id: BookSortMode; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  if (opt.id === 'custom' && bookLayout.customOrder.length === 0) {
+                    onUpdateBookLayout({
+                      sortMode: 'custom',
+                      customOrder: allEntries.map((e) => e.drawingKey),
+                    });
+                  } else {
+                    onUpdateBookLayout({ sortMode: opt.id });
+                  }
+                  setSpreadIndex(0);
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  sortMode === opt.id
+                    ? 'bg-white text-zinc-950 shadow-xs'
+                    : 'text-zinc-600 hover:text-zinc-950'
+                }`}
+              >
+                {opt.id === 'custom' ? (
+                  <ArrowUpDown className="w-3 h-3 text-blue-700" />
+                ) : (
+                  <Calendar className="w-3 h-3 text-zinc-500" />
+                )}
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Density Toggle */}
           <div
             role="group"
             aria-label="Mise en page du book"
@@ -1870,14 +2613,14 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 setSpreadIndex(0);
               }}
               title="Plusieurs dessins seuls par page, et 1 grande page entourée des réfs quand il y a des modèles"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 densityMode === 'smart'
                   ? 'bg-white text-zinc-950 shadow-xs'
                   : 'text-zinc-600 hover:text-zinc-950'
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Multi-dessins</span>
+              <span>Multi</span>
             </button>
             <button
               type="button"
@@ -1886,25 +2629,42 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 setSpreadIndex(0);
               }}
               title="1 grand dessin par page"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 densityMode === 'single'
                   ? 'bg-white text-zinc-950 shadow-xs'
                   : 'text-zinc-600 hover:text-zinc-950'
               }`}
             >
               <Square className="w-3.5 h-3.5" />
-              <span>1 par page</span>
+              <span>1 / page</span>
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSortOrder((s) => (s === 'newest' ? 'oldest' : 'newest'))}
-            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-xs font-semibold text-zinc-700 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Calendar className="w-3.5 h-3.5 text-zinc-500" />
-            <span>{sortOrder === 'newest' ? 'Plus récents' : 'Chronologique'}</span>
-          </button>
+          {/* Open Page Organizer + Quick Auto Collage */}
+          {filteredEntries.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setOrganizerOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5" />
+                <span>Réorganiser les pages</span>
+              </button>
+
+              {bookStyle === 'collage' && (
+                <button
+                  type="button"
+                  onClick={handleRandomizeCollage}
+                  title="Attribuer de nouveaux angles en biais et scotchs/washi variés"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Shuffle className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Secouer le collage</span>
+                </button>
+              )}
+            </>
+          )}
         </div>
       </section>
 
@@ -2030,6 +2790,556 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
           initialIndex={zoomSlideIndex}
           onClose={() => setZoomSlideIndex(null)}
         />
+      )}
+
+      {/* PAGE & COLLAGE ORGANIZER MODAL */}
+      <SketchbookOrganizerModal
+        open={organizerOpen}
+        entries={filteredEntries.map<OrganizerDrawingSummary>((e) => ({
+          id: e.id,
+          drawingKey: e.drawingKey,
+          title: e.title,
+          artistName: e.artistName,
+          dateIso: e.dateIso,
+          dateLabel: formatShortDateFr(e.dateIso),
+          src: e.src,
+          refCount: e.references.length,
+          category: e.category,
+        }))}
+        bookLayout={bookLayout}
+        bookLinks={bookLinks}
+        firestoreConnected={firestoreConnected}
+        onClose={() => setOrganizerOpen(false)}
+        onSaveOrder={handleSaveOrganizedOrder}
+        onToggleForceOwnSpread={handleToggleForceOwnSpread}
+        onApplyDateSort={(mode) => {
+          onUpdateBookLayout({ sortMode: mode });
+          setSpreadIndex(0);
+        }}
+        onRandomizeCollage={handleRandomizeCollage}
+        onStraightenAll={handleStraightenAll}
+        onOpenCollageEditor={(drawingKey) => {
+          const found = allEntries.find((e) => e.drawingKey === drawingKey);
+          if (found) openLinkEditor(found, 'collage');
+        }}
+      />
+
+      {/* UNIFIED DRAWING STUDIO MODAL: COLLAGE / SCOTCH + RÉFÉRENCES & ARTISTE (Cloud-Synced) */}
+      {editingEntry && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Personnaliser le collage, l’artiste et les références du dessin"
+          className="fixed inset-0 z-50 bg-zinc-950/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSavingLink) {
+              setEditingEntryKey(null);
+            }
+          }}
+        >
+          <div className="bg-white rounded-3xl border border-zinc-200 shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-5 sm:px-6 pt-4 pb-3 border-b border-zinc-200 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-blue-700">
+                    Studio du Book · {firestoreConnected ? 'Synchronisé cloud' : 'Local'}
+                  </p>
+                  <h2 className="font-display font-extrabold text-lg text-zinc-950 truncate">
+                    {editingEntry.title}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingEntryKey(null)}
+                  aria-label="Fermer"
+                  className="w-9 h-9 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Tab Switcher: Collage & Scotch | Réfs & Artiste */}
+              <div className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setEditorTab('collage')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    editorTab === 'collage'
+                      ? 'bg-white text-zinc-950 shadow-xs'
+                      : 'text-zinc-600 hover:text-zinc-950'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Collage, scotch & biais</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditorTab('links')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    editorTab === 'links'
+                      ? 'bg-white text-zinc-950 shadow-xs'
+                      : 'text-zinc-600 hover:text-zinc-950'
+                  }`}
+                >
+                  <Link2 className="w-3.5 h-3.5 text-blue-700" />
+                  <span>Réfs & Artiste ({editRefDriveIds.length})</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
+              {editorTab === 'collage' ? (
+                <>
+                  {/* Live Interactive Preview on Sketchbook Paper */}
+                  <div className="sketchbook-paper rounded-2xl border border-stone-300/90 p-6 sm:p-8 flex items-center justify-center overflow-hidden">
+                    <div
+                      className="relative w-52 sm:w-64 transition-transform duration-200"
+                      style={{
+                        transform: editTiltDeg !== 0 ? `rotate(${editTiltDeg}deg)` : undefined,
+                      }}
+                    >
+                      <BookTapeOverlay tapeStyle={editTapeStyle} compact />
+                      <BookStickerTag label={editPinnedSticker} />
+                      <div
+                        className={`relative ${
+                          editFrameStyle === 'polaroid'
+                            ? 'book-polaroid-paper rounded-xs border border-stone-200 p-2.5 pb-6'
+                            : editFrameStyle === 'torn_paper'
+                              ? 'book-frame-torn p-3'
+                              : editFrameStyle === 'minimal'
+                                ? 'bg-white rounded-md shadow-md p-1.5'
+                                : 'bg-white rounded-md border border-stone-300 shadow-md p-2.5'
+                        }`}
+                      >
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-stone-100 flex items-center justify-center">
+                          {editingEntry.src ? (
+                            <img
+                              src={editingEntry.src}
+                              alt={editingEntry.title}
+                              referrerPolicy="no-referrer"
+                              className="max-w-full max-h-full object-contain"
+                            />
+                          ) : (
+                            <BookOpen className="w-6 h-6 text-stone-400" />
+                          )}
+                        </div>
+                        {editFrameStyle === 'polaroid' && (
+                          <p className="pt-2 text-[11px] font-display font-bold text-stone-700 truncate">
+                            {editingEntry.title}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 1. Angle / Mise en biais */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="book-tilt-slider"
+                        className="text-xs font-bold text-zinc-800 flex items-center gap-1.5"
+                      >
+                        <RotateCw className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Mettre en biais (angle)</span>
+                      </label>
+                      <span className="font-mono text-xs font-bold text-zinc-900 tabular-nums">
+                        {editTiltDeg > 0 ? `+${editTiltDeg}°` : `${editTiltDeg}°`}
+                      </span>
+                    </div>
+                    <input
+                      id="book-tilt-slider"
+                      type="range"
+                      min={-10}
+                      max={10}
+                      step={1}
+                      value={editTiltDeg}
+                      onChange={(e) => setEditTiltDeg(Number(e.target.value))}
+                      className="w-full accent-zinc-900 cursor-pointer"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[-8, -5, -3, 0, 3, 5, 8].map((deg) => (
+                        <button
+                          key={deg}
+                          type="button"
+                          onClick={() => setEditTiltDeg(deg)}
+                          className={`px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-mono font-semibold transition-colors tabular-nums cursor-pointer ${
+                            editTiltDeg === deg
+                              ? 'bg-zinc-950 text-white border-zinc-950'
+                              : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                          }`}
+                        >
+                          {deg === 0 ? 'Droit (0°)' : deg > 0 ? `+${deg}°` : `${deg}°`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 2. Scotch / Washi Tape Picker */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
+                      <Scissors className="w-3.5 h-3.5 text-blue-700" />
+                      <span>Scotch & Washi tape</span>
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {TAPE_OPTIONS.map((opt) => {
+                        const selected = editTapeStyle === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setEditTapeStyle(opt.id)}
+                            className={`flex flex-col items-center gap-1.5 p-2.5 rounded-xl border-2 text-xs font-semibold transition-all cursor-pointer ${
+                              selected
+                                ? 'border-blue-700 bg-blue-50/70 text-zinc-950'
+                                : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`block w-14 h-3.5 rounded-[2px] ${
+                                opt.id !== 'none' ? 'book-tape-strip' : ''
+                              } ${opt.swatchClass}`}
+                            />
+                            <span className="truncate max-w-full">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 3. Frame Style Picker */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-zinc-800">Style de cadre papier</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {FRAME_OPTIONS.map((opt) => {
+                        const selected = editFrameStyle === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setEditFrameStyle(opt.id)}
+                            className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                              selected
+                                ? 'border-blue-700 bg-blue-50/70'
+                                : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                            }`}
+                          >
+                            <span className="block text-xs font-bold text-zinc-900">
+                              {opt.label}
+                            </span>
+                            <span className="block text-[10px] text-zinc-500 mt-0.5">
+                              {opt.hint}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 4. Optional Handwritten Sticker Tag & Spotlight Toggle */}
+                  <div className="space-y-2.5">
+                    <label
+                      htmlFor="book-sticker-input"
+                      className="text-xs font-bold text-zinc-800 flex items-center gap-1.5"
+                    >
+                      <Sticker className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Étiquette collée (optionnel)</span>
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditPinnedSticker('')}
+                        className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                          !editPinnedSticker
+                            ? 'bg-zinc-950 text-white border-zinc-950'
+                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                        }`}
+                      >
+                        Aucune
+                      </button>
+                      {STICKER_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setEditPinnedSticker(preset)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                            editPinnedSticker === preset
+                              ? 'bg-amber-200 text-stone-950 border-amber-400'
+                              : 'bg-amber-50/60 hover:bg-amber-100/80 text-stone-800 border-amber-200'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      id="book-sticker-input"
+                      type="text"
+                      maxLength={28}
+                      value={editPinnedSticker}
+                      onChange={(e) => setEditPinnedSticker(e.target.value)}
+                      placeholder="Ou écrivez un petit mot (ex. Vacances 2026)…"
+                      className="w-full px-3 py-2 min-h-[40px] rounded-xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                    />
+                  </div>
+
+                  {editingEntry.references.length === 0 && (
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-50 border border-zinc-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editForceOwnSpread}
+                        onChange={(e) => setEditForceOwnSpread(e.target.checked)}
+                        className="w-4 h-4 rounded accent-blue-700"
+                      />
+                      <span className="text-xs font-semibold text-zinc-800">
+                        Mettre ce dessin seul en vedette sur sa propre grande page
+                      </span>
+                    </label>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* 1. Artist Picker */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-blue-700" />
+                      <span>Artiste qui a réalisé ce dessin</span>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {artists.map((artist) => {
+                        const selected =
+                          normalizeWordKey(editArtistName) === normalizeWordKey(artist.name);
+                        const style = ARTIST_COLOR_STYLES[artist.color];
+                        return (
+                          <button
+                            key={artist.id}
+                            type="button"
+                            onClick={() => setEditArtistName(artist.name)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-zinc-950 text-white border-zinc-950'
+                                : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200'
+                            }`}
+                          >
+                            <span className={`w-2.5 h-2.5 rounded-full ${style.swatch}`} />
+                            <span>{artist.name}</span>
+                            {selected && <Check className="w-3.5 h-3.5" />}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => setEditArtistName('Famille')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                          normalizeWordKey(editArtistName) === 'famille'
+                            ? 'bg-zinc-950 text-white border-zinc-950'
+                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                        }`}
+                      >
+                        <span>Famille / Collectif</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 2. Mission Linker */}
+                  {acceptedMissions.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="book-mission-link-select"
+                        className="text-xs font-bold text-zinc-800 block"
+                      >
+                        Relier à une fiche mission (récupère automatiquement ses références & défis)
+                      </label>
+                      <select
+                        id="book-mission-link-select"
+                        value={editMissionId}
+                        onChange={(e) => setEditMissionId(e.target.value)}
+                        className="w-full px-3 py-2.5 min-h-[42px] rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                      >
+                        <option value="">Aucune mission liée</option>
+                        {acceptedMissions.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.artistName} — {m.prompt.title}
+                            {m.referenceImages && m.referenceImages.length > 0
+                              ? ` (${m.referenceImages.length} réf${m.referenceImages.length > 1 ? 's' : ''})`
+                              : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* 3. Google Drive /réf Image Picker + Direct Upload */}
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
+                        <Pin className="w-3.5 h-3.5 text-rose-600" />
+                        <span>
+                          Images de référence à épingler autour ({editRefDriveIds.length}{' '}
+                          sélectionnée{editRefDriveIds.length > 1 ? 's' : ''})
+                        </span>
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {driveRefFiles.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setEditShowAllDriveRefs((v) => !v)}
+                            className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            {editShowAllDriveRefs
+                              ? `Filtrer sur ${editArtistName || 'cet artiste'}`
+                              : `Voir toutes les réfs Drive (${driveRefFiles.length})`}
+                          </button>
+                        )}
+
+                        {driveToken && (
+                          <>
+                            <input
+                              ref={newRefFileInputRef}
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleUploadNewRefForEntry(e)}
+                              className="hidden"
+                            />
+                            <button
+                              type="button"
+                              disabled={isUploadingNewRef}
+                              onClick={() => newRefFileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {isUploadingNewRef ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Upload className="w-3.5 h-3.5" />
+                              )}
+                              <span>Ajouter une réf dans Drive</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const targetNorm = normalizeWordKey(editArtistName);
+                      const visibleRefFiles =
+                        editShowAllDriveRefs || !targetNorm || targetNorm === 'famille'
+                          ? driveRefFiles
+                          : driveRefFiles.filter((rf) => {
+                              const rfNorm = normalizeWordKey(
+                                rf.childFolderName || rf.appProperties?.artistName || ''
+                              );
+                              return (
+                                !rfNorm ||
+                                rfNorm === targetNorm ||
+                                editRefDriveIds.includes(rf.id)
+                              );
+                            });
+
+                      if (visibleRefFiles.length === 0) {
+                        return (
+                          <div className="rounded-2xl border border-dashed border-zinc-300 bg-zinc-50 p-4 text-center space-y-1.5">
+                            <p className="text-xs font-semibold text-zinc-700">
+                              {driveRefFiles.length > 0
+                                ? `Aucune image de référence trouvée dans le dossier « ${editArtistName} / réf ».`
+                                : 'Aucune image trouvée dans les dossiers « /réf » de Google Drive.'}
+                            </p>
+                            {driveRefFiles.length > 0 && !editShowAllDriveRefs && (
+                              <button
+                                type="button"
+                                onClick={() => setEditShowAllDriveRefs(true)}
+                                className="text-xs font-bold text-blue-700 hover:underline cursor-pointer"
+                              >
+                                Afficher les {driveRefFiles.length} références des autres dossiers
+                              </button>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[260px] overflow-y-auto pr-1">
+                          {visibleRefFiles.map((rf) => {
+                            const checked = editRefDriveIds.includes(rf.id);
+                            const thumb = driveBlobUrls[rf.id] || '';
+                            const refOwner =
+                              rf.childFolderName || rf.appProperties?.artistName || 'Drive';
+                            return (
+                              <button
+                                key={rf.id}
+                                type="button"
+                                onClick={() => toggleEditRefDriveId(rf.id)}
+                                className={`relative rounded-xl border-2 p-1.5 text-left transition-all cursor-pointer ${
+                                  checked
+                                    ? 'border-blue-700 bg-blue-50/70'
+                                    : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                                }`}
+                              >
+                                <div className="relative aspect-[4/3] rounded-lg overflow-hidden bg-zinc-100 flex items-center justify-center">
+                                  {thumb ? (
+                                    <img
+                                      src={thumb}
+                                      alt={rf.name}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Loader2 className="w-4 h-4 text-zinc-400 animate-spin" />
+                                  )}
+                                  {checked && (
+                                    <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-blue-700 text-white flex items-center justify-center shadow">
+                                      <Check className="w-3.5 h-3.5" />
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-1.5 text-[11px] font-bold text-zinc-900 truncate">
+                                  {cleanDrawingTitle(rf.name)}
+                                </p>
+                                <p className="text-[10px] text-zinc-500 truncate">{refOwner} / réf</p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  {linkModalFeedback && (
+                    <p className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                      {linkModalFeedback}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-5 sm:px-6 py-4 border-t border-zinc-200 bg-zinc-50 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setEditingEntryKey(null)}
+                disabled={isSavingLink}
+                className="px-4 py-2.5 min-h-[42px] rounded-xl bg-white hover:bg-zinc-100 border border-zinc-200 text-xs font-bold text-zinc-700 cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveEntryLinks()}
+                disabled={isSavingLink}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
+              >
+                {isSavingLink ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>Enregistrer dans le Book</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

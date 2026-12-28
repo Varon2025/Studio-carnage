@@ -16,6 +16,13 @@ import {
   AcceptedMission,
   AgeTier,
   Artist,
+  BookDrawingLink,
+  BookFrameStyle,
+  BookLayoutConfig,
+  BookLinksMap,
+  BookPresentationStyle,
+  BookSortMode,
+  BookTapeStyle,
   CarnageMode,
   ChallengeCard,
   ChallengeCategory,
@@ -221,12 +228,15 @@ function sanitizeReferencesForFirestore(
   return refs.slice(0, 10).map((item, idx) => {
     const kind: ReferenceImageItem['kind'] =
       item.kind === 'image' || item.kind === 'pinterest' ? item.kind : 'url';
+    const rawDataUrl = String(item.dataUrl || '').trim();
+    // Never slice a base64 dataUrl in half (that corrupts the image). Keep intact if within limit.
+    const safeDataUrl = rawDataUrl.length <= 136000 ? rawDataUrl : '';
     return {
       id: sanitizeFirestoreId(item.id || `ref_${idx}`, 'ref'),
       label: String(item.label || `Référence ${idx + 1}`).trim().slice(0, 78),
       kind,
       url: String(item.url || '').trim().slice(0, 990),
-      dataUrl: String(item.dataUrl || '').trim().slice(0, 78000),
+      dataUrl: safeDataUrl,
     };
   });
 }
@@ -260,6 +270,185 @@ export async function saveStudioArtistsToFirestore(
       await setDoc(ref, {
         ownerUid: uid,
         artists: cleanArtists,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+const VALID_TAPE_STYLES = new Set<BookTapeStyle>([
+  'none',
+  'top',
+  'corners',
+  'cross',
+  'washi_kraft',
+  'washi_blue',
+  'washi_rose',
+  'washi_sage',
+  'washi_mustard',
+]);
+
+const VALID_FRAME_STYLES = new Set<BookFrameStyle>([
+  'photo_corners',
+  'polaroid',
+  'torn_paper',
+  'minimal',
+]);
+
+const VALID_BOOK_SORT_MODES = new Set<BookSortMode>(['newest', 'oldest', 'custom']);
+const VALID_BOOK_STYLES = new Set<BookPresentationStyle>(['classic', 'collage']);
+
+function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
+  const clean: BookLinksMap = {};
+  const entries = Object.entries(links || {}).slice(0, 250);
+  for (const [rawKey, rawVal] of entries) {
+    const key = String(rawKey || '').trim().slice(0, 120);
+    if (!key || !rawVal || typeof rawVal !== 'object') continue;
+    const entry: BookDrawingLink = {};
+    if (typeof rawVal.artistName === 'string' && rawVal.artistName.trim()) {
+      entry.artistName = rawVal.artistName.trim().slice(0, 40);
+    }
+    if (typeof rawVal.missionId === 'string' && rawVal.missionId.trim()) {
+      entry.missionId = sanitizeFirestoreId(rawVal.missionId.trim(), 'mission');
+    }
+    if (Array.isArray(rawVal.refDriveFileIds)) {
+      const ids = Array.from(
+        new Set(
+          rawVal.refDriveFileIds
+            .map((id) => String(id || '').trim().slice(0, 120))
+            .filter(Boolean)
+        )
+      ).slice(0, 12);
+      if (ids.length > 0) {
+        entry.refDriveFileIds = ids;
+      }
+    }
+    if (typeof rawVal.tiltDeg === 'number' && Number.isFinite(rawVal.tiltDeg)) {
+      entry.tiltDeg = Math.max(-12, Math.min(12, Math.round(rawVal.tiltDeg)));
+    }
+    if (typeof rawVal.tapeStyle === 'string' && VALID_TAPE_STYLES.has(rawVal.tapeStyle as BookTapeStyle)) {
+      entry.tapeStyle = rawVal.tapeStyle as BookTapeStyle;
+    }
+    if (typeof rawVal.frameStyle === 'string' && VALID_FRAME_STYLES.has(rawVal.frameStyle as BookFrameStyle)) {
+      entry.frameStyle = rawVal.frameStyle as BookFrameStyle;
+    }
+    if (rawVal.collageScale === 'md' || rawVal.collageScale === 'lg') {
+      entry.collageScale = rawVal.collageScale;
+    }
+    if (typeof rawVal.pinnedSticker === 'string' && rawVal.pinnedSticker.trim()) {
+      entry.pinnedSticker = rawVal.pinnedSticker.trim().slice(0, 28);
+    }
+    if (typeof rawVal.forceOwnSpread === 'boolean' && rawVal.forceOwnSpread) {
+      entry.forceOwnSpread = true;
+    }
+    if (typeof rawVal.updatedAtIso === 'string' && rawVal.updatedAtIso.trim()) {
+      entry.updatedAtIso = rawVal.updatedAtIso.trim().slice(0, 40);
+    }
+    const hasMeaningfulField = Boolean(
+      entry.artistName ||
+        entry.missionId ||
+        (entry.refDriveFileIds && entry.refDriveFileIds.length > 0) ||
+        entry.tiltDeg !== undefined ||
+        entry.tapeStyle !== undefined ||
+        entry.frameStyle !== undefined ||
+        entry.collageScale !== undefined ||
+        entry.pinnedSticker ||
+        entry.forceOwnSpread
+    );
+    if (hasMeaningfulField) {
+      clean[key] = entry;
+    }
+  }
+  return clean;
+}
+
+export function sanitizeBookLayoutConfig(raw: Partial<BookLayoutConfig> | null | undefined): BookLayoutConfig {
+  const sortMode: BookSortMode =
+    raw?.sortMode && VALID_BOOK_SORT_MODES.has(raw.sortMode) ? raw.sortMode : 'newest';
+  const bookStyle: BookPresentationStyle =
+    raw?.bookStyle && VALID_BOOK_STYLES.has(raw.bookStyle) ? raw.bookStyle : 'collage';
+  const customOrder = Array.isArray(raw?.customOrder)
+    ? Array.from(
+        new Set(
+          raw.customOrder
+            .map((k) => String(k || '').trim().slice(0, 120))
+            .filter(Boolean)
+        )
+      ).slice(0, 250)
+    : [];
+  const pageBreakBeforeKeys = Array.isArray(raw?.pageBreakBeforeKeys)
+    ? Array.from(
+        new Set(
+          raw.pageBreakBeforeKeys
+            .map((k) => String(k || '').trim().slice(0, 120))
+            .filter(Boolean)
+        )
+      ).slice(0, 120)
+    : [];
+  return {
+    sortMode,
+    bookStyle,
+    customOrder,
+    pageBreakBeforeKeys,
+  };
+}
+
+export async function saveBookLinksToFirestore(
+  uid: string,
+  links: BookLinksMap
+): Promise<void> {
+  if (!uid) return;
+  const path = `users/${uid}/studio/bookLinks`;
+  const ref = doc(db, 'users', uid, 'studio', 'bookLinks');
+  const cleanLinks = sanitizeBookLinksMap(links);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        links: cleanLinks,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerUid: uid,
+        links: cleanLinks,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function saveBookLayoutToFirestore(
+  uid: string,
+  layout: BookLayoutConfig
+): Promise<void> {
+  if (!uid) return;
+  const path = `users/${uid}/studio/bookLayout`;
+  const ref = doc(db, 'users', uid, 'studio', 'bookLayout');
+  const clean = sanitizeBookLayoutConfig(layout);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        sortMode: clean.sortMode,
+        bookStyle: clean.bookStyle,
+        customOrder: clean.customOrder,
+        pageBreakBeforeKeys: clean.pageBreakBeforeKeys,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerUid: uid,
+        sortMode: clean.sortMode,
+        bookStyle: clean.bookStyle,
+        customOrder: clean.customOrder,
+        pageBreakBeforeKeys: clean.pageBreakBeforeKeys,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -654,6 +843,8 @@ export async function deleteMissionFromFirestore(
 
 export interface FamilyStudioSyncCallbacks {
   onArtists?: (artists: Artist[]) => void;
+  onBookLinks?: (links: BookLinksMap) => void;
+  onBookLayout?: (layout: BookLayoutConfig) => void;
   onCustomWords?: (wordBank: CustomWordBank) => void;
   onCustomChallenges?: (challenges: ChallengeCard[]) => void;
   onCustomPrompts?: (prompts: DrawingPrompt[]) => void;
@@ -696,6 +887,51 @@ export function subscribeFamilyStudioData(
       (err) => {
         console.warn('[Firestore] studio/profile listener error:', err);
         callbacks.onError?.('profile', err);
+      }
+    )
+  );
+
+  // 1b. Studio book links (drawing -> artist, references & collage styling mapping)
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'users', uid, 'studio', 'bookLinks'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (data?.links && typeof data.links === 'object' && callbacks.onBookLinks) {
+          callbacks.onBookLinks(sanitizeBookLinksMap(data.links as BookLinksMap));
+        }
+      },
+      (err) => {
+        console.warn('[Firestore] studio/bookLinks listener error:', err);
+        callbacks.onError?.('bookLinks', err);
+      }
+    )
+  );
+
+  // 1c. Studio book layout (sort mode, classic/collage style, custom page order & page breaks)
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'users', uid, 'studio', 'bookLayout'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (data && callbacks.onBookLayout) {
+          callbacks.onBookLayout(
+            sanitizeBookLayoutConfig({
+              sortMode: data.sortMode as BookSortMode,
+              bookStyle: data.bookStyle as BookPresentationStyle,
+              customOrder: Array.isArray(data.customOrder) ? (data.customOrder as string[]) : [],
+              pageBreakBeforeKeys: Array.isArray(data.pageBreakBeforeKeys)
+                ? (data.pageBreakBeforeKeys as string[])
+                : [],
+            })
+          );
+        }
+      },
+      (err) => {
+        console.warn('[Firestore] studio/bookLayout listener error:', err);
+        callbacks.onError?.('bookLayout', err);
       }
     )
   );

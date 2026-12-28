@@ -191,6 +191,109 @@
   );
 }
 
+/* Handcrafted scrapbook masking tape & washi tape strips with serrated torn ends */
+.book-tape-strip {
+  clip-path: polygon(
+    0% 8%, 3% 0%, 97% 0%, 100% 10%,
+    98% 28%, 100% 48%, 97% 68%, 100% 90%,
+    97% 100%, 3% 100%, 0% 90%, 2% 68%, 0% 46%, 2% 26%
+  );
+  box-shadow: 0 1px 3px rgba(24, 24, 27, 0.14);
+}
+
+.book-tape-scotch {
+  background: linear-gradient(
+    115deg,
+    rgba(255, 251, 232, 0.72) 0%,
+    rgba(247, 238, 204, 0.84) 48%,
+    rgba(255, 253, 244, 0.76) 100%
+  );
+  border-top: 1px solid rgba(255, 255, 255, 0.65);
+  border-bottom: 1px solid rgba(180, 158, 108, 0.25);
+  backdrop-filter: blur(1px);
+}
+
+.book-tape-kraft {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(120, 86, 48, 0.05) 0px,
+      rgba(120, 86, 48, 0.05) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    linear-gradient(135deg, rgba(217, 184, 134, 0.92), rgba(196, 158, 106, 0.9));
+  border-top: 1px solid rgba(255, 245, 224, 0.5);
+  border-bottom: 1px solid rgba(120, 86, 48, 0.25);
+}
+
+.book-tape-blue {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.34) 0px,
+      rgba(255, 255, 255, 0.34) 4px,
+      transparent 4px,
+      transparent 9px
+    ),
+    rgba(59, 130, 246, 0.74);
+  border-top: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.book-tape-rose {
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.52) 1.5px, transparent 1.5px),
+    rgba(225, 29, 72, 0.66);
+  background-size: 9px 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.book-tape-sage {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.24) 0px,
+      rgba(255, 255, 255, 0.24) 3px,
+      transparent 3px,
+      transparent 7px
+    ),
+    rgba(132, 169, 92, 0.8);
+  border-top: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.book-tape-mustard {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.3) 0px,
+      rgba(255, 255, 255, 0.3) 4px,
+      transparent 4px,
+      transparent 10px
+    ),
+    rgba(217, 155, 38, 0.82);
+  border-top: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.book-frame-torn {
+  background-color: #fbf9f3;
+  clip-path: polygon(
+    0% 1.2%, 3% 0%, 8% 1.1%, 15% 0.2%, 23% 1.2%, 31% 0.1%, 40% 1%, 50% 0.1%,
+    61% 1.2%, 71% 0.2%, 82% 1%, 91% 0%, 98% 1.1%, 100% 0.5%,
+    99.3% 12%, 100% 25%, 99.1% 39%, 100% 54%, 99.2% 69%, 100% 84%, 99.4% 98.8%,
+    94% 100%, 85% 98.9%, 75% 99.8%, 64% 98.8%, 53% 100%, 42% 98.9%, 31% 99.9%,
+    20% 98.8%, 10% 100%, 2% 98.9%, 0% 99.5%,
+    0.7% 85%, 0% 70%, 0.8% 55%, 0% 39%, 0.7% 24%, 0% 11%
+  );
+  filter: drop-shadow(0 6px 12px rgba(24, 24, 27, 0.12));
+}
+
+.book-polaroid-paper {
+  background: linear-gradient(180deg, #ffffff 0%, #faf8f3 100%);
+  box-shadow:
+    0 10px 24px -6px rgba(24, 24, 27, 0.18),
+    0 2px 6px rgba(24, 24, 27, 0.08);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-card-pop,
   .animate-book-next,

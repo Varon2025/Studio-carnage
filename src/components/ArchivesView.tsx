@@ -424,6 +424,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
             entryType: isFreeEntry ? 'free_drawing' : 'contest',
             gameType: isFreeEntry ? undefined : uploadOrigin,
             roundId,
+            missionId: linkedMissionId || undefined,
             dateIso,
             note,
           });
@@ -447,6 +448,7 @@ export const ArchivesView: React.FC<ArchivesViewProps> = ({
             const refRes = await uploadMissionReferencesToDrive(driveToken, {
               artistName: artistLabel,
               missionTitle: uploadTitle.trim() || title,
+              missionId: linkedMissionId || undefined,
               dateIso,
               expectedSummary: linkedMissionSummary,
               references: linkedMissionRefs,

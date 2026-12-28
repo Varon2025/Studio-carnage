@@ -2,6 +2,8 @@ import {
   AcceptedMission,
   ActiveDraw,
   Artist,
+  BookLayoutConfig,
+  BookLinksMap,
   ChallengeCard,
   ContestRound,
   CustomWordBank,
@@ -22,7 +24,16 @@ const KEYS = {
   customChallenges: 'atelier_carnage_custom_challenges_v1',
   acceptedMissions: 'atelier_carnage_accepted_missions_v1',
   activeDraw: 'atelier_carnage_active_draw_v1',
+  bookLinks: 'atelier_carnage_book_links_v1',
+  bookLayout: 'atelier_carnage_book_layout_v1',
   parentsMigrated: 'atelier_carnage_parents_migrated_v1',
+};
+
+export const DEFAULT_BOOK_LAYOUT: BookLayoutConfig = {
+  sortMode: 'newest',
+  bookStyle: 'collage',
+  customOrder: [],
+  pageBreakBeforeKeys: [],
 };
 
 export const DEFAULT_SECURITY: FamilySecurityConfig = {
@@ -383,6 +394,58 @@ export function loadSavedActiveDraw(): ActiveDraw | null {
 export function saveActiveDraw(draw: ActiveDraw): void {
   try {
     localStorage.setItem(KEYS.activeDraw, JSON.stringify(draw));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadBookLinks(): BookLinksMap {
+  try {
+    const raw = localStorage.getItem(KEYS.bookLinks);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as BookLinksMap;
+  } catch {
+    return {};
+  }
+}
+
+export function saveBookLinks(links: BookLinksMap): void {
+  try {
+    localStorage.setItem(KEYS.bookLinks, JSON.stringify(links));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadBookLayout(): BookLayoutConfig {
+  try {
+    const raw = localStorage.getItem(KEYS.bookLayout);
+    if (!raw) return DEFAULT_BOOK_LAYOUT;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return DEFAULT_BOOK_LAYOUT;
+    }
+    return {
+      sortMode:
+        parsed.sortMode === 'oldest' || parsed.sortMode === 'custom' ? parsed.sortMode : 'newest',
+      bookStyle: parsed.bookStyle === 'classic' ? 'classic' : 'collage',
+      customOrder: Array.isArray(parsed.customOrder)
+        ? parsed.customOrder.filter((k: unknown): k is string => typeof k === 'string')
+        : [],
+      pageBreakBeforeKeys: Array.isArray(parsed.pageBreakBeforeKeys)
+        ? parsed.pageBreakBeforeKeys.filter((k: unknown): k is string => typeof k === 'string')
+        : [],
+    };
+  } catch {
+    return DEFAULT_BOOK_LAYOUT;
+  }
+}
+
+export function saveBookLayout(layout: BookLayoutConfig): void {
+  try {
+    localStorage.setItem(KEYS.bookLayout, JSON.stringify(layout));
   } catch {
     // Ignore storage quota issues
   }

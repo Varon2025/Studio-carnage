@@ -262,12 +262,14 @@ function formatFirebaseAuthError(err: unknown): string {
 
 async function bridgeTokenToFirebaseAuth(accessToken: string): Promise<{ ok: boolean; error?: string }> {
   if (auth.currentUser && auth.currentUser.emailVerified && isAllowedOwnerEmail(auth.currentUser.email)) {
+    await auth.currentUser.getIdToken(true).catch(() => {});
     return { ok: true };
   }
   try {
     const firebaseCred = GoogleAuthProvider.credential(null, accessToken);
     const result = await signInWithCredential(auth, firebaseCred);
     if (result.user?.uid && result.user.emailVerified) {
+      await result.user.getIdToken(true).catch(() => {});
       return { ok: true };
     }
     return { ok: false, error: 'Le compte Google n’a pas retourné d’email vérifié pour Firebase.' };
@@ -275,6 +277,34 @@ async function bridgeTokenToFirebaseAuth(accessToken: string): Promise<{ ok: boo
     console.warn('[FirebaseAuth] GIS -> Firebase Auth bridge failed:', err);
     return { ok: false, error: formatFirebaseAuthError(err) };
   }
+}
+
+/**
+ * Silently establishes a verified Firebase Auth session using the already-active
+ * user or cached Google access token without opening any popup window.
+ */
+export async function trySilentFirebaseCloudBridge(): Promise<string | null> {
+  if (auth.currentUser && auth.currentUser.emailVerified && isAllowedOwnerEmail(auth.currentUser.email)) {
+    try {
+      const tokenResult = await auth.currentUser.getIdTokenResult(false);
+      if (tokenResult.claims.email_verified === true) {
+        return auth.currentUser.uid;
+      }
+      const refreshed = await auth.currentUser.getIdTokenResult(true);
+      if (refreshed.claims.email_verified === true) {
+        return auth.currentUser.uid;
+      }
+    } catch {
+      // Fall through to cachedAccessToken bridge
+    }
+  }
+  if (cachedAccessToken) {
+    const bridged = await bridgeTokenToFirebaseAuth(cachedAccessToken);
+    if (bridged.ok && auth.currentUser?.uid && auth.currentUser.emailVerified) {
+      return auth.currentUser.uid;
+    }
+  }
+  return null;
 }
 
 export async function ensureFirebaseCloudAuth(

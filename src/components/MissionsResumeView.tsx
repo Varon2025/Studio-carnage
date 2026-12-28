@@ -36,6 +36,7 @@ interface MissionsResumeViewProps {
   isReconnectingCloud?: boolean;
   cloudSyncError?: string | null;
   onReconnectCloud?: () => void;
+  onSyncPendingMissions?: () => void;
   onOpenMissionBrief: (mission: AcceptedMission) => void;
   onResumeToContest: (mission: AcceptedMission) => void;
   onResumeToWorkshop: (mission: AcceptedMission) => void;
@@ -67,6 +68,7 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
   isReconnectingCloud = false,
   cloudSyncError = null,
   onReconnectCloud,
+  onSyncPendingMissions,
   onOpenMissionBrief,
   onResumeToContest,
   onResumeToWorkshop,
@@ -90,6 +92,10 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
   );
   const completedCount = useMemo(
     () => missions.filter((m) => m.status === 'completed').length,
+    [missions]
+  );
+  const pendingCloudCount = useMemo(
+    () => missions.filter((m) => !m.syncedToFirestore).length,
     [missions]
   );
 
@@ -170,28 +176,43 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
         </button>
       </section>
 
-      {/* Cloud Sync Warning / 1-Click Reconnect if needed */}
-      {(!firestoreConnected || cloudSyncError) && (
+      {/* Cloud Sync Warning / 1-Click Reconnect or Pending Push */}
+      {(!firestoreConnected || cloudSyncError || pendingCloudCount > 0) && (
         <section className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs font-semibold text-amber-950 leading-relaxed">
             {cloudSyncError ||
-              'La synchronisation cloud n’est pas encore active sur cet appareil. Connecte ton compte Google pour retrouver et partager automatiquement tes fiches entre PC et téléphone.'}
+              (!firestoreConnected
+                ? 'La synchronisation cloud n’est pas encore active sur cet appareil. Connecte ton compte Google pour retrouver et partager automatiquement tes fiches entre PC et téléphone.'
+                : `${pendingCloudCount} fiche${pendingCloudCount > 1 ? 's' : ''} mission${pendingCloudCount > 1 ? 's' : ''} en attente d’envoi vers le cloud Firebase.`)}
           </p>
-          {onReconnectCloud && (
-            <button
-              type="button"
-              disabled={isReconnectingCloud}
-              onClick={onReconnectCloud}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
-            >
-              {isReconnectingCloud ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {firestoreConnected && pendingCloudCount > 0 && onSyncPendingMissions && (
+              <button
+                type="button"
+                disabled={isReconnectingCloud}
+                onClick={onSyncPendingMissions}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold transition-colors cursor-pointer"
+              >
                 <Cloud className="w-3.5 h-3.5" />
-              )}
-              <span>{isReconnectingCloud ? 'Connexion Firebase…' : 'Activer la synchro cloud'}</span>
-            </button>
-          )}
+                <span>Synchroniser ({pendingCloudCount})</span>
+              </button>
+            )}
+            {(!firestoreConnected || cloudSyncError) && onReconnectCloud && (
+              <button
+                type="button"
+                disabled={isReconnectingCloud}
+                onClick={onReconnectCloud}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                {isReconnectingCloud ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5" />
+                )}
+                <span>{isReconnectingCloud ? 'Connexion Firebase…' : 'Activer la synchro cloud'}</span>
+              </button>
+            )}
+          </div>
         </section>
       )}
 
@@ -427,10 +448,22 @@ export const MissionsResumeView: React.FC<MissionsResumeViewProps> = ({
 
                   {/* Subject & Date */}
                   <div className="space-y-1.5">
-                    <p className="text-[11px] text-zinc-400">
-                      Enregistrée le {formatDateTimeFr(mission.acceptedAtIso)}
-                      {mission.syncedToFirestore ? ' · Synchronisée Firebase' : ''}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="text-zinc-500">
+                        Enregistrée le {formatDateTimeFr(mission.acceptedAtIso)}
+                      </span>
+                      {mission.syncedToFirestore ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                          <Cloud className="w-3 h-3" />
+                          <span>En ligne · Cloud</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 font-bold">
+                          <Cloud className="w-3 h-3" />
+                          <span>Local · En attente cloud</span>
+                        </span>
+                      )}
+                    </div>
                     <h2 className="font-display font-extrabold text-xl text-zinc-950 leading-snug">
                       {mission.prompt.title}
                     </h2>

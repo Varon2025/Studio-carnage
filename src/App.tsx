@@ -8,6 +8,9 @@ import {
   AppView,
   Artist,
   ArtistColorKey,
+  BookDrawingLink,
+  BookLayoutConfig,
+  BookLinksMap,
   CarnageMode,
   ChallengeCard,
   ContestRound,
@@ -56,6 +59,8 @@ import {
   loadActiveProfileSession,
   loadArchives,
   loadArtists,
+  loadBookLayout,
+  loadBookLinks,
   loadCustomChallenges,
   loadCustomPrompts,
   loadCustomWords,
@@ -67,6 +72,8 @@ import {
   saveActiveProfileSession,
   saveArchives,
   saveArtists,
+  saveBookLayout,
+  saveBookLinks,
   saveCustomChallenges,
   saveCustomPrompts,
   saveCustomWords,
@@ -81,6 +88,7 @@ import {
   googleSignIn,
   initAuth,
   logout,
+  trySilentFirebaseCloudBridge,
   UnauthorizedAccountError,
 } from './services/googleAuth';
 import { DriveAuthError, uploadDrawingToDrive } from './services/googleDrive';
@@ -92,6 +100,8 @@ import {
   deleteCustomWordFromFirestore,
   deleteMissionFromFirestore,
   sanitizeFirestoreId,
+  saveBookLayoutToFirestore,
+  saveBookLinksToFirestore,
   saveChallengesCatalogToFirestore,
   savePromptsCatalogToFirestore,
   saveStudioArtistsToFirestore,
@@ -140,6 +150,8 @@ export default function App() {
   const [acceptedMissions, setAcceptedMissions] = useState<AcceptedMission[]>(() =>
     loadAcceptedMissions()
   );
+  const [bookLinks, setBookLinks] = useState<BookLinksMap>(() => loadBookLinks());
+  const [bookLayout, setBookLayout] = useState<BookLayoutConfig>(() => loadBookLayout());
   const [draw, setDraw] = useState<ActiveDraw>(
     () => loadSavedActiveDraw() ?? createActiveDraw(loadArtists(), loadSettings(), null)
   );
@@ -232,6 +244,15 @@ export default function App() {
           })
         );
       },
+      onBookLinks: (remoteLinks) => {
+        setBookLinks((localLinks) => ({
+          ...localLinks,
+          ...remoteLinks,
+        }));
+      },
+      onBookLayout: (remoteLayout) => {
+        setBookLayout(remoteLayout);
+      },
       onCustomWords: (remoteBank) => {
         setCustomWords((localBank) => {
           const merged: CustomWordBank = { ...remoteBank };
@@ -290,8 +311,8 @@ export default function App() {
           missionsReconciledUidRef.current = uid;
           localSeededUidRef.current = uid;
         }
-        const toPushToCloud: AcceptedMission[] = [];
 
+        // Pure state merge only — actual cloud push happens reliably in the dedicated useEffect below
         setAcceptedMissions((localMissions) => {
           const map = new Map<string, AcceptedMission>();
           remoteMissions.forEach((m) => {
@@ -308,46 +329,20 @@ export default function App() {
           localMissions.forEach((local) => {
             const safeId = sanitizeFirestoreId(local.id, 'mission');
             if (map.has(safeId) || map.has(local.id)) return;
-            // On first cloud connect for this session, push any pre-existing local mission
-            // (including missions saved earlier on PC before rules were fixed).
-            // Afterwards, keep & push any newly created mission not yet confirmed in Firestore.
+            // On first cloud connect for this session, keep & queue any pre-existing local mission
+            // so the sync effect pushes it to Firestore immediately.
             if (isFirstReconcile || !local.syncedToFirestore) {
-              const normalized: AcceptedMission = {
+              map.set(safeId, {
                 ...local,
                 id: safeId,
                 syncedToFirestore: false,
-              };
-              map.set(safeId, normalized);
-              if (!syncingMissionIdsRef.current.has(safeId)) {
-                toPushToCloud.push(normalized);
-              }
+              });
             }
           });
 
           return Array.from(map.values()).sort((a, b) =>
             b.acceptedAtIso.localeCompare(a.acceptedAtIso)
           );
-        });
-
-        toPushToCloud.forEach((missionToSync) => {
-          syncingMissionIdsRef.current.add(missionToSync.id);
-          void upsertMissionToFirestore(uid, missionToSync)
-            .then(() => {
-              syncingMissionIdsRef.current.delete(missionToSync.id);
-              setCloudSyncError(null);
-              setAcceptedMissions((prev) =>
-                prev.map((m) =>
-                  m.id === missionToSync.id ? { ...m, syncedToFirestore: true } : m
-                )
-              );
-            })
-            .catch((err) => {
-              syncingMissionIdsRef.current.delete(missionToSync.id);
-              console.error('[Firestore] Auto-sync mission failed:', err);
-              setCloudSyncError(
-                'Certaines fiches missions attendent la synchronisation cloud. Vérifie la connexion Google.'
-              );
-            });
         });
       },
       onError: (_section, err) => {
@@ -381,6 +376,65 @@ export default function App() {
       unsubCatalog();
     };
   }, [firebaseUid]);
+
+  // Whenever Google Drive is connected, silently ensure Firebase Auth is bridged so cloud sync stays active automatically
+  useEffect(() => {
+    if (!driveToken || firebaseUid) return;
+    let cancelled = false;
+    void trySilentFirebaseCloudBridge().then((uid) => {
+      if (!cancelled && uid) {
+        setFirebaseUid(uid);
+        setCloudSyncError(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [driveToken, firebaseUid]);
+
+  // Reliably push any local-only / pending acceptedMissions to Firestore as soon as firebaseUid is active
+  useEffect(() => {
+    if (!firebaseUid) return;
+    const uid = firebaseUid;
+    const pending = acceptedMissions.filter(
+      (m) => !m.syncedToFirestore && !syncingMissionIdsRef.current.has(m.id)
+    );
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    pending.forEach((mission) => {
+      const safeId = sanitizeFirestoreId(mission.id, 'mission');
+      syncingMissionIdsRef.current.add(mission.id);
+      syncingMissionIdsRef.current.add(safeId);
+      void upsertMissionToFirestore(uid, { ...mission, id: safeId })
+        .then(() => {
+          syncingMissionIdsRef.current.delete(mission.id);
+          syncingMissionIdsRef.current.delete(safeId);
+          if (cancelled) return;
+          setCloudSyncError(null);
+          setAcceptedMissions((prev) =>
+            prev.map((m) =>
+              m.id === mission.id || sanitizeFirestoreId(m.id, 'mission') === safeId
+                ? { ...m, id: safeId, syncedToFirestore: true }
+                : m
+            )
+          );
+        })
+        .catch((err) => {
+          syncingMissionIdsRef.current.delete(mission.id);
+          syncingMissionIdsRef.current.delete(safeId);
+          if (cancelled) return;
+          console.error('[Firestore] Auto-sync pending mission failed:', err);
+          setCloudSyncError(
+            'Certaines fiches missions attendent la synchronisation cloud. Clique sur « Synchroniser » ou reconnecte Google.'
+          );
+        });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUid, acceptedMissions]);
 
   useEffect(() => {
     saveSecurityConfig(security);
@@ -507,6 +561,7 @@ export default function App() {
             entryType: round.entryType ?? 'contest',
             gameType: round.gameType,
             roundId: round.id,
+            missionId: round.missionId,
             dateIso: round.dateIso,
             note: round.note,
           });
@@ -604,6 +659,100 @@ export default function App() {
     saveActiveDraw(draw);
   }, [draw]);
 
+  useEffect(() => {
+    saveBookLinks(bookLinks);
+  }, [bookLinks]);
+
+  useEffect(() => {
+    saveBookLayout(bookLayout);
+  }, [bookLayout]);
+
+  const handleUpdateBookLink = useCallback(
+    (drawingKey: string, patch: BookDrawingLink) => {
+      if (!drawingKey) return;
+      setBookLinks((prev) => {
+        const existing = prev[drawingKey] ?? {};
+        const merged: BookDrawingLink = {
+          ...existing,
+          ...patch,
+          updatedAtIso: new Date().toISOString(),
+        };
+        const next: BookLinksMap = { ...prev, [drawingKey]: merged };
+        if (firebaseUid) {
+          void saveBookLinksToFirestore(firebaseUid, next).catch((err) => {
+            console.warn('[Firestore] Save bookLinks failed:', err);
+          });
+        } else {
+          void trySilentFirebaseCloudBridge().then((uid) => {
+            if (uid) {
+              setFirebaseUid(uid);
+              void saveBookLinksToFirestore(uid, next).catch(() => {});
+            }
+          });
+        }
+        return next;
+      });
+    },
+    [firebaseUid]
+  );
+
+  const handleBatchUpdateBookLinks = useCallback(
+    (patches: Record<string, BookDrawingLink>) => {
+      const keys = Object.keys(patches);
+      if (keys.length === 0) return;
+      const nowIso = new Date().toISOString();
+      setBookLinks((prev) => {
+        const next: BookLinksMap = { ...prev };
+        for (const key of keys) {
+          next[key] = {
+            ...(next[key] ?? {}),
+            ...patches[key],
+            updatedAtIso: nowIso,
+          };
+        }
+        if (firebaseUid) {
+          void saveBookLinksToFirestore(firebaseUid, next).catch((err) => {
+            console.warn('[Firestore] Save batch bookLinks failed:', err);
+          });
+        } else {
+          void trySilentFirebaseCloudBridge().then((uid) => {
+            if (uid) {
+              setFirebaseUid(uid);
+              void saveBookLinksToFirestore(uid, next).catch(() => {});
+            }
+          });
+        }
+        return next;
+      });
+    },
+    [firebaseUid]
+  );
+
+  const handleUpdateBookLayout = useCallback(
+    (patch: Partial<BookLayoutConfig>) => {
+      setBookLayout((prev) => {
+        const next: BookLayoutConfig = {
+          ...prev,
+          ...patch,
+        };
+        if (firebaseUid) {
+          void saveBookLayoutToFirestore(firebaseUid, next).catch((err) => {
+            console.warn('[Firestore] Save bookLayout failed:', err);
+          });
+        } else {
+          void trySilentFirebaseCloudBridge().then((uid) => {
+            if (uid) {
+              setFirebaseUid(uid);
+              void saveBookLayoutToFirestore(uid, next).catch(() => {});
+            }
+          });
+        }
+        return next;
+      });
+    },
+    [firebaseUid]
+  );
+
   const handleAcceptMission = (payload: {
     artistId: string | 'all';
     artistName: string;
@@ -612,6 +761,7 @@ export default function App() {
     challenges: ChallengeCard[];
     drawSnapshot: ActiveDraw;
     referenceImages?: ReferenceImageItem[];
+    geminiTips?: MissionGeminiTips | null;
     openBrief?: boolean;
   }): AcceptedMission => {
     const nowIso = new Date().toISOString();
@@ -638,6 +788,9 @@ export default function App() {
         normalizeWordKey(m.prompt.title) === titleKey
     );
 
+    const carriedTips =
+      payload.geminiTips ?? payload.prompt.geminiTips ?? existingMission?.geminiTips ?? null;
+
     const savedMission: AcceptedMission = existingMission
       ? {
           ...existingMission,
@@ -652,6 +805,7 @@ export default function App() {
           prompt: payload.prompt,
           challenges: payload.challenges,
           expectedSummary,
+          geminiTips: carriedTips,
           referenceImages: refs.length > 0 ? refs : existingMission.referenceImages ?? [],
           drawSnapshot: payload.drawSnapshot,
           syncedToFirestore: false,
@@ -673,7 +827,7 @@ export default function App() {
           prompt: payload.prompt,
           challenges: payload.challenges,
           expectedSummary,
-          geminiTips: null,
+          geminiTips: carriedTips,
           referenceImages: refs,
           status: 'active',
           drawSnapshot: payload.drawSnapshot,
@@ -690,9 +844,10 @@ export default function App() {
       return [savedMission, ...prev];
     });
 
-    if (firebaseUid) {
+    const pushToCloudWithUid = (uid: string) => {
+      if (syncingMissionIdsRef.current.has(savedMission.id)) return;
       syncingMissionIdsRef.current.add(savedMission.id);
-      void upsertMissionToFirestore(firebaseUid, savedMission)
+      void upsertMissionToFirestore(uid, savedMission)
         .then(() => {
           syncingMissionIdsRef.current.delete(savedMission.id);
           setCloudSyncError(null);
@@ -707,10 +862,22 @@ export default function App() {
             'La fiche mission est enregistrée localement mais n’a pas encore pu être envoyée sur le cloud.'
           );
         });
+    };
+
+    if (firebaseUid) {
+      pushToCloudWithUid(firebaseUid);
     } else {
-      setCloudSyncError(
-        'Connecté en mode local uniquement : active la connexion Google pour synchroniser entre PC et téléphone.'
-      );
+      // Silently try bridging the active Google token to Firebase before falling back to local notice
+      void trySilentFirebaseCloudBridge().then((bridgedUid) => {
+        if (bridgedUid) {
+          setFirebaseUid(bridgedUid);
+          pushToCloudWithUid(bridgedUid);
+        } else {
+          setCloudSyncError(
+            'Connecté en mode local uniquement : active la connexion Google pour synchroniser entre PC et téléphone.'
+          );
+        }
+      });
     }
 
     if (payload.openBrief !== false) {
@@ -720,6 +887,48 @@ export default function App() {
     playDrawSound(settings.soundEnabled);
     return savedMission;
   };
+
+  const handleSyncPendingMissions = useCallback(async () => {
+    setCloudSyncError(null);
+    let uid = firebaseUid;
+    if (!uid) {
+      uid = await trySilentFirebaseCloudBridge();
+      if (!uid) {
+        const res = await ensureFirebaseCloudAuth(true);
+        if (res.ok && auth.currentUser?.uid) {
+          uid = auth.currentUser.uid;
+        }
+      }
+      if (uid) setFirebaseUid(uid);
+    }
+    if (!uid) {
+      setCloudSyncError(
+        'Reconnecte ton compte Google pour envoyer les fiches en attente sur le cloud.'
+      );
+      return;
+    }
+    const pending = acceptedMissions.filter((m) => !m.syncedToFirestore);
+    if (pending.length === 0) return;
+
+    for (const mission of pending) {
+      const safeId = sanitizeFirestoreId(mission.id, 'mission');
+      try {
+        await upsertMissionToFirestore(uid, { ...mission, id: safeId });
+        setAcceptedMissions((prev) =>
+          prev.map((m) =>
+            m.id === mission.id || sanitizeFirestoreId(m.id, 'mission') === safeId
+              ? { ...m, id: safeId, syncedToFirestore: true }
+              : m
+          )
+        );
+      } catch (err) {
+        console.error('[Firestore] Manual sync pending mission failed:', err);
+        setCloudSyncError(
+          'Impossible d’envoyer une fiche sur le cloud. Reconnecte Google puis réessaie.'
+        );
+      }
+    }
+  }, [firebaseUid, acceptedMissions]);
 
   const handleReconnectCloud = useCallback(async () => {
     if (isReconnectingCloud) return;
@@ -2281,6 +2490,12 @@ export default function App() {
             artists={artists}
             activeSession={activeSession}
             driveToken={driveToken}
+            firestoreConnected={Boolean(firebaseUid)}
+            bookLinks={bookLinks}
+            bookLayout={bookLayout}
+            onUpdateBookLink={handleUpdateBookLink}
+            onBatchUpdateBookLinks={handleBatchUpdateBookLinks}
+            onUpdateBookLayout={handleUpdateBookLayout}
             isLoggingIn={isLoggingIn}
             onGoogleLogin={handleGoogleLogin}
             onDriveAuthExpired={handleDriveAuthExpired}
@@ -2310,6 +2525,9 @@ export default function App() {
             cloudSyncError={cloudSyncError}
             onReconnectCloud={() => {
               void handleReconnectCloud();
+            }}
+            onSyncPendingMissions={() => {
+              void handleSyncPendingMissions();
             }}
             onOpenMissionBrief={(mission) => setActiveBriefMissionId(mission.id)}
             onResumeToContest={(mission) => {

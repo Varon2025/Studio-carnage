@@ -24,6 +24,8 @@ export interface DriveDrawingFile {
     gameMode?: string;
     gameModeLabel?: string;
     roundId?: string;
+    missionId?: string;
+    linkedRefIds?: string;
     dateIso?: string;
     note?: string;
   };
@@ -245,6 +247,7 @@ export async function uploadDrawingToDrive(
     entryType: 'contest' | 'free_drawing';
     gameType?: GameModeType;
     roundId?: string;
+    missionId?: string;
     dateIso?: string;
     note?: string;
     folderId?: string;
@@ -272,20 +275,25 @@ export async function uploadDrawingToDrive(
     params.note ? `Note : ${params.note}` : '',
   ].filter(Boolean);
 
+  const appProperties: Record<string, string> = {
+    artistName: childFolder.name.slice(0, 80),
+    title: (params.title || rawBaseName).slice(0, 90),
+    entryType: params.entryType,
+    gameMode: originKey,
+    gameModeLabel: originLabel,
+    roundId: (params.roundId || '').slice(0, 60),
+    dateIso: dateIso.slice(0, 30),
+    note: (params.note || '').slice(0, 90),
+  };
+  if (params.missionId) {
+    appProperties.missionId = params.missionId.slice(0, 64);
+  }
+
   const metadata = {
     name: fileName,
     parents: [childFolder.id],
     description: descriptionParts.join(' · '),
-    appProperties: {
-      artistName: childFolder.name.slice(0, 80),
-      title: (params.title || rawBaseName).slice(0, 90),
-      entryType: params.entryType,
-      gameMode: originKey,
-      gameModeLabel: originLabel,
-      roundId: (params.roundId || '').slice(0, 60),
-      dateIso: dateIso.slice(0, 30),
-      note: (params.note || '').slice(0, 90),
-    },
+    appProperties,
   };
 
   const imageBlob = dataUrlToBlob(params.dataUrl);
@@ -359,10 +367,13 @@ export async function listDriveDrawings(
     }));
   };
 
-  // 2. Fetch root "dessins/" images (backward compatibility) + all child subfolder images in parallel
+  // Exclude root-level "réf" / "ref" folders from finished drawings so they are loaded as references instead
+  const artistFolders = childFolders.filter((f) => !isReferenceFolderName(f.name));
+
+  // 2. Fetch root "dessins/" images (backward compatibility) + all artist subfolder images in parallel
   const allBatches = await Promise.all([
     listImagesInFolder(rootFolder.id, undefined),
-    ...childFolders.map((folder) => listImagesInFolder(folder.id, folder.name)),
+    ...artistFolders.map((folder) => listImagesInFolder(folder.id, folder.name)),
   ]);
 
   const merged = allBatches.flat().sort((a, b) => {
@@ -405,6 +416,51 @@ export async function deleteDriveDrawing(accessToken: string, fileId: string): P
     {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  await handleDriveResponse(res);
+}
+
+/**
+ * Updates appProperties on an existing Google Drive drawing (artist assignment, missionId, linkedRefIds)
+ * so manual associations made in Mon Book also persist on Google Drive.
+ */
+export async function updateDriveDrawingMetadata(
+  accessToken: string,
+  fileId: string,
+  patch: {
+    artistName?: string;
+    missionId?: string;
+    linkedRefIds?: string[];
+  }
+): Promise<void> {
+  const appProperties: Record<string, string> = {};
+  if (patch.artistName !== undefined) {
+    appProperties.artistName = patch.artistName.trim().slice(0, 80);
+  }
+  if (patch.missionId !== undefined) {
+    appProperties.missionId = patch.missionId.trim().slice(0, 64);
+  }
+  if (patch.linkedRefIds !== undefined) {
+    // Drive appProperties value limit is ~124 bytes per key+value; store compact comma-separated list (up to 2 IDs reliably in Drive, full list lives in Firestore bookLinks)
+    const compact = patch.linkedRefIds
+      .map((id) => id.trim())
+      .filter(Boolean)
+      .join(',')
+      .slice(0, 100);
+    appProperties.linkedRefIds = compact;
+  }
+  if (Object.keys(appProperties).length === 0) return;
+
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,appProperties`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ appProperties }),
     }
   );
   await handleDriveResponse(res);
@@ -475,6 +531,7 @@ export async function uploadMissionReferencesToDrive(
   params: {
     artistName: string;
     missionTitle: string;
+    missionId?: string;
     dateIso?: string;
     expectedSummary?: string;
     references: ReferenceImageItem[];
@@ -552,6 +609,7 @@ export async function uploadMissionReferencesToDrive(
           artistName: childFolder.name.slice(0, 80),
           title: params.missionTitle.slice(0, 90),
           entryType: 'mission_reference',
+          ...(params.missionId ? { missionId: params.missionId.slice(0, 64) } : {}),
           dateIso: dateIso.slice(0, 30),
         },
       });
@@ -614,6 +672,7 @@ export async function uploadMissionReferencesToDrive(
       artistName: childFolder.name.slice(0, 80),
       title: params.missionTitle.slice(0, 90),
       entryType: 'mission_reference_index',
+      ...(params.missionId ? { missionId: params.missionId.slice(0, 64) } : {}),
       dateIso: dateIso.slice(0, 30),
     },
   });
@@ -636,6 +695,7 @@ export async function uploadSingleReferenceImageToDrive(
   params: {
     artistName: string;
     missionTitle?: string;
+    missionId?: string;
     label: string;
     dataUrl: string;
     sourceUrl?: string;
@@ -688,6 +748,7 @@ export async function uploadSingleReferenceImageToDrive(
       artistName: childFolder.name.slice(0, 80),
       title: (params.missionTitle || params.label).slice(0, 90),
       entryType: 'mission_reference',
+      ...(params.missionId ? { missionId: params.missionId.slice(0, 64) } : {}),
       dateIso: dateIso.slice(0, 30),
     },
   });
@@ -701,9 +762,18 @@ export async function uploadSingleReferenceImageToDrive(
   };
 }
 
+function isReferenceFolderName(name: string): boolean {
+  const clean = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  return /^(ref|refs|reference|references|modeles?)$/.test(clean);
+}
+
 /**
- * Lists image files stored inside each artist's "dessins/<Prénom>/réf/" folder
- * so Mon Book can automatically arrange reference photos around matching drawings.
+ * Lists image files stored inside each artist's "dessins/<Prénom>/réf/" (or ref / Réf / réfs) folder
+ * as well as any root "dessins/réf/" folder so Mon Book can arrange reference photos around matching drawings.
  */
 export async function listDriveReferenceFiles(
   accessToken: string,
@@ -711,35 +781,52 @@ export async function listDriveReferenceFiles(
 ): Promise<DriveDrawingFile[]> {
   if (!childFolders || childFolders.length === 0) return [];
 
+  const listImagesFromRefFolder = async (
+    refFolderId: string,
+    ownerArtistName?: string
+  ): Promise<DriveDrawingFile[]> => {
+    const imgsQuery = encodeURIComponent(
+      `'${refFolderId}' in parents and mimeType contains 'image/' and trashed=false`
+    );
+    const imgsRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${imgsQuery}&orderBy=createdTime%20desc&pageSize=60&fields=files(id,name,mimeType,createdTime,webViewLink,thumbnailLink,description,appProperties)`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    const imgsData = (await handleDriveResponse(imgsRes)) as {
+      files?: DriveDrawingFile[];
+    };
+    return (imgsData.files ?? []).map((file) => ({
+      ...file,
+      childFolderName: ownerArtistName || file.appProperties?.artistName || undefined,
+    }));
+  };
+
   const fetchRefsForChild = async (child: DriveChildFolder): Promise<DriveDrawingFile[]> => {
     try {
-      const refFolderQuery = encodeURIComponent(
-        `'${child.id}' in parents and name='réf' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+      // If this child folder itself is a root-level "dessins/réf" folder, read its images directly
+      if (isReferenceFolderName(child.name)) {
+        return await listImagesFromRefFolder(child.id, undefined);
+      }
+
+      const subFoldersQuery = encodeURIComponent(
+        `'${child.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`
       );
-      const refFolderRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${refFolderQuery}&pageSize=5&fields=files(id,name)`,
+      const subFoldersRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${subFoldersQuery}&pageSize=20&fields=files(id,name)`,
         { headers: { Authorization: `Bearer ${accessToken}` } }
       );
-      const refFolderData = (await handleDriveResponse(refFolderRes)) as {
+      const subFoldersData = (await handleDriveResponse(subFoldersRes)) as {
         files?: { id: string; name: string }[];
       };
-      const refFolder = refFolderData.files?.[0];
-      if (!refFolder) return [];
+      const matchingRefFolders = (subFoldersData.files ?? []).filter((f) =>
+        isReferenceFolderName(f.name)
+      );
+      if (matchingRefFolders.length === 0) return [];
 
-      const imgsQuery = encodeURIComponent(
-        `'${refFolder.id}' in parents and mimeType contains 'image/' and trashed=false`
+      const nested = await Promise.all(
+        matchingRefFolders.map((rf) => listImagesFromRefFolder(rf.id, child.name))
       );
-      const imgsRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${imgsQuery}&orderBy=createdTime%20desc&pageSize=60&fields=files(id,name,mimeType,createdTime,webViewLink,thumbnailLink,description,appProperties)`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      );
-      const imgsData = (await handleDriveResponse(imgsRes)) as {
-        files?: DriveDrawingFile[];
-      };
-      return (imgsData.files ?? []).map((file) => ({
-        ...file,
-        childFolderName: child.name,
-      }));
+      return nested.flat();
     } catch (err) {
       if (err instanceof DriveAuthError) {
         throw err;

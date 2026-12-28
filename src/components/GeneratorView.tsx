@@ -41,6 +41,7 @@ import {
   DrawingPrompt,
   GameModeType,
   GeneratorSettings,
+  MissionGeminiTips,
   ReferenceImageItem,
   SuggestedWordItem,
   WordBankCategory,
@@ -115,6 +116,7 @@ interface GeneratorViewProps {
     challenges: ChallengeCard[];
     drawSnapshot: ActiveDraw;
     referenceImages?: ReferenceImageItem[];
+    geminiTips?: MissionGeminiTips | null;
     openBrief?: boolean;
   }) => AcceptedMission | void;
   onOpenMissionBrief: (mission: AcceptedMission) => void;
@@ -307,6 +309,9 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
   >(null);
   const [challengeBankOpen, setChallengeBankOpen] = useState(false);
   const [challengeBankTab, setChallengeBankTab] = useState<'browse' | 'gemini'>('browse');
+  const [loadedTipsByPromptId, setLoadedTipsByPromptId] = useState<
+    Record<string, MissionGeminiTips>
+  >({});
 
   const liveTotalWordCount = getMergedTotalWordCount(customWords);
   const liveTotalChallengeCount = getAllChallenges(customChallenges).length;
@@ -510,16 +515,27 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
 
       const enriched: DrawingPrompt[] = payload.scenarios.map((scenario) => ({
         ...scenario,
+        isAiGenerated: true,
+        isMashup: true,
         twoWords: plainWords.length > 0 ? plainWords : undefined,
         wordEntries: entries.length > 0 ? entries : undefined,
       }));
+      const tipsBatch: Record<string, MissionGeminiTips> = {};
+      enriched.forEach((sc) => {
+        if (sc.geminiTips) {
+          tipsBatch[sc.id] = sc.geminiTips;
+        }
+      });
+      if (Object.keys(tipsBatch).length > 0) {
+        setLoadedTipsByPromptId((prev) => ({ ...prev, ...tipsBatch }));
+      }
       onApplyWordMashupChoices(enriched);
       setMashupStatusNote(
         options?.existingTitle
-          ? '3 versions améliorées par Gemini — choisissez votre préférée ci-dessus !'
-          : '3 scénarios imaginés par Gemini autour de vos mots — choisissez votre histoire ci-dessous !'
+          ? '3 versions améliorées par Gemini avec conseils de dessin inclus — choisissez votre préférée !'
+          : '3 scénarios imaginés par Gemini avec conseils de dessin inclus — choisissez votre histoire ci-dessous !'
       );
-    } catch {
+    } catch (err) {
       const seedWords =
         plainWords.length > 0
           ? plainWords
@@ -532,7 +548,13 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
         wordEntries: entries.length > 0 ? entries : undefined,
       }));
       onApplyWordMashupChoices(fallbackChoices);
-      setMashupStatusNote('3 scénarios créés en mode rapide (Gemini momentanément indisponible).');
+      const reason =
+        err instanceof Error && err.message && err.message !== 'offline' && err.message !== 'fallback'
+          ? ` (${err.message})`
+          : '';
+      setMashupStatusNote(
+        `3 scénarios créés en mode rapide — Gemini indisponible sur cet appel${reason}. Tu peux quand même cliquer sur « Plus de conseils Gemini » ci-dessous.`
+      );
     } finally {
       setIsGeneratingMashup(false);
     }
@@ -1910,7 +1932,29 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                   <GeminiDrawingCoach
                     words={duoWords.slice(0, expressWordCount).filter(Boolean)}
                     wordEntries={buildDuoWordEntries()}
+                    subjectTitle={
+                      draw.sharedPrompt?.isMashup ? draw.sharedPrompt.title : undefined
+                    }
                     ages={effectiveArtists.map((a) => a.age)}
+                    artistName={isSoloMode && soloArtist ? soloArtist.name : undefined}
+                    themeLabel={MODE_LABELS[settings.mode].label}
+                    graphicStyleTitle={draw.graphicStyle?.title}
+                    initialTips={
+                      draw.sharedPrompt?.isMashup
+                        ? loadedTipsByPromptId[draw.sharedPrompt.id] ??
+                          draw.sharedPrompt.geminiTips ??
+                          null
+                        : null
+                    }
+                    onTipsLoaded={
+                      draw.sharedPrompt
+                        ? (tips) =>
+                            setLoadedTipsByPromptId((prev) => ({
+                              ...prev,
+                              [draw.sharedPrompt!.id]: tips,
+                            }))
+                        : undefined
+                    }
                     buttonLabel="Besoin d’un coup de pouce ? (Conseils Gemini)"
                   />
 
@@ -2479,6 +2523,12 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                             <p className="text-xs text-zinc-600 leading-relaxed line-clamp-2">
                               {choice.spark}
                             </p>
+                            {(choice.geminiTips || loadedTipsByPromptId[choice.id]) && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700">
+                                <Sparkles className="w-3 h-3" />
+                                Conseils Gemini inclus
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -2713,21 +2763,37 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                       </div>
                     )}
 
-                    {(ideaTab !== 'duo' || draw.sharedPrompt.isAiGenerated) && (
-                      <div className="pt-1">
-                        <GeminiDrawingCoach
-                          words={draw.sharedPrompt.twoWords}
-                          wordEntries={draw.sharedPrompt.wordEntries}
-                          subjectTitle={draw.sharedPrompt.title}
-                          ages={effectiveArtists.map((a) => a.age)}
-                          artistName={isSoloMode && soloArtist ? soloArtist.name : undefined}
-                          themeLabel={MODE_LABELS[settings.mode].label}
-                          graphicStyleTitle={draw.graphicStyle?.title}
-                          buttonLabel="Besoin d’un coup de pouce pour dessiner ? (Gemini)"
-                          compact
-                        />
-                      </div>
-                    )}
+                    <div className="pt-1">
+                      <GeminiDrawingCoach
+                        key={`coach-${draw.sharedPrompt.id}`}
+                        words={draw.sharedPrompt.twoWords}
+                        wordEntries={draw.sharedPrompt.wordEntries}
+                        subjectTitle={draw.sharedPrompt.title}
+                        ages={effectiveArtists.map((a) => a.age)}
+                        artistName={isSoloMode && soloArtist ? soloArtist.name : undefined}
+                        themeLabel={MODE_LABELS[settings.mode].label}
+                        graphicStyleTitle={draw.graphicStyle?.title}
+                        challengeTitles={getSelectedChallengesForAssignment(
+                          draw,
+                          isSoloMode && soloArtist
+                            ? draw.assignments.find((a) => a.artistId === soloArtist.id)
+                            : draw.assignments[0]
+                        ).map((c) => c.title)}
+                        initialTips={
+                          loadedTipsByPromptId[draw.sharedPrompt.id] ??
+                          draw.sharedPrompt.geminiTips ??
+                          null
+                        }
+                        onTipsLoaded={(tips) =>
+                          setLoadedTipsByPromptId((prev) => ({
+                            ...prev,
+                            [draw.sharedPrompt!.id]: tips,
+                          }))
+                        }
+                        buttonLabel="Plus de conseils Gemini (étapes, poses & détails)"
+                        compact
+                      />
+                    </div>
 
                     {showSquiggle && (
                       <div className="pt-2">
@@ -2749,6 +2815,10 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                         : [draw.sharedPrompt.title]
                     }
                     subjectTitle={draw.sharedPrompt.title}
+                    driveToken={driveToken}
+                    refOwnerArtistName={
+                      isSoloMode && soloArtist ? soloArtist.name : refOwnerArtistName
+                    }
                     compact
                   />
                 </div>
@@ -2796,6 +2866,10 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                           challenges: targetChallenges,
                           drawSnapshot: draw,
                           referenceImages: draftReferenceImages,
+                          geminiTips:
+                            loadedTipsByPromptId[targetPrompt.id] ??
+                            targetPrompt.geminiTips ??
+                            null,
                           openBrief: true,
                         })
                       }
@@ -3013,6 +3087,8 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                   challenges,
                   drawSnapshot: draw,
                   referenceImages: draftReferenceImages,
+                  geminiTips:
+                    loadedTipsByPromptId[prompt.id] ?? prompt.geminiTips ?? null,
                   openBrief: true,
                 })
               }
@@ -3087,6 +3163,10 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                         challenges: missionChallenges,
                         drawSnapshot: draw,
                         referenceImages: draftReferenceImages,
+                        geminiTips:
+                          loadedTipsByPromptId[missionPrompt.id] ??
+                          missionPrompt.geminiTips ??
+                          null,
                         openBrief: true,
                       })
                     }
@@ -3131,6 +3211,10 @@ export const GeneratorView: React.FC<GeneratorViewProps> = ({
                       challenges: missionChallenges,
                       drawSnapshot: draw,
                       referenceImages: draftReferenceImages,
+                      geminiTips:
+                        loadedTipsByPromptId[missionPrompt.id] ??
+                        missionPrompt.geminiTips ??
+                        null,
                       openBrief: false,
                     });
                   }

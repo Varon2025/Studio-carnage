@@ -33,6 +33,13 @@ export interface SuggestedWordPayload {
   category: ServerWordCategory;
 }
 
+export interface GeneratedGeminiTipsPayload {
+  sceneIdea: string;
+  steps: [string, string, string];
+  funnyDetails: string[];
+  carnageBoost: string;
+}
+
 export interface GeneratedPromptPayload {
   id: string;
   title: string;
@@ -46,6 +53,7 @@ export interface GeneratedPromptPayload {
   isAiGenerated: boolean;
   comicPanels?: [string, string, string];
   suggestedWords?: SuggestedWordPayload[];
+  geminiTips?: GeneratedGeminiTipsPayload;
 }
 
 export interface AiIdeaRequestInput {
@@ -870,6 +878,11 @@ export async function generateMashupScenariosWithGemini(
     `- spark : la mini-histoire et la mise en scène concrète à dessiner (2 phrases courtes et très visuelles reliant TOUS les éléments de façon logique).`,
     `- carnageTip : 1 astuce dessin amusante « zéro gomme » pour donner vie à la scène.`,
     `- mode : delire, detournement ou bd.`,
+    `- tips : des conseils de dessin concrets et motivants pour réussir ce scénario :`,
+    `  * sceneIdea : idée de cadrage / mise en scène en 1 phrase simple.`,
+    `  * steps : exactement 3 étapes progressives courtes (1: formes de base, 2: poses & expressions, 3: décor, bulles & détails).`,
+    `  * funnyDetails : 2 ou 3 petits détails rigolos faciles à ajouter.`,
+    `  * carnageBoost : 1 touche finale fun façon Atelier Carnage.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -878,7 +891,7 @@ export async function generateMashupScenariosWithGemini(
     model: 'gemini-helium',
     input: userPrompt,
     system_instruction:
-      'Tu es scénariste de bande dessinée familiale pour Atelier Carnage. À partir de quelques mots imposés, tu inventes des histoires courtes, cohérentes, crédibles, drôles et faciles à mettre en scène en un seul dessin. Tu respectes toujours le sens exact de la catégorie de chaque mot. Réponds uniquement en français.',
+      'Tu es scénariste de bande dessinée familiale et coach de dessin pour Atelier Carnage. À partir de quelques mots imposés, tu inventes des histoires courtes, cohérentes, crédibles, drôles et faciles à mettre en scène en un seul dessin, accompagnées de conseils simples étape par étape. Tu respectes toujours le sens exact de la catégorie de chaque mot. Réponds uniquement en français.',
     generation_config: {
       thinking_level: 'minimal',
     },
@@ -901,8 +914,24 @@ export async function generateMashupScenariosWithGemini(
                   type: 'string',
                   enum: ['delire', 'detournement', 'bd'],
                 },
+                tips: {
+                  type: 'object',
+                  properties: {
+                    sceneIdea: { type: 'string' },
+                    steps: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                    funnyDetails: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                    carnageBoost: { type: 'string' },
+                  },
+                  required: ['sceneIdea', 'steps', 'funnyDetails', 'carnageBoost'],
+                },
               },
-              required: ['title', 'spark', 'carnageTip', 'mode'],
+              required: ['title', 'spark', 'carnageTip', 'mode', 'tips'],
             },
           },
         },
@@ -924,6 +953,12 @@ export async function generateMashupScenariosWithGemini(
       spark?: string;
       carnageTip?: string;
       mode?: string;
+      tips?: {
+        sceneIdea?: string;
+        steps?: string[];
+        funnyDetails?: string[];
+        carnageBoost?: string;
+      };
     }[];
   };
   try {
@@ -958,20 +993,47 @@ export async function generateMashupScenariosWithGemini(
       plainWords.length > 0
         ? `Mets en scène ${plainWords.join(', ')} dans une histoire pleine d’action !`
         : existingSpark || `Imagine une scène super vivante autour de « ${fallbackTitle} » !`;
+    const resolvedTitle = String(item.title || fallbackTitle).trim();
+    const resolvedSpark = String(item.spark || fallbackSpark).trim();
+    const resolvedCarnageTip = String(
+      item.carnageTip || 'Exagère les expressions et ajoute une bulle rigolote pour raconter la scène.'
+    ).trim();
+
+    const rawSteps = Array.isArray(item.tips?.steps)
+      ? item.tips.steps.map((s) => String(s ?? '').trim()).filter(Boolean)
+      : [];
+    const steps: [string, string, string] = [
+      rawSteps[0] || `Trace les grandes formes simples du personnage et des éléments clés de « ${resolvedTitle} ».`,
+      rawSteps[1] || 'Ajoute des poses bien dynamiques, de grands yeux expressifs et des lignes d’action.',
+      rawSteps[2] || 'Complète le décor autour, ajoute une petite bulle ou une onomatopée puis repasse tes traits.',
+    ];
+    const rawFunny = Array.isArray(item.tips?.funnyDetails)
+      ? item.tips.funnyDetails.map((s) => String(s ?? '').trim()).filter(Boolean).slice(0, 3)
+      : [];
+    const funnyDetails =
+      rawFunny.length > 0
+        ? rawFunny
+        : ['Une mini-bulle de pensée décalée', 'Un petit témoin caché dans le décor'];
+
+    const geminiTips: GeneratedGeminiTipsPayload = {
+      sceneIdea: String(item.tips?.sceneIdea || resolvedSpark).trim(),
+      steps,
+      funnyDetails,
+      carnageBoost: String(item.tips?.carnageBoost || resolvedCarnageTip).trim(),
+    };
 
     return {
       id: `gemini-mashup-${stamp}-${idx}`,
-      title: String(item.title || fallbackTitle).trim(),
-      spark: String(item.spark || fallbackSpark).trim(),
-      carnageTip: String(
-        item.carnageTip || 'Exagère les expressions et ajoute une bulle rigolote pour raconter la scène.'
-      ).trim(),
+      title: resolvedTitle,
+      spark: resolvedSpark,
+      carnageTip: resolvedCarnageTip,
       mode: resolvedMode,
       minAge: youngest,
       maxAge: oldest,
       tiers,
       isMashup: true,
       isAiGenerated: true,
+      geminiTips,
     };
   });
 }

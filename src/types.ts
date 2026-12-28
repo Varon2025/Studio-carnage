@@ -107,6 +107,7 @@ export interface DrawingPrompt {
   wordEntries?: WordEntryWithCategory[];
   comicPanels?: [string, string, string];
   suggestedWords?: SuggestedWordItem[];
+  geminiTips?: MissionGeminiTips | null;
 }
 
 export interface ChallengeCard {
@@ -279,5 +280,49 @@ export interface MissionUploadPrefill {
   referenceImages?: ReferenceImageItem[];
   expectedSummary?: string;
 }
+
+export type BookTapeStyle =
+  | 'none'
+  | 'top'
+  | 'corners'
+  | 'cross'
+  | 'washi_kraft'
+  | 'washi_blue'
+  | 'washi_rose'
+  | 'washi_sage'
+  | 'washi_mustard';
+
+export type BookFrameStyle =
+  | 'photo_corners'
+  | 'polaroid'
+  | 'torn_paper'
+  | 'minimal';
+
+export type BookSortMode = 'newest' | 'oldest' | 'custom';
+
+export type BookPresentationStyle = 'classic' | 'collage';
+
+export interface BookDrawingLink {
+  artistName?: string;
+  refDriveFileIds?: string[];
+  missionId?: string;
+  tiltDeg?: number;
+  tapeStyle?: BookTapeStyle;
+  frameStyle?: BookFrameStyle;
+  collageScale?: 'md' | 'lg';
+  pinnedSticker?: string;
+  forceOwnSpread?: boolean;
+  updatedAtIso?: string;
+}
+
+export type BookLinksMap = Record<string, BookDrawingLink>;
+
+export interface BookLayoutConfig {
+  sortMode: BookSortMode;
+  bookStyle: BookPresentationStyle;
+  customOrder: string[];
+  pageBreakBeforeKeys: string[];
+}
+
 
 

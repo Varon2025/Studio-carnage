@@ -256,11 +256,22 @@ export const AcceptedMissionsBoard: React.FC<AcceptedMissionsBoardProps> = ({
                           <span className="font-normal text-zinc-500">
                             · {groupModeLabel} · {gameMeta.title}
                           </span>
-                          {mission.syncedToFirestore && (
-                            <Cloud
-                              className="w-3.5 h-3.5 text-emerald-600 shrink-0"
-                              aria-label="Synchronisée dans la base Firestore"
-                            />
+                          {mission.syncedToFirestore ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold shrink-0"
+                              title="Synchronisée en ligne sur Firebase"
+                            >
+                              <Cloud className="w-3 h-3" />
+                              <span>Cloud</span>
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0"
+                              title="Enregistrée localement, en attente de synchronisation cloud"
+                            >
+                              <Cloud className="w-3 h-3" />
+                              <span>Local</span>
+                            </span>
                           )}
                         </p>
                         <p className="text-[11px] text-zinc-500 flex items-center gap-1">

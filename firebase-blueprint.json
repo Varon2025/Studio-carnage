@@ -275,6 +275,84 @@
       },
       "required": ["ownerUid", "artists", "createdAt", "updatedAt"]
     },
+    "FamilyBookLinks": {
+      "title": "FamilyBookLinks",
+      "description": "Cloud-synced mapping linking sketchbook drawings (by Drive file ID or local photo ID) to their artist, missionId, Drive /réf IDs, and per-drawing scrapbook/collage styling (tilt, masking tape, frame, sticker, own spread).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Owner Firebase Auth UID."
+        },
+        "links": {
+          "type": "object",
+          "description": "Bounded map (max 250 entries) keyed by drawing key, each holding optional artistName, missionId, refDriveFileIds (max 12), tiltDeg (-12..12), tapeStyle, frameStyle, collageScale, pinnedSticker, forceOwnSpread, and updatedAtIso."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["ownerUid", "links", "createdAt", "updatedAt"]
+    },
+    "FamilyBookLayout": {
+      "title": "FamilyBookLayout",
+      "description": "Cloud-synced Mon Book presentation config: sort mode (newest, oldest, custom), classic vs collage scrapbook style, custom drawing/page order, and explicit page breaks.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Owner Firebase Auth UID."
+        },
+        "sortMode": {
+          "type": "string",
+          "enum": ["newest", "oldest", "custom"],
+          "description": "Active sorting mode for Mon Book."
+        },
+        "bookStyle": {
+          "type": "string",
+          "enum": ["classic", "collage"],
+          "description": "Visual presentation style (classic archival vs collage scrapbook with tape and tilts)."
+        },
+        "customOrder": {
+          "type": "array",
+          "description": "Ordered bounded list (max 250) of drawing keys defining custom page order."
+        },
+        "pageBreakBeforeKeys": {
+          "type": "array",
+          "description": "Bounded list (max 120) of drawing keys that start a fresh double-page spread."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "sortMode",
+        "bookStyle",
+        "customOrder",
+        "pageBreakBeforeKeys",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "FamilyCustomWord": {
       "title": "FamilyCustomWord",
       "description": "Custom word added to a category in the family word bank.",
@@ -570,7 +648,7 @@
         },
         "referenceImages": {
           "type": "array",
-          "description": "Up to 10 reference image items (direct URL, Pinterest link, or lightweight compressed image thumbnail)."
+          "description": "Up to 10 reference image items (direct URL, Pinterest link, or lightweight compressed image thumbnail up to 140 KB)."
         },
         "status": {
           "type": "string",
@@ -728,11 +806,23 @@
       },
       "description": "Per-round submitted drawings for a specific Trait Rapide room."
     },
-    "/users/{userId}/studio/{docId}": {
+    "/users/{userId}/studio/profile": {
       "schema": {
         "$ref": "#/entities/FamilyStudioProfile"
       },
       "description": "Owner family studio profile (artists roster and scores)."
+    },
+    "/users/{userId}/studio/bookLinks": {
+      "schema": {
+        "$ref": "#/entities/FamilyBookLinks"
+      },
+      "description": "Cloud-synced drawing-to-artist, drawing-to-references, and per-drawing collage styling for Mon Book."
+    },
+    "/users/{userId}/studio/bookLayout": {
+      "schema": {
+        "$ref": "#/entities/FamilyBookLayout"
+      },
+      "description": "Cloud-synced sort mode, classic vs collage style, custom page order, and page breaks for Mon Book."
     },
     "/users/{userId}/catalog/words": {
       "schema": {
