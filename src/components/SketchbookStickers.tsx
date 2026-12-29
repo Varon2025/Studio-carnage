@@ -5,6 +5,7 @@ import {
   BookImageFilter,
   BookInkColor,
   BookPaperTheme,
+  BookSpreadEffect,
   BookSpreadLayout,
   BookStickerId,
   BookTextBoxStyle,
@@ -17,20 +18,32 @@ export interface BookStickerMeta {
 }
 
 export const BOOK_STICKERS: BookStickerMeta[] = [
+  { id: 'pow_burst', label: 'POW!', category: 'bd' },
+  { id: 'boom_burst', label: 'BOOM!', category: 'bd' },
+  { id: 'sfx_bam', label: 'BAM!', category: 'bd' },
+  { id: 'sfx_whoosh', label: 'WHOOSH!', category: 'bd' },
+  { id: 'sfx_zap', label: 'ZAP!', category: 'bd' },
+  { id: 'sfx_crack', label: 'KRAK!', category: 'bd' },
+  { id: 'woah_bubble', label: 'WOAH!', category: 'bd' },
+  { id: 'speech_exclamation', label: 'Choc ?!', category: 'bd' },
+  { id: 'manga_sweat', label: 'Goutte Manga', category: 'bd' },
+  { id: 'manga_anger', label: 'Colère Manga', category: 'bd' },
+  { id: 'manga_spark', label: 'Éclat Impact', category: 'bd' },
+  { id: 'manga_shock', label: 'Ondes Choc', category: 'bd' },
+  { id: 'star_manga', label: 'Étoile Shōjo', category: 'bd' },
+  { id: 'lightning', label: 'Éclair', category: 'bd' },
+  { id: 'flame', label: 'Flamme', category: 'bd' },
   { id: 'star_burst', label: 'Étoile', category: 'atelier' },
   { id: 'crown', label: 'Couronne', category: 'atelier' },
   { id: 'heart_doodle', label: 'Cœur croquis', category: 'atelier' },
-  { id: 'lightning', label: 'Éclair', category: 'bd' },
-  { id: 'pow_burst', label: 'POW!', category: 'bd' },
-  { id: 'boom_burst', label: 'BOOM!', category: 'bd' },
-  { id: 'woah_bubble', label: 'WOAH!', category: 'bd' },
-  { id: 'top_badge', label: 'TOP!', category: 'tampon' },
   { id: 'pencil_tip', label: 'Crayon', category: 'atelier' },
   { id: 'paintbrush', label: 'Pinceau', category: 'atelier' },
   { id: 'trophy', label: 'Trophée', category: 'atelier' },
-  { id: 'flame', label: 'Flamme', category: 'bd' },
   { id: 'paw_print', label: 'Patte', category: 'atelier' },
   { id: 'sparkle_trio', label: 'Éclats', category: 'atelier' },
+  { id: 'ribbon_banner', label: 'Ruban', category: 'atelier' },
+  { id: 'tape_corner_deco', label: 'Croix Washi', category: 'atelier' },
+  { id: 'top_badge', label: 'TOP!', category: 'tampon' },
   { id: 'stamp_carnage', label: 'Tampon Carnage', category: 'tampon' },
   { id: 'stamp_no_eraser', label: 'Tampon 0 Gomme', category: 'tampon' },
 ];
@@ -38,7 +51,7 @@ export const BOOK_STICKERS: BookStickerMeta[] = [
 export const FONT_OPTIONS: { id: BookFontStyle; label: string; sample: string; className: string }[] = [
   { id: 'display', label: 'Atelier', sample: 'Super Héros', className: 'book-font-display' },
   { id: 'handwritten', label: 'Carnet', sample: 'Croquis du soir', className: 'book-font-handwritten' },
-  { id: 'comic', label: 'BD / Comics', sample: 'CAPITAINE ZAP!', className: 'book-font-comic' },
+  { id: 'comic', label: 'BD / Manga', sample: 'CAPITAINE ZAP!', className: 'book-font-comic' },
   { id: 'marker', label: 'Feutre', sample: 'MEGA DESSIN', className: 'book-font-marker' },
   { id: 'serif', label: 'Galerie', sample: 'Portrait royal', className: 'book-font-serif' },
   { id: 'mono', label: 'Machine', sample: 'ARCHIVES #04', className: 'book-font-mono' },
@@ -65,7 +78,9 @@ export const PAPER_THEME_OPTIONS: {
   hint: string;
   swatchClass: string;
 }[] = [
-  { id: 'cream', label: 'Crème', hint: 'Papier ivoire doux', swatchClass: 'bg-[#fdfaf2]' },
+  { id: 'cream', label: 'Crème A4', hint: 'Papier ivoire doux', swatchClass: 'bg-[#fdfaf2]' },
+  { id: 'manga_sheet', label: 'Planche Manga', hint: 'Repères cyan B4/A4', swatchClass: 'book-paper-manga-sheet' },
+  { id: 'comic_grid', label: 'Feuille BD', hint: 'Trame légère & cases', swatchClass: 'book-paper-comic-grid' },
   { id: 'dot_grid', label: 'Points', hint: 'Carnet bullet', swatchClass: 'book-paper-dot' },
   { id: 'graph', label: 'Carreaux', hint: 'Cahier scolaire', swatchClass: 'book-paper-graph' },
   { id: 'kraft', label: 'Kraft', hint: 'Carton chaud', swatchClass: 'book-paper-kraft' },
@@ -73,22 +88,38 @@ export const PAPER_THEME_OPTIONS: {
 ];
 
 export const SPREAD_LAYOUT_OPTIONS: { id: BookSpreadLayout; label: string; hint: string }[] = [
-  { id: 'auto', label: 'Auto', hint: 'Équilibré' },
+  { id: 'free_collage', label: 'Collage libre A4', hint: 'Déplace & redimensionne où tu veux' },
+  { id: 'auto', label: 'Auto', hint: 'Équilibré sur 2 pages A4' },
   { id: 'scrapbook', label: 'Scrapbook', hint: 'Décalé & vivant' },
   { id: 'hero_left', label: '1 Grand + Mini', hint: 'Dessin star à gauche' },
   { id: 'magazine', label: 'Magazine', hint: 'Mise en page éditoriale' },
   { id: 'grid', label: 'Grille nette', hint: 'Alignement propre' },
 ];
 
+export const SPREAD_EFFECT_OPTIONS: { id: BookSpreadEffect; label: string; hint: string }[] = [
+  { id: 'none', label: 'Aucun effet', hint: 'Papier pur' },
+  { id: 'manga_speedlines', label: 'Lignes vitesse', hint: 'Action shōnen' },
+  { id: 'manga_focus_burst', label: 'Impact radial', hint: 'Zoom dramatique' },
+  { id: 'comic_halftone', label: 'Trame BD', hint: 'Points Ben-Day' },
+  { id: 'manga_diagonal_slash', label: 'Traits diagonaux', hint: 'Dynamique anime' },
+  { id: 'sparkle_shoujo', label: 'Éclats Shōjo', hint: 'Étoiles & brillances' },
+];
+
 export const TEXT_BOX_STYLE_OPTIONS: { id: BookTextBoxStyle; label: string }[] = [
+  { id: 'speech_bubble', label: 'Bulle BD' },
+  { id: 'thought_bubble', label: 'Nuage pensée' },
+  { id: 'shout_bubble', label: 'Bulle cri !' },
+  { id: 'narration_box', label: 'Récitatif BD' },
+  { id: 'sfx_manga', label: 'Onomatopée' },
+  { id: 'comic_burst', label: 'Éclat BD' },
   { id: 'ribbon', label: 'Étiquette' },
   { id: 'postit', label: 'Post-it' },
-  { id: 'speech_bubble', label: 'Bulle BD' },
-  { id: 'comic_burst', label: 'Éclat BD' },
   { id: 'plain', label: 'Texte libre' },
 ];
 
 export const ASPECT_RATIO_OPTIONS: { id: BookAspectRatio; label: string; className: string }[] = [
+  { id: 'free', label: 'Libre (recadrage)', className: '' },
+  { id: 'a4', label: 'A4 Feuille', className: 'aspect-[210/297]' },
   { id: '4/3', label: '4:3 Paysage', className: 'aspect-[4/3]' },
   { id: '1/1', label: '1:1 Carré', className: 'aspect-square' },
   { id: '3/4', label: '3:4 Portrait', className: 'aspect-[3/4]' },
@@ -97,10 +128,13 @@ export const ASPECT_RATIO_OPTIONS: { id: BookAspectRatio; label: string; classNa
 
 export const IMAGE_FILTER_OPTIONS: { id: BookImageFilter; label: string; cssFilter: string }[] = [
   { id: 'none', label: 'Original', cssFilter: 'none' },
-  { id: 'crisp_ink', label: 'Encre nette', cssFilter: 'contrast(1.16) saturate(1.08) brightness(1.03)' },
+  { id: 'crisp_ink', label: 'Encre nette', cssFilter: 'contrast(1.18) saturate(1.1) brightness(1.03)' },
+  { id: 'manga_ink', label: 'Manga Encré', cssFilter: 'grayscale(1) contrast(1.85) brightness(1.14)' },
+  { id: 'manga_screentone', label: 'Trame Manga', cssFilter: 'grayscale(1) contrast(1.55) brightness(1.08)' },
+  { id: 'comic_pop', label: 'BD Pop', cssFilter: 'contrast(1.28) saturate(1.52) brightness(1.03)' },
   { id: 'warm_paper', label: 'Papier chaud', cssFilter: 'sepia(0.16) saturate(1.08) brightness(1.02)' },
   { id: 'vintage', label: 'Vintage', cssFilter: 'sepia(0.32) contrast(0.96) brightness(0.98)' },
-  { id: 'bw_ink', label: 'Noir & Blanc', cssFilter: 'grayscale(1) contrast(1.22) brightness(1.04)' },
+  { id: 'bw_ink', label: 'Noir & Blanc', cssFilter: 'grayscale(1) contrast(1.24) brightness(1.04)' },
 ];
 
 export function getFontClass(font?: BookFontStyle): string {
@@ -141,6 +175,10 @@ export function getInkColorClass(color?: BookInkColor, darkPaper = false): strin
 
 export function getAspectRatioClass(ratio?: BookAspectRatio): string {
   switch (ratio) {
+    case 'free':
+      return '';
+    case 'a4':
+      return 'aspect-[210/297]';
     case '1/1':
       return 'aspect-square';
     case '3/4':
@@ -167,6 +205,10 @@ export function getPaperThemeClass(paper?: BookPaperTheme): string {
       return 'book-paper-kraft';
     case 'charcoal':
       return 'book-paper-charcoal';
+    case 'manga_sheet':
+      return 'book-paper-manga-sheet';
+    case 'comic_grid':
+      return 'book-paper-comic-grid';
     default:
       return '';
   }
@@ -577,5 +619,471 @@ export const BookStickerGraphic: React.FC<BookStickerGraphicProps> = ({
           </g>
         </svg>
       );
+
+    case 'manga_sweat':
+      return (
+        <svg {...common}>
+          <path
+            d="M40 8C40 8 61 36 61 50C61 62 51.6 71 40 71C28.4 71 19 62 19 50C19 36 40 8 40 8Z"
+            fill="#38BDF8"
+            stroke="#FFFFFF"
+            strokeWidth="5.5"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M40 10C40 10 59 36.5 59 50C59 61 50.5 69 40 69C29.5 69 21 61 21 50C21 36.5 40 10 40 10Z"
+            fill="#7DD3FC"
+            stroke="#0F172A"
+            strokeWidth="2.8"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M32 45C31 51 33 57 38 60"
+            stroke="#FFFFFF"
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'manga_anger':
+      return (
+        <svg {...common}>
+          <g stroke="#FFFFFF" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 32C28 32 32 28 32 18" />
+            <path d="M62 32C52 32 48 28 48 18" />
+            <path d="M18 48C28 48 32 52 32 62" />
+            <path d="M62 48C52 48 48 52 48 62" />
+          </g>
+          <g stroke="#DC2626" strokeWidth="5.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 32C28 32 32 28 32 18" />
+            <path d="M62 32C52 32 48 28 48 18" />
+            <path d="M18 48C28 48 32 52 32 62" />
+            <path d="M62 48C52 48 48 52 48 62" />
+          </g>
+        </svg>
+      );
+
+    case 'manga_spark':
+      return (
+        <svg {...common}>
+          <path
+            d="M40 4L46 31L74 40L46 49L40 76L34 49L6 40L34 31L40 4Z"
+            fill="#18181B"
+            stroke="#FFFFFF"
+            strokeWidth="5"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M40 8L45 32L70 40L45 48L40 72L35 48L10 40L35 32L40 8Z"
+            fill="#FFFFFF"
+            stroke="#09090B"
+            strokeWidth="2.8"
+            strokeLinejoin="round"
+          />
+          <circle cx="40" cy="40" r="6" fill="#09090B" />
+        </svg>
+      );
+
+    case 'manga_shock':
+      return (
+        <svg {...common}>
+          <g stroke="#FFFFFF" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M14 26L28 18L24 34L38 25" />
+            <path d="M44 16L58 10L53 26L68 19" />
+            <path d="M22 58L38 46L35 63L54 50L52 67L68 56" />
+          </g>
+          <g stroke="#09090B" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M14 26L28 18L24 34L38 25" />
+            <path d="M44 16L58 10L53 26L68 19" />
+            <path d="M22 58L38 46L35 63L54 50L52 67L68 56" />
+          </g>
+        </svg>
+      );
+
+    case 'sfx_bam':
+      return (
+        <svg {...common}>
+          <g transform="rotate(-8 40 40)">
+            <polygon
+              points="40,6 52,18 70,12 63,31 76,43 59,51 64,69 46,61 36,74 30,57 12,62 20,45 6,34 23,27 21,10 36,19"
+              fill="#F43F5E"
+              stroke="#FFFFFF"
+              strokeWidth="4.5"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="40,8 51,19 68,14 61,31 74,42 58,50 62,66 46,59 36,71 31,55 15,60 22,44 9,34 24,28 23,12 36,20"
+              fill="#F43F5E"
+              stroke="#09090B"
+              strokeWidth="2.4"
+              strokeLinejoin="round"
+            />
+            <text
+              x="41"
+              y="49"
+              textAnchor="middle"
+              fill="#FEF08A"
+              stroke="#09090B"
+              strokeWidth="1.5"
+              fontFamily="Bangers, sans-serif"
+              fontSize="26"
+              letterSpacing="1.6"
+            >
+              BAM!
+            </text>
+          </g>
+        </svg>
+      );
+
+    case 'sfx_whoosh':
+      return (
+        <svg {...common}>
+          <g transform="rotate(-10 40 40)">
+            <path d="M8 28H64M14 40H72M8 52H58" stroke="#38BDF8" strokeWidth="4" strokeLinecap="round" />
+            <text
+              x="41"
+              y="48"
+              textAnchor="middle"
+              fill="#FFFFFF"
+              stroke="#0F172A"
+              strokeWidth="4"
+              paintOrder="stroke"
+              fontFamily="Bangers, sans-serif"
+              fontSize="21"
+              letterSpacing="1.2"
+            >
+              WHOOSH!
+            </text>
+          </g>
+        </svg>
+      );
+
+    case 'sfx_zap':
+      return (
+        <svg {...common}>
+          <polygon
+            points="10,28 38,14 35,28 70,22 45,46 66,54 22,68 30,48 8,44"
+            fill="#FACC15"
+            stroke="#FFFFFF"
+            strokeWidth="5"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="12,28 38,16 35,29 68,23 44,46 63,54 24,66 31,47 10,43"
+            fill="#FDE047"
+            stroke="#09090B"
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+          />
+          <text
+            x="40"
+            y="47"
+            textAnchor="middle"
+            fill="#1D4ED8"
+            stroke="#09090B"
+            strokeWidth="1.2"
+            fontFamily="Bangers, sans-serif"
+            fontSize="23"
+            letterSpacing="1.6"
+          >
+            ZAP!
+          </text>
+        </svg>
+      );
+
+    case 'sfx_crack':
+      return (
+        <svg {...common}>
+          <path
+            d="M16 14L35 32L24 41L46 53L38 69L64 46L50 38L66 20L42 26L30 9L16 14Z"
+            fill="#FFFFFF"
+            stroke="#09090B"
+            strokeWidth="2.8"
+            strokeLinejoin="round"
+          />
+          <text
+            x="41"
+            y="47"
+            textAnchor="middle"
+            fill="#09090B"
+            stroke="#FFFFFF"
+            strokeWidth="3.5"
+            paintOrder="stroke"
+            fontFamily="Bangers, sans-serif"
+            fontSize="23"
+            letterSpacing="1.4"
+          >
+            KRAK!
+          </text>
+        </svg>
+      );
+
+    case 'speech_exclamation':
+      return (
+        <svg {...common}>
+          <polygon
+            points="40,7 48,17 62,12 60,26 73,34 61,44 67,58 52,55 43,66 33,57 20,71 23,54 9,49 18,37 9,24 23,23 26,10 37,17"
+            fill="#FFFFFF"
+            stroke="#09090B"
+            strokeWidth="2.8"
+            strokeLinejoin="round"
+          />
+          <text
+            x="40"
+            y="49"
+            textAnchor="middle"
+            fill="#DC2626"
+            fontFamily="Bangers, sans-serif"
+            fontSize="30"
+            letterSpacing="1.5"
+          >
+            ?!
+          </text>
+        </svg>
+      );
+
+    case 'ribbon_banner':
+      return (
+        <svg {...common}>
+          <g transform="rotate(-6 40 40)">
+            <path
+              d="M8 26H72L64 40L72 54H8L16 40L8 26Z"
+              fill="#2563EB"
+              stroke="#FFFFFF"
+              strokeWidth="4.5"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M10 28H70L63 40L70 52H10L17 40L10 28Z"
+              fill="#3B82F6"
+              stroke="#0F172A"
+              strokeWidth="2.4"
+              strokeLinejoin="round"
+            />
+            <text
+              x="40"
+              y="45"
+              textAnchor="middle"
+              fill="#FFFFFF"
+              fontFamily="Bangers, sans-serif"
+              fontSize="16"
+              letterSpacing="1.8"
+            >
+              STAR
+            </text>
+          </g>
+        </svg>
+      );
+
+    case 'tape_corner_deco':
+      return (
+        <svg {...common}>
+          <g transform="rotate(-35 40 40)">
+            <rect x="12" y="31" width="56" height="18" rx="2" fill="#FDE68A" fillOpacity="0.88" stroke="#D97706" strokeWidth="1.6" />
+          </g>
+          <g transform="rotate(35 40 40)">
+            <rect x="12" y="31" width="56" height="18" rx="2" fill="#93C5FD" fillOpacity="0.82" stroke="#2563EB" strokeWidth="1.6" />
+          </g>
+        </svg>
+      );
+
+    case 'star_manga':
+      return (
+        <svg {...common}>
+          <path
+            d="M12 62C22 50 32 42 42 36"
+            stroke="#09090B"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+            strokeDasharray="4 4"
+          />
+          <path
+            d="M46 10L53 27L71 29L57 41L61 59L46 50L31 59L35 41L21 29L39 27L46 10Z"
+            fill="#F472B6"
+            stroke="#FFFFFF"
+            strokeWidth="4.5"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M46 12L52.5 28L69 29.5L56 41L59.5 57L46 48.5L32.5 57L36 41L23 29.5L39.5 28L46 12Z"
+            fill="#F9A8D4"
+            stroke="#09090B"
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
   }
+};
+
+interface BookSpreadEffectOverlayProps {
+  fx?: BookSpreadEffect;
+  darkPaper?: boolean;
+}
+
+export const BookSpreadEffectOverlay: React.FC<BookSpreadEffectOverlayProps> = ({
+  fx,
+  darkPaper = false,
+}) => {
+  if (!fx || fx === 'none') return null;
+
+  const inkStroke = darkPaper ? 'rgba(255,255,255,0.22)' : 'rgba(24,24,27,0.16)';
+  const inkStrong = darkPaper ? 'rgba(255,255,255,0.34)' : 'rgba(24,24,27,0.26)';
+
+  if (fx === 'manga_speedlines') {
+    const rays = Array.from({ length: 48 }, (_, i) => {
+      const angle = (i / 48) * Math.PI * 2;
+      const innerR = 34 + (i % 4) * 5;
+      const outerR = 78;
+      const x1 = 50 + Math.cos(angle) * innerR;
+      const y1 = 50 + Math.sin(angle) * innerR;
+      const x2 = 50 + Math.cos(angle) * outerR;
+      const y2 = 50 + Math.sin(angle) * outerR;
+      const sw = i % 3 === 0 ? 0.55 : 0.25;
+      return { x1, y1, x2, y2, sw };
+    });
+    return (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 w-full h-full z-10"
+      >
+        {rays.map((r, i) => (
+          <line
+            key={i}
+            x1={r.x1}
+            y1={r.y1}
+            x2={r.x2}
+            y2={r.y2}
+            stroke={i % 3 === 0 ? inkStrong : inkStroke}
+            strokeWidth={r.sw}
+          />
+        ))}
+      </svg>
+    );
+  }
+
+  if (fx === 'manga_focus_burst') {
+    const wedges = Array.from({ length: 32 }, (_, i) => {
+      const a1 = (i / 32) * Math.PI * 2;
+      const a2 = a1 + 0.032 + (i % 3) * 0.015;
+      const innerR = 30 + (i % 5) * 4;
+      const outerR = 82;
+      const px1 = 50 + Math.cos((a1 + a2) / 2) * innerR;
+      const py1 = 50 + Math.sin((a1 + a2) / 2) * innerR;
+      const px2 = 50 + Math.cos(a1) * outerR;
+      const py2 = 50 + Math.sin(a1) * outerR;
+      const px3 = 50 + Math.cos(a2) * outerR;
+      const py3 = 50 + Math.sin(a2) * outerR;
+      return `${px1},${py1} ${px2},${py2} ${px3},${py3}`;
+    });
+    return (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 w-full h-full z-10"
+      >
+        {wedges.map((pts, i) => (
+          <polygon key={i} points={pts} fill={i % 2 === 0 ? inkStrong : inkStroke} />
+        ))}
+      </svg>
+    );
+  }
+
+  if (fx === 'comic_halftone') {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+      >
+        <div
+          className="absolute -top-6 -left-6 w-52 h-52 opacity-40"
+          style={{
+            backgroundImage: `radial-gradient(${darkPaper ? '#38bdf8' : '#2563eb'} 2.2px, transparent 2.2px)`,
+            backgroundSize: '10px 10px',
+            maskImage: 'radial-gradient(circle at top left, black 10%, transparent 72%)',
+            WebkitMaskImage: 'radial-gradient(circle at top left, black 10%, transparent 72%)',
+          }}
+        />
+        <div
+          className="absolute -bottom-6 -right-6 w-56 h-56 opacity-40"
+          style={{
+            backgroundImage: `radial-gradient(${darkPaper ? '#fb7185' : '#e11d48'} 2.2px, transparent 2.2px)`,
+            backgroundSize: '10px 10px',
+            maskImage: 'radial-gradient(circle at bottom right, black 10%, transparent 72%)',
+            WebkitMaskImage: 'radial-gradient(circle at bottom right, black 10%, transparent 72%)',
+          }}
+        />
+        <div
+          className="absolute top-0 right-0 w-44 h-44 opacity-30"
+          style={{
+            backgroundImage: `radial-gradient(${darkPaper ? '#facc15' : '#d97706'} 2px, transparent 2px)`,
+            backgroundSize: '9px 9px',
+            maskImage: 'radial-gradient(circle at top right, black 5%, transparent 70%)',
+            WebkitMaskImage: 'radial-gradient(circle at top right, black 5%, transparent 70%)',
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (fx === 'manga_diagonal_slash') {
+    const lines = [8, 13, 18, 26, 33, 68, 75, 81, 86, 92];
+    return (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 w-full h-full z-10"
+      >
+        {lines.map((pos, idx) => (
+          <line
+            key={idx}
+            x1={pos - 18}
+            y1={0}
+            x2={pos + 18}
+            y2={100}
+            stroke={idx % 2 === 0 ? inkStrong : inkStroke}
+            strokeWidth={idx % 3 === 0 ? 0.65 : 0.25}
+          />
+        ))}
+      </svg>
+    );
+  }
+
+  if (fx === 'sparkle_shoujo') {
+    const stars = [
+      { x: 9, y: 14, s: 1.2 },
+      { x: 90, y: 16, s: 1.4 },
+      { x: 14, y: 84, s: 1.1 },
+      { x: 88, y: 82, s: 1.3 },
+      { x: 48, y: 10, s: 0.9 },
+      { x: 52, y: 90, s: 1.0 },
+      { x: 6, y: 50, s: 0.9 },
+      { x: 94, y: 48, s: 0.9 },
+    ];
+    return (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 w-full h-full z-10"
+      >
+        {stars.map((st, idx) => (
+          <g
+            key={idx}
+            transform={`translate(${st.x} ${st.y}) scale(${st.s * 0.48})`}
+            fill={darkPaper ? 'rgba(253, 224, 71, 0.52)' : 'rgba(245, 158, 11, 0.42)'}
+          >
+            <path d="M0 -8 L2.2 -2.2 L8 0 L2.2 2.2 L0 8 L-2.2 2.2 L-8 0 L-2.2 -2.2 Z" />
+          </g>
+        ))}
+      </svg>
+    );
+  }
+
+  return null;
 };

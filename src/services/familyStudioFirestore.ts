@@ -20,6 +20,7 @@ import {
   BookDrawingLink,
   BookFontStyle,
   BookFrameStyle,
+  BookFreeFrame,
   BookImageFilter,
   BookInkColor,
   BookLayoutConfig,
@@ -30,6 +31,7 @@ import {
   BookPresentationStyle,
   BookSortMode,
   BookSpreadCustomization,
+  BookSpreadEffect,
   BookSpreadLayout,
   BookStickerId,
   BookTapeStyle,
@@ -315,15 +317,20 @@ const VALID_FRAME_STYLES = new Set<BookFrameStyle>([
   'kraft_mat',
   'comic_ink',
   'sketch_double',
+  'manga_action',
+  'comic_halftone',
 ]);
 
-const VALID_ASPECT_RATIOS = new Set<BookAspectRatio>(['4/3', '1/1', '3/4', '16/9']);
+const VALID_ASPECT_RATIOS = new Set<BookAspectRatio>(['free', 'a4', '4/3', '1/1', '3/4', '16/9']);
 const VALID_IMAGE_FILTERS = new Set<BookImageFilter>([
   'none',
   'crisp_ink',
   'warm_paper',
   'vintage',
   'bw_ink',
+  'manga_ink',
+  'manga_screentone',
+  'comic_pop',
 ]);
 const VALID_FONT_STYLES = new Set<BookFontStyle>([
   'display',
@@ -339,20 +346,35 @@ const VALID_PAPER_THEMES = new Set<BookPaperTheme>([
   'graph',
   'kraft',
   'charcoal',
+  'manga_sheet',
+  'comic_grid',
 ]);
 const VALID_SPREAD_LAYOUTS = new Set<BookSpreadLayout>([
   'auto',
+  'free_collage',
   'scrapbook',
   'hero_left',
   'magazine',
   'grid',
+]);
+const VALID_SPREAD_EFFECTS = new Set<BookSpreadEffect>([
+  'none',
+  'manga_speedlines',
+  'manga_focus_burst',
+  'comic_halftone',
+  'manga_diagonal_slash',
+  'sparkle_shoujo',
 ]);
 const VALID_TEXT_BOX_STYLES = new Set<BookTextBoxStyle>([
   'plain',
   'ribbon',
   'postit',
   'speech_bubble',
+  'thought_bubble',
+  'shout_bubble',
+  'narration_box',
   'comic_burst',
+  'sfx_manga',
 ]);
 const VALID_INK_COLORS = new Set<BookInkColor>([
   'ink',
@@ -380,6 +402,18 @@ const VALID_STICKER_IDS = new Set<BookStickerId>([
   'stamp_carnage',
   'stamp_no_eraser',
   'sparkle_trio',
+  'manga_sweat',
+  'manga_anger',
+  'manga_spark',
+  'manga_shock',
+  'sfx_bam',
+  'sfx_whoosh',
+  'sfx_zap',
+  'sfx_crack',
+  'speech_exclamation',
+  'ribbon_banner',
+  'tape_corner_deco',
+  'star_manga',
 ]);
 
 const VALID_BOOK_SORT_MODES = new Set<BookSortMode>(['newest', 'oldest', 'custom']);
@@ -433,7 +467,7 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
       }
     }
     if (typeof rawVal.tiltDeg === 'number' && Number.isFinite(rawVal.tiltDeg)) {
-      entry.tiltDeg = Math.max(-12, Math.min(12, Math.round(rawVal.tiltDeg)));
+      entry.tiltDeg = Math.max(-35, Math.min(35, Math.round(rawVal.tiltDeg)));
     }
     if (typeof rawVal.tapeStyle === 'string' && VALID_TAPE_STYLES.has(rawVal.tapeStyle as BookTapeStyle)) {
       entry.tapeStyle = rawVal.tapeStyle as BookTapeStyle;
@@ -456,7 +490,7 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
     if (rawVal.imageFit === 'contain' || rawVal.imageFit === 'cover') {
       entry.imageFit = rawVal.imageFit;
     }
-    const zoom = clampFloat(rawVal.imageZoom, 1, 2.5, 2);
+    const zoom = clampFloat(rawVal.imageZoom, 1, 3, 2);
     if (zoom !== undefined) {
       entry.imageZoom = zoom;
     }
@@ -467,6 +501,42 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
     const posY = clampFloat(rawVal.imagePosY, 0, 100, 1);
     if (posY !== undefined) {
       entry.imagePosY = posY;
+    }
+    let cropLeft = clampFloat(rawVal.cropLeft, 0, 85, 1);
+    let cropRight = clampFloat(rawVal.cropRight, 0, 85, 1);
+    if (cropLeft !== undefined || cropRight !== undefined) {
+      const l = cropLeft ?? 0;
+      const r = cropRight ?? 0;
+      if (l + r > 90) {
+        const scale = 90 / (l + r);
+        cropLeft = Math.round(l * scale * 10) / 10;
+        cropRight = Math.round(r * scale * 10) / 10;
+      }
+      if (cropLeft !== undefined && cropLeft > 0) entry.cropLeft = cropLeft;
+      if (cropRight !== undefined && cropRight > 0) entry.cropRight = cropRight;
+    }
+    let cropTop = clampFloat(rawVal.cropTop, 0, 85, 1);
+    let cropBottom = clampFloat(rawVal.cropBottom, 0, 85, 1);
+    if (cropTop !== undefined || cropBottom !== undefined) {
+      const t = cropTop ?? 0;
+      const b = cropBottom ?? 0;
+      if (t + b > 90) {
+        const scale = 90 / (t + b);
+        cropTop = Math.round(t * scale * 10) / 10;
+        cropBottom = Math.round(b * scale * 10) / 10;
+      }
+      if (cropTop !== undefined && cropTop > 0) entry.cropTop = cropTop;
+      if (cropBottom !== undefined && cropBottom > 0) entry.cropBottom = cropBottom;
+    }
+    if (
+      rawVal.imageRotate === 0 ||
+      rawVal.imageRotate === 90 ||
+      rawVal.imageRotate === 180 ||
+      rawVal.imageRotate === 270
+    ) {
+      if (rawVal.imageRotate !== 0) {
+        entry.imageRotate = rawVal.imageRotate;
+      }
     }
     if (typeof rawVal.aspectRatio === 'string' && VALID_ASPECT_RATIOS.has(rawVal.aspectRatio as BookAspectRatio)) {
       entry.aspectRatio = rawVal.aspectRatio as BookAspectRatio;
@@ -506,6 +576,11 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
         entry.imageZoom !== undefined ||
         entry.imagePosX !== undefined ||
         entry.imagePosY !== undefined ||
+        entry.cropLeft !== undefined ||
+        entry.cropTop !== undefined ||
+        entry.cropRight !== undefined ||
+        entry.cropBottom !== undefined ||
+        entry.imageRotate !== undefined ||
         entry.aspectRatio !== undefined ||
         entry.imageFilter !== undefined ||
         entry.customTitle ||
@@ -536,6 +611,9 @@ function sanitizeSpreadStyles(
     if (typeof val.layout === 'string' && VALID_SPREAD_LAYOUTS.has(val.layout as BookSpreadLayout)) {
       spread.layout = val.layout as BookSpreadLayout;
     }
+    if (typeof val.fx === 'string' && VALID_SPREAD_EFFECTS.has(val.fx as BookSpreadEffect)) {
+      spread.fx = val.fx as BookSpreadEffect;
+    }
     if (typeof val.heading === 'string' && val.heading.trim()) {
       spread.heading = val.heading.trim().slice(0, 90);
     }
@@ -548,13 +626,35 @@ function sanitizeSpreadStyles(
     if (typeof val.headingColor === 'string' && VALID_INK_COLORS.has(val.headingColor as BookInkColor)) {
       spread.headingColor = val.headingColor as BookInkColor;
     }
+    if (val.drawingFrames && typeof val.drawingFrames === 'object' && !Array.isArray(val.drawingFrames)) {
+      const frames: Record<string, BookFreeFrame> = {};
+      for (const [fKeyRaw, fVal] of Object.entries(val.drawingFrames).slice(0, 8)) {
+        const fKey = String(fKeyRaw || '').trim().slice(0, 120);
+        if (!fKey || !fVal || typeof fVal !== 'object') continue;
+        const frame: BookFreeFrame = {
+          x: clampFloat(fVal.x, 2, 98, 1) ?? 26,
+          y: clampFloat(fVal.y, 4, 96, 1) ?? 52,
+          w: clampFloat(fVal.w, 12, 94, 1) ?? 40,
+          rotate: Math.max(-35, Math.min(35, Math.round(Number(fVal.rotate) || 0))),
+          z: clampInt(Number(fVal.z) || 5, 1, 40, 5),
+        };
+        const h = clampFloat(fVal.h, 12, 94, 1);
+        if (h !== undefined) {
+          frame.h = h;
+        }
+        frames[fKey] = frame;
+      }
+      if (Object.keys(frames).length > 0) {
+        spread.drawingFrames = frames;
+      }
+    }
     if (Array.isArray(val.notes) && val.notes.length > 0) {
       const notes: BookPageTextNote[] = [];
-      for (const n of val.notes.slice(0, 12)) {
+      for (const n of val.notes.slice(0, 16)) {
         if (!n || typeof n !== 'object') continue;
-        const text = String(n.text || '').trim().slice(0, 120);
+        const text = String(n.text || '').trim().slice(0, 140);
         if (!text) continue;
-        notes.push({
+        const noteItem: BookPageTextNote = {
           id: sanitizeFirestoreId(String(n.id || `note_${notes.length}`), 'note'),
           text,
           font: VALID_FONT_STYLES.has(n.font as BookFontStyle) ? (n.font as BookFontStyle) : 'handwritten',
@@ -563,10 +663,14 @@ function sanitizeSpreadStyles(
             ? (n.style as BookTextBoxStyle)
             : 'ribbon',
           size: n.size === 'sm' || n.size === 'lg' ? n.size : 'md',
-          x: clampFloat(n.x, 4, 96, 1) ?? 50,
-          y: clampFloat(n.y, 4, 96, 1) ?? 18,
-          rotate: Math.max(-25, Math.min(25, Math.round(Number(n.rotate) || 0))),
-        });
+          x: clampFloat(n.x, 3, 97, 1) ?? 50,
+          y: clampFloat(n.y, 3, 97, 1) ?? 18,
+          rotate: Math.max(-35, Math.min(35, Math.round(Number(n.rotate) || 0))),
+        };
+        if (typeof n.z === 'number' && Number.isFinite(n.z)) {
+          noteItem.z = clampInt(n.z, 1, 50, 22);
+        }
+        notes.push(noteItem);
       }
       if (notes.length > 0) {
         spread.notes = notes;
@@ -574,19 +678,23 @@ function sanitizeSpreadStyles(
     }
     if (Array.isArray(val.stickers) && val.stickers.length > 0) {
       const stickers: BookPageSticker[] = [];
-      for (const st of val.stickers.slice(0, 16)) {
+      for (const st of val.stickers.slice(0, 24)) {
         if (!st || typeof st !== 'object') continue;
         if (typeof st.stickerId !== 'string' || !VALID_STICKER_IDS.has(st.stickerId as BookStickerId)) {
           continue;
         }
-        stickers.push({
+        const stickerItem: BookPageSticker = {
           id: sanitizeFirestoreId(String(st.id || `st_${stickers.length}`), 'st'),
           stickerId: st.stickerId as BookStickerId,
-          x: clampFloat(st.x, 4, 96, 1) ?? 80,
-          y: clampFloat(st.y, 4, 96, 1) ?? 20,
-          scale: clampFloat(st.scale, 0.5, 2, 2) ?? 1,
+          x: clampFloat(st.x, 3, 97, 1) ?? 80,
+          y: clampFloat(st.y, 3, 97, 1) ?? 20,
+          scale: clampFloat(st.scale, 0.5, 2.2, 2) ?? 1,
           rotate: Math.max(-35, Math.min(35, Math.round(Number(st.rotate) || 0))),
-        });
+        };
+        if (typeof st.z === 'number' && Number.isFinite(st.z)) {
+          stickerItem.z = clampInt(st.z, 1, 50, 25);
+        }
+        stickers.push(stickerItem);
       }
       if (stickers.length > 0) {
         spread.stickers = stickers;
@@ -595,10 +703,12 @@ function sanitizeSpreadStyles(
     const hasContent = Boolean(
       spread.paper ||
         spread.layout ||
+        (spread.fx && spread.fx !== 'none') ||
         spread.heading ||
         spread.subtitle ||
         spread.headingFont ||
         spread.headingColor ||
+        (spread.drawingFrames && Object.keys(spread.drawingFrames).length > 0) ||
         (spread.notes && spread.notes.length > 0) ||
         (spread.stickers && spread.stickers.length > 0)
     );
@@ -642,6 +752,8 @@ export function sanitizeBookLayoutConfig(raw: Partial<BookLayoutConfig> | null |
   };
 }
 
+const knownStudioDocs = new Set<string>();
+
 export async function saveBookLinksToFirestore(
   uid: string,
   links: BookLinksMap
@@ -651,6 +763,19 @@ export async function saveBookLinksToFirestore(
   const ref = doc(db, 'users', uid, 'studio', 'bookLinks');
   const cleanLinks = sanitizeBookLinksMap(links);
   try {
+    if (knownStudioDocs.has(path)) {
+      try {
+        await updateDoc(ref, {
+          links: cleanLinks,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (updateErr) {
+        const code = (updateErr as { code?: string })?.code;
+        if (code !== 'not-found') throw updateErr;
+        knownStudioDocs.delete(path);
+      }
+    }
     const snap = await getDoc(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
@@ -665,6 +790,7 @@ export async function saveBookLinksToFirestore(
         updatedAt: serverTimestamp(),
       });
     }
+    knownStudioDocs.add(path);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -678,29 +804,36 @@ export async function saveBookLayoutToFirestore(
   const path = `users/${uid}/studio/bookLayout`;
   const ref = doc(db, 'users', uid, 'studio', 'bookLayout');
   const clean = sanitizeBookLayoutConfig(layout);
+  const updatePayload = {
+    sortMode: clean.sortMode,
+    bookStyle: clean.bookStyle,
+    customOrder: clean.customOrder,
+    pageBreakBeforeKeys: clean.pageBreakBeforeKeys,
+    spreadStyles: clean.spreadStyles ?? {},
+    updatedAt: serverTimestamp(),
+  };
   try {
+    if (knownStudioDocs.has(path)) {
+      try {
+        await updateDoc(ref, updatePayload);
+        return;
+      } catch (updateErr) {
+        const code = (updateErr as { code?: string })?.code;
+        if (code !== 'not-found') throw updateErr;
+        knownStudioDocs.delete(path);
+      }
+    }
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      await updateDoc(ref, {
-        sortMode: clean.sortMode,
-        bookStyle: clean.bookStyle,
-        customOrder: clean.customOrder,
-        pageBreakBeforeKeys: clean.pageBreakBeforeKeys,
-        spreadStyles: clean.spreadStyles ?? {},
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(ref, updatePayload);
     } else {
       await setDoc(ref, {
         ownerUid: uid,
-        sortMode: clean.sortMode,
-        bookStyle: clean.bookStyle,
-        customOrder: clean.customOrder,
-        pageBreakBeforeKeys: clean.pageBreakBeforeKeys,
-        spreadStyles: clean.spreadStyles ?? {},
+        ...updatePayload,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     }
+    knownStudioDocs.add(path);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }

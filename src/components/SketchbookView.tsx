@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   ArrowUpDown,
   BookOpen,
   Calendar,
+  Check,
   ChevronLeft,
   ChevronRight,
   Cloud,
+  CloudOff,
   Crop,
   ExternalLink,
   ImagePlus,
@@ -16,9 +19,11 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Move,
   Palette,
   Pin,
   RefreshCw,
+  Save,
   Shuffle,
   Sparkles,
   Square,
@@ -29,16 +34,17 @@ import { BookZoomSlide, SketchbookZoomModal } from './SketchbookZoomModal';
 import {
   BookStickerTag,
   BookTapeOverlay,
+  CroppedDrawingImage,
   generateRandomCollagePatch,
   generateStraightenPatch,
   getFrameWrapperClasses,
   resolveEffectiveCollageStyle,
 } from './SketchbookCollageDecor';
 import {
+  BookSpreadEffectOverlay,
   BookStickerGraphic,
   getAspectRatioClass,
   getFontClass,
-  getImageFilterCss,
   getInkColorClass,
   getPaperThemeClass,
 } from './SketchbookStickers';
@@ -46,6 +52,10 @@ import {
   BookSpreadOverlayLayer,
   SketchbookPageStudio,
 } from './SketchbookPageStudio';
+import {
+  FreeCollageEntryItem,
+  SketchbookFreeCollageCanvas,
+} from './SketchbookFreeCollageCanvas';
 import {
   DrawingStudioSavePayload,
   DrawingStudioTab,
@@ -60,9 +70,11 @@ import {
   Artist,
   ArtistColorKey,
   BookDrawingLink,
+  BookFreeFrame,
   BookLayoutConfig,
   BookLinksMap,
   BookPresentationStyle,
+  BookSaveStatus,
   BookSortMode,
   BookSpreadCustomization,
   ContestRound,
@@ -92,6 +104,10 @@ interface SketchbookViewProps {
   activeSession: FamilyProfileSession;
   driveToken: string | null;
   firestoreConnected?: boolean;
+  bookSaveStatus?: BookSaveStatus;
+  bookSaveError?: string | null;
+  onForceSaveBook?: () => Promise<void> | void;
+  onReconnectCloud?: () => void;
   bookLinks: BookLinksMap;
   bookLayout: BookLayoutConfig;
   onUpdateBookLink: (drawingKey: string, patch: BookDrawingLink) => void;
@@ -503,6 +519,10 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   activeSession,
   driveToken,
   firestoreConnected = false,
+  bookSaveStatus = 'idle',
+  bookSaveError = null,
+  onForceSaveBook,
+  onReconnectCloud,
   bookLinks,
   bookLayout,
   onUpdateBookLink,
@@ -533,7 +553,9 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [turnDirection, setTurnDirection] = useState<'next' | 'prev' | null>(null);
+  const [isFlipping, setIsFlipping] = useState<'next' | 'prev' | null>(null);
   const [turnAnimNonce, setTurnAnimNonce] = useState(0);
+  const flipTimerRef = useRef<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [zoomSlideIndex, setZoomSlideIndex] = useState<number | null>(null);
   const [organizerOpen, setOrganizerOpen] = useState(false);
@@ -1122,6 +1144,21 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     [activeSpreadKey, bookLayout.spreadStyles, onUpdateBookLayout]
   );
 
+  const handleResetActiveFreeFrames = useCallback(() => {
+    if (!activeSpreadKey) return;
+    const { drawingFrames: _discarded, ...rest } = activeSpreadStyle;
+    void _discarded;
+    handleUpdateActiveSpreadStyle(rest);
+  }, [activeSpreadKey, activeSpreadStyle, handleUpdateActiveSpreadStyle]);
+
+  useEffect(() => {
+    return () => {
+      if (flipTimerRef.current !== null) {
+        window.clearTimeout(flipTimerRef.current);
+      }
+    };
+  }, []);
+
   // Close Page Studio automatically if navigating back to the cover
   useEffect(() => {
     if (currentSpread?.kind === 'cover' && pageStudioOpen) {
@@ -1133,9 +1170,18 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     (targetIndex: number) => {
       const clamped = Math.max(0, Math.min(spreads.length - 1, targetIndex));
       if (clamped === spreadIndex) return;
-      setTurnDirection(clamped > spreadIndex ? 'next' : 'prev');
+      const dir: 'next' | 'prev' = clamped > spreadIndex ? 'next' : 'prev';
+      setTurnDirection(dir);
+      setIsFlipping(dir);
       setTurnAnimNonce((n) => n + 1);
       setSpreadIndex(clamped);
+      if (flipTimerRef.current !== null) {
+        window.clearTimeout(flipTimerRef.current);
+      }
+      flipTimerRef.current = window.setTimeout(() => {
+        setIsFlipping(null);
+        flipTimerRef.current = null;
+      }, 650);
     },
     [spreadIndex, spreads.length]
   );
@@ -1581,13 +1627,6 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     const titleFontClass = getFontClass(effective.titleFont);
     const appliedTilt = options?.forceStraight ? 0 : effective.tiltDeg;
 
-    const panOffsetX = (50 - effective.imagePosX) * 0.65;
-    const panOffsetY = (50 - effective.imagePosY) * 0.65;
-    const hasCustomTransform =
-      effective.imageZoom > 1 ||
-      (effective.imageFit === 'contain' &&
-        (effective.imagePosX !== 50 || effective.imagePosY !== 50));
-
     return (
       <figure
         key={entry.id}
@@ -1651,32 +1690,21 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
             >
               {entry.src ? (
                 <>
-                  <img
+                  <CroppedDrawingImage
                     src={entry.src}
                     alt={displayTitle}
-                    referrerPolicy="no-referrer"
-                    className={`w-full h-full ${
-                      effective.imageFit === 'cover' ? 'object-cover' : 'object-contain'
-                    } rounded-[2px] transition-transform duration-300 ${
-                      !hasCustomTransform ? 'group-hover:scale-[1.02]' : ''
-                    }`}
-                    style={{
-                      objectPosition: `${effective.imagePosX}% ${effective.imagePosY}%`,
-                      transform: hasCustomTransform
-                        ? `scale(${effective.imageZoom}) translate(${panOffsetX}%, ${panOffsetY}%)`
-                        : undefined,
-                      filter: getImageFilterCss(effective.imageFilter),
-                    }}
+                    styleConfig={effective}
+                    fillHeight={effective.aspectRatio !== 'free'}
                   />
                   {/* Character nameplate badge */}
                   {effective.characterName && (
                     <span
-                      className={`pointer-events-none absolute bottom-2 left-2 max-w-[78%] truncate px-2.5 py-0.5 bg-stone-950/90 text-amber-300 border border-amber-300/40 rounded-xs text-xs sm:text-sm shadow-md ${titleFontClass}`}
+                      className={`pointer-events-none absolute bottom-2 left-2 z-20 max-w-[78%] truncate px-2.5 py-0.5 bg-stone-950/90 text-amber-300 border border-amber-300/40 rounded-xs text-xs sm:text-sm shadow-md ${titleFontClass}`}
                     >
                       {effective.characterName}
                     </span>
                   )}
-                  <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2 right-2 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950/85 text-white text-[11px] font-semibold shadow-md">
+                  <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2 right-2 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950/85 text-white text-[11px] font-semibold shadow-md">
                     <ZoomIn className="w-3.5 h-3.5" />
                     <span>Zoomer</span>
                   </span>
@@ -2059,16 +2087,16 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                           Atelier Carnage
                         </span>
                         <span className="font-mono text-[10px] font-bold text-stone-500 tabular-nums">
-                          140g/m²
+                          A4 · 140g
                         </span>
                       </div>
 
                       <div className="space-y-0.5">
                         <p className="font-display font-extrabold text-xs tracking-wide text-stone-900 uppercase">
-                          Carnet à dessin
+                          Carnet à dessin A4
                         </p>
                         <p className="text-[10px] font-medium text-stone-600 leading-snug">
-                          Dessin · Croquis · Art graphique
+                          Collage · BD · Manga · 210×297 mm
                         </p>
                       </div>
 
@@ -2086,8 +2114,8 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                           <span className="text-[9px] text-stone-500">pages</span>
                         </div>
                         <div className="bg-white/90 border border-stone-300/80 rounded px-1 py-1">
-                          <span className="block font-bold text-stone-900">Grain</span>
-                          <span className="text-[9px] text-stone-500">140g</span>
+                          <span className="block font-bold text-stone-900">A4</span>
+                          <span className="text-[9px] text-stone-500">21×29,7</span>
                         </div>
                       </div>
                     </div>
@@ -2100,29 +2128,45 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       );
     }
 
-    // OPEN DOUBLE-PAGE SPIRAL BOOK SPREAD
+    // OPEN DOUBLE-PAGE SPIRAL A4 BOOK SPREAD (2 × A4 = 420×297 mm proportions)
     const darkPaper = activeSpreadStyle.paper === 'charcoal';
     const paperTextureClass = getPaperThemeClass(activeSpreadStyle.paper);
     const spreadLayout = activeSpreadStyle.layout ?? 'auto';
+    const isFreeCollage = spreadLayout === 'free_collage';
     const spreadEntriesFlat =
       currentSpread.kind === 'gallery_spread'
         ? [...currentSpread.leftEntries, ...currentSpread.rightEntries]
         : [currentSpread.entry];
+    const freeCollageItems: FreeCollageEntryItem[] = spreadEntriesFlat.map((entry) => ({
+      key: entry.drawingKey,
+      title: entry.title,
+      artistName: entry.artistName,
+      dateLabel: formatShortDateFr(entry.dateIso),
+      src: entry.src,
+      index: entryOrderIndexMap.get(entry.drawingKey) ?? 0,
+    }));
     const isMultiDrawingSpread =
       currentSpread.kind === 'gallery_spread' && spreadEntriesFlat.length >= 2;
     const spreadDecorCount =
       (activeSpreadStyle.notes?.length ?? 0) +
       (activeSpreadStyle.stickers?.length ?? 0) +
-      (activeSpreadStyle.heading ? 1 : 0);
+      (activeSpreadStyle.heading ? 1 : 0) +
+      (activeSpreadStyle.fx && activeSpreadStyle.fx !== 'none' ? 1 : 0) +
+      (isFreeCollage ? 1 : 0);
 
     return (
       <div className="book-perspective relative mx-auto w-full max-w-6xl space-y-4">
-        {/* Live Collapsible Page Studio Drawer (mounted right above the open double page) */}
+        {/* Live Collapsible Page Studio Drawer (mounted right above the open double A4 page) */}
         {pageStudioOpen && activeSpreadKey && (
           <SketchbookPageStudio
-            spreadLabel={`Pages ${String(currentSpread.pageStart).padStart(2, '0')}–${String(currentSpread.pageEnd).padStart(2, '0')}`}
+            spreadLabel={`Pages ${String(currentSpread.pageStart).padStart(2, '0')}–${String(currentSpread.pageEnd).padStart(2, '0')} · Double A4`}
             customization={activeSpreadStyle}
             isMultiDrawingSpread={isMultiDrawingSpread}
+            bookSaveStatus={bookSaveStatus}
+            bookSaveError={bookSaveError}
+            firestoreConnected={firestoreConnected}
+            onForceSave={onForceSaveBook ? () => void onForceSaveBook() : undefined}
+            onResetFreeFrames={handleResetActiveFreeFrames}
             onChange={handleUpdateActiveSpreadStyle}
             onClose={() => setPageStudioOpen(false)}
           />
@@ -2141,80 +2185,166 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
               className="hidden sm:block w-2.5 my-1.5 rounded-l-sm sketchbook-page-stack-left border-y border-l border-stone-400/70 shrink-0"
             />
 
-            {/* Open 140g/m² Cold-Pressed Drawing Paper Spread (with optional custom paper theme) */}
-            <div
-              key={`${currentSpread.id}-${turnAnimNonce}`}
-              className={`relative flex-1 ${
-                paperTextureClass || 'sketchbook-paper'
-              } rounded-lg sm:rounded-md border ${
-                darkPaper ? 'border-stone-700/90' : 'border-stone-300/90'
-              } overflow-hidden min-h-[530px] sm:min-h-[620px] flex flex-col justify-between shadow-inner ${
-                turnDirection === 'next'
-                  ? 'animate-book-next'
-                  : turnDirection === 'prev'
-                    ? 'animate-book-prev'
-                    : ''
-              }`}
-            >
-              {/* Animated translucent turning leaf overlay */}
-              {turnDirection && (
-                <div
-                  key={`leaf-${turnAnimNonce}`}
-                  aria-hidden="true"
-                  className={`hidden lg:block pointer-events-none absolute inset-y-0 z-30 w-1/2 bg-gradient-to-r from-[#f8f4ea] via-[#fcfaf5] to-[#ede5d5] shadow-xl ${
-                    turnDirection === 'next'
-                      ? 'right-0 book-leaf-next border-l border-stone-300/60'
-                      : 'left-0 book-leaf-prev border-r border-stone-300/60'
-                  }`}
-                />
-              )}
-
-              {/* Central realistic crease shadow + Metallic Silver Twin-Wire Spiral Spine */}
+            {/* 3D Page-Flip Stage Wrapper */}
+            <div className="relative flex-1 book-flip-stage">
+              {/* Open 140g/m² Double-A4 Cold-Pressed Drawing Paper Spread */}
               <div
-                aria-hidden="true"
-                className="hidden lg:block pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-16 sketchbook-spine-shadow z-10"
-              />
-              <TwinWireCenterSpine />
+                key={`${currentSpread.id}-${turnAnimNonce}`}
+                className={`relative w-full ${
+                  paperTextureClass || 'sketchbook-paper'
+                } rounded-lg sm:rounded-md border ${
+                  darkPaper ? 'border-stone-700/90' : 'border-stone-300/90'
+                } overflow-hidden ${
+                  isFreeCollage
+                    ? 'min-h-[540px] sm:aspect-[420/297] lg:aspect-[420/297]'
+                    : 'min-h-[540px] lg:min-h-[680px]'
+                } flex flex-col justify-between shadow-inner ${
+                  turnDirection === 'next'
+                    ? 'animate-book-next'
+                    : turnDirection === 'prev'
+                      ? 'animate-book-prev'
+                      : ''
+                }`}
+              >
+                {/* Full-Spread BD / Manga Graphic Effect Layer (speedlines, focus burst, halftone, slash, sparkles) */}
+                <BookSpreadEffectOverlay fx={activeSpreadStyle.fx} darkPaper={darkPaper} />
 
-              {/* Free-placed Draggable Text Notes, Speech Bubbles & Illustrated SVG Stickers */}
-              <BookSpreadOverlayLayer
-                customization={activeSpreadStyle}
-                isEditing={pageStudioOpen}
-                darkPaper={darkPaper}
-                onChange={handleUpdateActiveSpreadStyle}
-              />
+                {/* Central realistic crease shadow + Metallic Silver Twin-Wire Spiral Spine */}
+                <div
+                  aria-hidden="true"
+                  className="hidden lg:block pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-16 sketchbook-spine-shadow z-10"
+                />
+                <TwinWireCenterSpine />
 
-              {/* SPREAD CONTENT */}
-              <div className="relative z-10 flex-1 p-5 sm:p-8 lg:px-12 lg:py-9 flex flex-col">
-                {/* Optional Custom Page Title & Subtitle Banner */}
-                {(activeSpreadStyle.heading || activeSpreadStyle.subtitle) && (
-                  <header
-                    className={`mb-5 pb-3 border-b text-center ${
-                      darkPaper ? 'border-stone-700/70' : 'border-stone-300/60'
-                    }`}
-                  >
-                    {activeSpreadStyle.heading && (
-                      <h2
-                        className={`text-2xl sm:text-4xl leading-tight ${getFontClass(
-                          activeSpreadStyle.headingFont
-                        )} ${getInkColorClass(activeSpreadStyle.headingColor, darkPaper)}`}
-                      >
-                        {activeSpreadStyle.heading}
-                      </h2>
-                    )}
-                    {activeSpreadStyle.subtitle && (
-                      <p
-                        className={`text-xs sm:text-sm mt-1 ${
-                          darkPaper ? 'text-stone-300' : 'text-stone-600'
-                        }`}
-                      >
-                        {activeSpreadStyle.subtitle}
-                      </p>
-                    )}
-                  </header>
+                {/* Free-placed Draggable Text Notes, BD/Manga Bubbles, SFX & 28 Illustrated SVG Stickers */}
+                <BookSpreadOverlayLayer
+                  customization={activeSpreadStyle}
+                  isEditing={pageStudioOpen}
+                  darkPaper={darkPaper}
+                  onChange={handleUpdateActiveSpreadStyle}
+                />
+
+                {/* Interactive Physical Corner-Curl ("Dog-Ear") Page Turn Triggers */}
+                {canGoPrev && !pageStudioOpen && (
+                  <button
+                    type="button"
+                    onClick={handlePrevSpread}
+                    title="Tourner vers la page précédente"
+                    aria-label="Tourner vers la page précédente"
+                    className="hidden sm:block absolute bottom-10 left-0 z-30 book-corner-curl-left rounded-tr-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                )}
+                {canGoNext && !pageStudioOpen && (
+                  <button
+                    type="button"
+                    onClick={handleNextSpread}
+                    title="Tourner vers la page suivante"
+                    aria-label="Tourner vers la page suivante"
+                    className="hidden sm:block absolute bottom-10 right-0 z-30 book-corner-curl-right rounded-tl-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
                 )}
 
-                {currentSpread.kind === 'feature_with_refs' ? (
+                {/* SPREAD CONTENT */}
+                <div
+                  className={`relative z-10 flex-1 flex flex-col ${
+                    isFreeCollage ? 'p-3 sm:p-5 lg:p-6' : 'p-5 sm:p-8 lg:px-12 lg:py-9'
+                  }`}
+                >
+                  {/* Optional Custom Page Title & Subtitle Banner */}
+                  {(activeSpreadStyle.heading || activeSpreadStyle.subtitle) && (
+                    <header
+                      className={`mb-4 pb-2.5 border-b text-center ${
+                        darkPaper ? 'border-stone-700/70' : 'border-stone-300/60'
+                      }`}
+                    >
+                      {activeSpreadStyle.heading && (
+                        <h2
+                          className={`text-2xl sm:text-4xl leading-tight ${getFontClass(
+                            activeSpreadStyle.headingFont
+                          )} ${getInkColorClass(activeSpreadStyle.headingColor, darkPaper)}`}
+                        >
+                          {activeSpreadStyle.heading}
+                        </h2>
+                      )}
+                      {activeSpreadStyle.subtitle && (
+                        <p
+                          className={`text-xs sm:text-sm mt-1 ${
+                            darkPaper ? 'text-stone-300' : 'text-stone-600'
+                          }`}
+                        >
+                          {activeSpreadStyle.subtitle}
+                        </p>
+                      )}
+                    </header>
+                  )}
+
+                  {isFreeCollage ? (
+                    /* TRUE FREEFORM A4 COLLAGE CANVAS: Drag, resize, rotate & layer drawings anywhere on the double A4 sheet */
+                    <div className="flex-1 flex flex-col gap-3 min-h-[430px]">
+                      <SketchbookFreeCollageCanvas
+                        entries={freeCollageItems}
+                        savedFrames={activeSpreadStyle.drawingFrames}
+                        bookLinks={bookLinks}
+                        bookStyle={bookStyle}
+                        isEditing={pageStudioOpen}
+                        darkPaper={darkPaper}
+                        onCommitFrames={(nextFrames: Record<string, BookFreeFrame>) =>
+                          handleUpdateActiveSpreadStyle({
+                            ...activeSpreadStyle,
+                            layout: 'free_collage',
+                            drawingFrames: nextFrames,
+                          })
+                        }
+                        onOpenCrop={(key) => {
+                          const found = spreadEntriesFlat.find((e) => e.drawingKey === key);
+                          if (found) openLinkEditor(found, 'crop');
+                        }}
+                        onOpenStyle={(key) => {
+                          const found = spreadEntriesFlat.find((e) => e.drawingKey === key);
+                          if (found) openLinkEditor(found, 'collage');
+                        }}
+                        onOpenZoom={(key) => {
+                          const found = spreadEntriesFlat.find((e) => e.drawingKey === key);
+                          if (found) openEntryZoom(found);
+                        }}
+                      />
+
+                      {currentSpread.kind === 'feature_with_refs' &&
+                        currentSpread.entry.references.length > 0 && (
+                          <div
+                            className={`pt-2 border-t flex items-center gap-2.5 overflow-x-auto ${
+                              darkPaper ? 'border-stone-700/70' : 'border-stone-200/80'
+                            }`}
+                          >
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                                darkPaper ? 'text-stone-400' : 'text-stone-500'
+                              }`}
+                            >
+                              Modèles liés ({currentSpread.entry.references.length})
+                            </span>
+                            {currentSpread.entry.references.map((ref) => (
+                              <button
+                                key={ref.id}
+                                type="button"
+                                onClick={() => openRefZoom(ref, currentSpread.entry.id)}
+                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-white/90 hover:bg-white border border-stone-300 text-[11px] font-medium text-stone-800 shrink-0 cursor-pointer shadow-xs"
+                              >
+                                {ref.src && (
+                                  <img
+                                    src={ref.src}
+                                    alt={ref.label}
+                                    referrerPolicy="no-referrer"
+                                    className="w-6 h-6 rounded-[2px] object-cover"
+                                  />
+                                )}
+                                <span className="max-w-[110px] truncate">{ref.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                  ) : currentSpread.kind === 'feature_with_refs' ? (
                   /* FEATURE SPREAD: Drawing prominent with its reference images arranged AROUND it */
                   (() => {
                     const { entry } = currentSpread;
@@ -2238,12 +2368,6 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     const heroPolaroid = heroStyle.frameStyle === 'polaroid';
                     const heroCorners = heroStyle.frameStyle === 'photo_corners';
                     const heroFrameClass = getFrameWrapperClasses(heroStyle.frameStyle, false);
-                    const heroPanX = (50 - heroStyle.imagePosX) * 0.65;
-                    const heroPanY = (50 - heroStyle.imagePosY) * 0.65;
-                    const heroHasTransform =
-                      heroStyle.imageZoom > 1 ||
-                      (heroStyle.imageFit === 'contain' &&
-                        (heroStyle.imagePosX !== 50 || heroStyle.imagePosY !== 50));
 
                     return (
                       <div className="space-y-6 flex-1 flex flex-col justify-center">
@@ -2408,33 +2532,20 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                                 >
                                   {entry.src ? (
                                     <>
-                                      <img
+                                      <CroppedDrawingImage
                                         src={entry.src}
                                         alt={heroDisplayTitle}
-                                        referrerPolicy="no-referrer"
-                                        className={`w-full h-full ${
-                                          heroStyle.imageFit === 'cover'
-                                            ? 'object-cover'
-                                            : 'object-contain'
-                                        } rounded-[2px] transition-transform duration-300 ${
-                                          !heroHasTransform ? 'group-hover:scale-[1.015]' : ''
-                                        }`}
-                                        style={{
-                                          objectPosition: `${heroStyle.imagePosX}% ${heroStyle.imagePosY}%`,
-                                          transform: heroHasTransform
-                                            ? `scale(${heroStyle.imageZoom}) translate(${heroPanX}%, ${heroPanY}%)`
-                                            : undefined,
-                                          filter: getImageFilterCss(heroStyle.imageFilter),
-                                        }}
+                                        styleConfig={heroStyle}
+                                        fillHeight={heroStyle.aspectRatio !== 'free'}
                                       />
                                       {heroStyle.characterName && (
                                         <span
-                                          className={`pointer-events-none absolute bottom-3 left-3 max-w-[78%] truncate px-3 py-1 bg-stone-950/90 text-amber-300 border border-amber-300/40 rounded-xs text-sm shadow-md ${heroFontClass}`}
+                                          className={`pointer-events-none absolute bottom-3 left-3 z-20 max-w-[78%] truncate px-3 py-1 bg-stone-950/90 text-amber-300 border border-amber-300/40 rounded-xs text-sm shadow-md ${heroFontClass}`}
                                         >
                                           {heroStyle.characterName}
                                         </span>
                                       )}
-                                      <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/85 text-white text-xs font-semibold shadow-md">
+                                      <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/85 text-white text-xs font-semibold shadow-md">
                                         <ZoomIn className="w-3.5 h-3.5" />
                                         <span>Zoomer</span>
                                       </span>
@@ -2677,67 +2788,140 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 )}
               </div>
 
-              {/* Bottom Paper Folio Strip with Page Numbers & Direct Page Studio Toggle */}
-              <div
-                className={`relative z-20 px-5 sm:px-10 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
-                  darkPaper
-                    ? 'border-stone-700/75 text-stone-400'
-                    : 'border-stone-200/75 text-stone-500'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={handlePrevSpread}
-                  disabled={!canGoPrev}
-                  className={`inline-flex items-center gap-1.5 py-1 pr-2 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default ${
-                    darkPaper ? 'hover:text-white' : 'hover:text-stone-950'
+                {/* Bottom Paper Folio Strip with Page Numbers, A4 Cue & Quick Collage / Page Studio Toggle */}
+                <div
+                  className={`relative z-20 px-5 sm:px-10 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
+                    darkPaper
+                      ? 'border-stone-700/75 text-stone-400'
+                      : 'border-stone-200/75 text-stone-500'
                   }`}
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  <span>p. {String(currentSpread.pageStart).padStart(2, '0')}</span>
-                </button>
-
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`hidden md:inline font-sans text-[11px] truncate max-w-[260px] ${
-                      darkPaper ? 'text-stone-400' : 'text-stone-400'
-                    }`}
-                  >
-                    {bookHeadline} · {filterSubtitle}
-                  </span>
                   <button
                     type="button"
-                    onClick={() => setPageStudioOpen((v) => !v)}
-                    className={`font-sans inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                      pageStudioOpen
-                        ? 'bg-amber-400 text-stone-950 shadow-xs'
-                        : darkPaper
-                          ? 'bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-600'
-                          : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
+                    onClick={handlePrevSpread}
+                    disabled={!canGoPrev}
+                    className={`inline-flex items-center gap-1.5 py-1 pr-2 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default ${
+                      darkPaper ? 'hover:text-white' : 'hover:text-stone-950'
                     }`}
                   >
-                    <Palette className="w-3.5 h-3.5" />
-                    <span>
-                      {pageStudioOpen ? 'Fermer l’atelier de page' : 'Décorer cette page'}
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>p. {String(currentSpread.pageStart).padStart(2, '0')}</span>
+                  </button>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <span
+                      className={`hidden md:inline font-mono text-[10px] tracking-wide ${
+                        darkPaper ? 'text-stone-500' : 'text-stone-400'
+                      }`}
+                    >
+                      A4 · 210 × 297 mm
                     </span>
-                    {spreadDecorCount > 0 && !pageStudioOpen && (
-                      <span className="font-mono text-[10px] opacity-80">({spreadDecorCount})</span>
-                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isFreeCollage) {
+                          handleUpdateActiveSpreadStyle({
+                            ...activeSpreadStyle,
+                            layout: 'auto',
+                          });
+                        } else {
+                          handleUpdateActiveSpreadStyle({
+                            ...activeSpreadStyle,
+                            layout: 'free_collage',
+                          });
+                          setPageStudioOpen(true);
+                        }
+                      }}
+                      title="Placer, redimensionner et incliner librement vos dessins sur la double feuille A4"
+                      className={`font-sans inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        isFreeCollage
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : darkPaper
+                            ? 'bg-stone-800 hover:bg-stone-700 text-sky-300 border border-stone-600'
+                            : 'bg-blue-50 hover:bg-blue-100 text-blue-950 border border-blue-200'
+                      }`}
+                    >
+                      <Move className="w-3.5 h-3.5" />
+                      <span>{isFreeCollage ? 'Collage libre A4 actif' : 'Collage libre A4'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPageStudioOpen((v) => !v)}
+                      className={`font-sans inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        pageStudioOpen
+                          ? 'bg-amber-400 text-stone-950 shadow-xs'
+                          : darkPaper
+                            ? 'bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-600'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
+                      }`}
+                    >
+                      <Palette className="w-3.5 h-3.5" />
+                      <span>
+                        {pageStudioOpen ? 'Fermer l’atelier de page' : 'Décorer cette page'}
+                      </span>
+                      {spreadDecorCount > 0 && !pageStudioOpen && (
+                        <span className="font-mono text-[10px] opacity-80">
+                          ({spreadDecorCount})
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleNextSpread}
+                    disabled={!canGoNext}
+                    className={`inline-flex items-center gap-1.5 py-1 pl-2 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default ${
+                      darkPaper ? 'hover:text-white' : 'hover:text-stone-950'
+                    }`}
+                  >
+                    <span>p. {String(currentSpread.pageEnd).padStart(2, '0')}</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleNextSpread}
-                  disabled={!canGoNext}
-                  className={`inline-flex items-center gap-1.5 py-1 pl-2 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default ${
-                    darkPaper ? 'hover:text-white' : 'hover:text-stone-950'
-                  }`}
-                >
-                  <span>p. {String(currentSpread.pageEnd).padStart(2, '0')}</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
               </div>
+
+              {/* REALISTIC 3D PAGE-TURN ANIMATION OVERLAY (swings around the center spiral spine) */}
+              {isFlipping && (
+                <div
+                  key={`flip3d-${turnAnimNonce}`}
+                  aria-hidden="true"
+                  className="hidden lg:block pointer-events-none absolute inset-0 z-40"
+                >
+                  {/* Sweeping cast shadow on the open spread */}
+                  <div className="book-flip-shadow-sweep absolute inset-0 rounded-md bg-gradient-to-r from-black/10 via-black/35 to-black/10" />
+
+                  {/* Turning A4 Paper Leaf with distinct front & back faces */}
+                  <div
+                    className={`absolute inset-y-0 w-1/2 ${
+                      isFlipping === 'next'
+                        ? 'left-1/2 book-flip-leaf-next'
+                        : 'left-0 book-flip-leaf-prev'
+                    }`}
+                  >
+                    <div
+                      className={`book-flip-face-front rounded-r-md border ${
+                        darkPaper
+                          ? 'bg-gradient-to-r from-[#27272c] via-[#2e2e34] to-[#202024] border-stone-600/80'
+                          : 'bg-gradient-to-r from-[#f1ebdc] via-[#fdfbf6] to-[#efe8d8] border-stone-300/90'
+                      } shadow-[0_12px_32px_rgba(0,0,0,0.28)]`}
+                    >
+                      <div className="absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-black/12 to-transparent" />
+                    </div>
+                    <div
+                      className={`book-flip-face-back rounded-l-md border ${
+                        darkPaper
+                          ? 'bg-gradient-to-l from-[#252529] via-[#2c2c32] to-[#1e1e22] border-stone-600/80'
+                          : 'bg-gradient-to-l from-[#ede5d4] via-[#fbf8f0] to-[#f4efe3] border-stone-300/90'
+                      } shadow-[0_12px_32px_rgba(0,0,0,0.28)]`}
+                    >
+                      <div className="absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-black/14 to-transparent" />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div
@@ -2919,6 +3103,56 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Reliable Cloud/Local Book Save Status + Manual Save Trigger */}
+          {onForceSaveBook && (
+            <button
+              type="button"
+              onClick={() => void onForceSaveBook()}
+              disabled={bookSaveStatus === 'saving'}
+              title={
+                bookSaveError ||
+                (firestoreConnected
+                  ? 'Toutes vos modifications du book sont synchronisées dans le Cloud. Cliquez pour forcer une sauvegarde immédiate.'
+                  : 'Modifications enregistrées sur cet appareil. Connectez-vous pour synchroniser dans le Cloud.')
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                bookSaveStatus === 'error'
+                  ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-800'
+                  : bookSaveStatus === 'saving'
+                    ? 'bg-blue-50 border-blue-200 text-blue-800'
+                    : bookSaveStatus === 'saved'
+                      ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                      : 'bg-white hover:bg-zinc-100 border-zinc-200 text-zinc-800'
+              }`}
+            >
+              {bookSaveStatus === 'saving' ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Enregistrement…</span>
+                </>
+              ) : bookSaveStatus === 'error' ? (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  <span>Réessayer</span>
+                </>
+              ) : bookSaveStatus === 'saved' ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Enregistré Cloud</span>
+                </>
+              ) : bookSaveStatus === 'local_only' ? (
+                <>
+                  <CloudOff className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Enregistré (local)</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5 text-zinc-600" />
+                  <span>Enregistrer</span>
+                </>
+              )}
+            </button>
+          )}
           {zoomSlides.length > 0 && (
             <button
               type="button"
@@ -2960,6 +3194,35 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
           </button>
         </div>
       </section>
+
+      {bookSaveError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-900">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span className="font-medium">{bookSaveError}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {onForceSaveBook && (
+              <button
+                type="button"
+                onClick={() => void onForceSaveBook()}
+                className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold cursor-pointer"
+              >
+                Réessayer
+              </button>
+            )}
+            {onReconnectCloud && (
+              <button
+                type="button"
+                onClick={onReconnectCloud}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-300 text-rose-900 font-semibold cursor-pointer"
+              >
+                Reconnecter le Cloud
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Interactive Filter & Presentation Toolbar */}
       <section

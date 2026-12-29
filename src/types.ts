@@ -304,21 +304,61 @@ export type BookFrameStyle =
   | 'vintage_stamp'
   | 'kraft_mat'
   | 'comic_ink'
-  | 'sketch_double';
+  | 'sketch_double'
+  | 'manga_action'
+  | 'comic_halftone';
 
 export type BookImageFit = 'contain' | 'cover';
 
-export type BookAspectRatio = '4/3' | '1/1' | '3/4' | '16/9';
+export type BookAspectRatio = 'free' | 'a4' | '4/3' | '1/1' | '3/4' | '16/9';
 
-export type BookImageFilter = 'none' | 'crisp_ink' | 'warm_paper' | 'vintage' | 'bw_ink';
+export type BookImageFilter =
+  | 'none'
+  | 'crisp_ink'
+  | 'warm_paper'
+  | 'vintage'
+  | 'bw_ink'
+  | 'manga_ink'
+  | 'manga_screentone'
+  | 'comic_pop';
 
 export type BookFontStyle = 'display' | 'handwritten' | 'comic' | 'marker' | 'serif' | 'mono';
 
-export type BookPaperTheme = 'cream' | 'dot_grid' | 'graph' | 'kraft' | 'charcoal';
+export type BookPaperTheme =
+  | 'cream'
+  | 'dot_grid'
+  | 'graph'
+  | 'kraft'
+  | 'charcoal'
+  | 'manga_sheet'
+  | 'comic_grid';
 
-export type BookSpreadLayout = 'auto' | 'scrapbook' | 'hero_left' | 'magazine' | 'grid';
+export type BookSpreadLayout =
+  | 'auto'
+  | 'free_collage'
+  | 'scrapbook'
+  | 'hero_left'
+  | 'magazine'
+  | 'grid';
 
-export type BookTextBoxStyle = 'plain' | 'ribbon' | 'postit' | 'speech_bubble' | 'comic_burst';
+export type BookSpreadEffect =
+  | 'none'
+  | 'manga_speedlines'
+  | 'manga_focus_burst'
+  | 'comic_halftone'
+  | 'manga_diagonal_slash'
+  | 'sparkle_shoujo';
+
+export type BookTextBoxStyle =
+  | 'plain'
+  | 'ribbon'
+  | 'postit'
+  | 'speech_bubble'
+  | 'thought_bubble'
+  | 'shout_bubble'
+  | 'narration_box'
+  | 'comic_burst'
+  | 'sfx_manga';
 
 export type BookInkColor = 'ink' | 'cobalt' | 'crimson' | 'emerald' | 'amber' | 'violet' | 'white';
 
@@ -338,11 +378,34 @@ export type BookStickerId =
   | 'paw_print'
   | 'stamp_carnage'
   | 'stamp_no_eraser'
-  | 'sparkle_trio';
+  | 'sparkle_trio'
+  | 'manga_sweat'
+  | 'manga_anger'
+  | 'manga_spark'
+  | 'manga_shock'
+  | 'sfx_bam'
+  | 'sfx_whoosh'
+  | 'sfx_zap'
+  | 'sfx_crack'
+  | 'speech_exclamation'
+  | 'ribbon_banner'
+  | 'tape_corner_deco'
+  | 'star_manga';
 
 export type BookSortMode = 'newest' | 'oldest' | 'custom';
 
 export type BookPresentationStyle = 'classic' | 'collage';
+
+export type BookSaveStatus = 'idle' | 'saving' | 'saved' | 'local_only' | 'error';
+
+export interface BookFreeFrame {
+  x: number;
+  y: number;
+  w: number;
+  h?: number;
+  rotate: number;
+  z: number;
+}
 
 export interface BookPageTextNote {
   id: string;
@@ -354,6 +417,7 @@ export interface BookPageTextNote {
   x: number;
   y: number;
   rotate: number;
+  z?: number;
 }
 
 export interface BookPageSticker {
@@ -363,15 +427,18 @@ export interface BookPageSticker {
   y: number;
   scale: number;
   rotate: number;
+  z?: number;
 }
 
 export interface BookSpreadCustomization {
   paper?: BookPaperTheme;
   layout?: BookSpreadLayout;
+  fx?: BookSpreadEffect;
   heading?: string;
   subtitle?: string;
   headingFont?: BookFontStyle;
   headingColor?: BookInkColor;
+  drawingFrames?: Record<string, BookFreeFrame>;
   notes?: BookPageTextNote[];
   stickers?: BookPageSticker[];
 }
@@ -393,6 +460,11 @@ export interface BookDrawingLink {
   imageZoom?: number;
   imagePosX?: number;
   imagePosY?: number;
+  cropLeft?: number;
+  cropTop?: number;
+  cropRight?: number;
+  cropBottom?: number;
+  imageRotate?: 0 | 90 | 180 | 270;
   aspectRatio?: BookAspectRatio;
   imageFilter?: BookImageFilter;
   customTitle?: string;
@@ -411,6 +483,7 @@ export interface BookLayoutConfig {
   pageBreakBeforeKeys: string[];
   spreadStyles?: Record<string, BookSpreadCustomization>;
 }
+
 
 
 

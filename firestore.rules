@@ -584,10 +584,14 @@ service cloud.firestore {
             || (
               docId == 'bookLinks'
               && isValidBookLinksDoc(incoming(), userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['links', 'updatedAt'])
             )
             || (
               docId == 'bookLayout'
               && isValidBookLayoutDoc(incoming(), userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'sortMode', 'bookStyle', 'customOrder', 'pageBreakBeforeKeys', 'spreadStyles', 'updatedAt'
+              ])
             )
           );
 

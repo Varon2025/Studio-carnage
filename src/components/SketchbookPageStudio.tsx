@@ -1,17 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Cloud,
+  CloudOff,
   LayoutGrid,
+  Loader2,
   Minus,
   Move,
   Palette,
+  Pencil,
   Plus,
   RotateCcw,
   RotateCw,
+  Save,
   Sparkles,
   Sticker,
   Trash2,
   Type,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BookFontStyle,
@@ -19,7 +29,9 @@ import {
   BookPageSticker,
   BookPageTextNote,
   BookPaperTheme,
+  BookSaveStatus,
   BookSpreadCustomization,
+  BookSpreadEffect,
   BookSpreadLayout,
   BookStickerId,
   BookTextBoxStyle,
@@ -32,16 +44,22 @@ import {
   getInkColorClass,
   INK_COLOR_OPTIONS,
   PAPER_THEME_OPTIONS,
+  SPREAD_EFFECT_OPTIONS,
   SPREAD_LAYOUT_OPTIONS,
   TEXT_BOX_STYLE_OPTIONS,
 } from './SketchbookStickers';
 
-type StudioTab = 'layout' | 'heading' | 'text' | 'stickers';
+type StudioTab = 'layout' | 'fx' | 'text' | 'stickers' | 'heading';
 
 interface SketchbookPageStudioProps {
   spreadLabel: string;
   customization: BookSpreadCustomization;
   isMultiDrawingSpread: boolean;
+  bookSaveStatus?: BookSaveStatus;
+  bookSaveError?: string | null;
+  firestoreConnected?: boolean;
+  onForceSave?: () => void;
+  onResetFreeFrames?: () => void;
   onChange: (next: BookSpreadCustomization) => void;
   onClose: () => void;
 }
@@ -50,20 +68,29 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
   spreadLabel,
   customization,
   isMultiDrawingSpread,
+  bookSaveStatus = 'idle',
+  bookSaveError = null,
+  firestoreConnected = false,
+  onForceSave,
+  onResetFreeFrames,
   onChange,
   onClose,
 }) => {
   const [tab, setTab] = useState<StudioTab>('layout');
   const [noteText, setNoteText] = useState('');
-  const [noteFont, setNoteFont] = useState<BookFontStyle>('handwritten');
+  const [noteFont, setNoteFont] = useState<BookFontStyle>('comic');
   const [noteColor, setNoteColor] = useState<BookInkColor>('ink');
-  const [noteStyle, setNoteStyle] = useState<BookTextBoxStyle>('ribbon');
+  const [noteStyle, setNoteStyle] = useState<BookTextBoxStyle>('speech_bubble');
   const [noteSize, setNoteSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const [stickerCat, setStickerCat] = useState<'all' | 'bd' | 'atelier' | 'tampon'>('all');
 
   const currentPaper: BookPaperTheme = customization.paper ?? 'cream';
   const currentLayout: BookSpreadLayout = customization.layout ?? 'auto';
+  const currentFx: BookSpreadEffect = customization.fx ?? 'none';
   const notes = customization.notes ?? [];
   const stickers = customization.stickers ?? [];
+  const hasFreeFrames =
+    customization.drawingFrames && Object.keys(customization.drawingFrames).length > 0;
 
   const updateField = (patch: Partial<BookSpreadCustomization>) => {
     onChange({
@@ -72,22 +99,32 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
     });
   };
 
-  const handleAddNote = (overrideText?: string) => {
+  const handleAddNote = (
+    overrideText?: string,
+    overrideStyle?: BookTextBoxStyle,
+    overrideFont?: BookFontStyle
+  ) => {
     const text = (overrideText ?? noteText).trim();
     if (!text) return;
     const count = notes.length;
+    const chosenStyle = overrideStyle ?? noteStyle;
+    const chosenFont = overrideFont ?? noteFont;
     const newNote: BookPageTextNote = {
       id: `note_${Date.now().toString(36)}_${count}`,
-      text: text.slice(0, 120),
-      font: noteFont,
-      color: currentPaper === 'charcoal' && noteColor === 'ink' && noteStyle === 'plain' ? 'white' : noteColor,
-      style: noteStyle,
+      text: text.slice(0, 140),
+      font: chosenFont,
+      color:
+        currentPaper === 'charcoal' && noteColor === 'ink' && (chosenStyle === 'plain' || chosenStyle === 'sfx_manga')
+          ? 'white'
+          : noteColor,
+      style: chosenStyle,
       size: noteSize,
       x: 24 + ((count * 17) % 52),
       y: 16 + ((count * 13) % 56),
-      rotate: count % 2 === 0 ? -3 : 3,
+      rotate: chosenStyle === 'sfx_manga' ? -9 : count % 2 === 0 ? -3 : 3,
+      z: 32 + count,
     };
-    updateField({ notes: [...notes, newNote].slice(0, 12) });
+    updateField({ notes: [...notes, newNote].slice(0, 16) });
     if (!overrideText) setNoteText('');
   };
 
@@ -100,14 +137,17 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
       y: 18 + ((count * 15) % 60),
       scale: 1,
       rotate: count % 2 === 0 ? -8 : 8,
+      z: 35 + count,
     };
-    updateField({ stickers: [...stickers, newSticker].slice(0, 16) });
+    updateField({ stickers: [...stickers, newSticker].slice(0, 24) });
   };
 
   const handleClearDecor = () => {
     onChange({
       paper: customization.paper,
       layout: customization.layout,
+      fx: 'none',
+      drawingFrames: customization.drawingFrames,
       heading: undefined,
       subtitle: undefined,
       headingFont: undefined,
@@ -120,12 +160,13 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
   const hasDecorItems =
     Boolean(customization.heading) ||
     Boolean(customization.subtitle) ||
+    currentFx !== 'none' ||
     notes.length > 0 ||
     stickers.length > 0;
 
   return (
     <div className="rounded-2xl border border-stone-300 bg-white/95 backdrop-blur-sm shadow-[0_14px_34px_rgba(24,24,27,0.12)] p-3 sm:p-4 space-y-3">
-      {/* Top Header + Tabs */}
+      {/* Top Header + Save Status + Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-amber-100 text-amber-800 border border-amber-300 shrink-0">
@@ -133,28 +174,77 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
           </span>
           <div className="min-w-0">
             <p className="text-xs sm:text-sm font-display font-bold text-stone-900 truncate">
-              Atelier de page · {spreadLabel}
+              Atelier Collage A4 · {spreadLabel}
             </p>
             <p className="text-[11px] text-stone-500">
-              Glisse directement tes textes et stickers sur la double page ci-dessous
+              {currentLayout === 'free_collage'
+                ? 'Glisse tes dessins, textes et stickers partout sur la double feuille A4'
+                : 'Personnalise le papier A4, les effets BD/Manga, textes et stickers'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Honest Save Status Cue */}
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+              bookSaveStatus === 'saving'
+                ? 'bg-blue-50 text-blue-700'
+                : bookSaveStatus === 'saved'
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : bookSaveStatus === 'error'
+                    ? 'bg-rose-50 text-rose-700'
+                    : bookSaveStatus === 'local_only'
+                      ? 'bg-amber-50 text-amber-800'
+                      : 'bg-stone-100 text-stone-600'
+            }`}
+          >
+            {bookSaveStatus === 'saving' && <Loader2 className="w-3 h-3 animate-spin" />}
+            {bookSaveStatus === 'saved' && <Check className="w-3 h-3" />}
+            {bookSaveStatus === 'error' && <AlertCircle className="w-3 h-3" />}
+            {bookSaveStatus === 'local_only' && <CloudOff className="w-3 h-3" />}
+            {bookSaveStatus === 'idle' && <Cloud className="w-3 h-3" />}
+            <span>
+              {bookSaveStatus === 'saving'
+                ? 'Enregistrement…'
+                : bookSaveStatus === 'saved'
+                  ? 'Enregistré ✓'
+                  : bookSaveStatus === 'error'
+                    ? 'Erreur cloud'
+                    : bookSaveStatus === 'local_only'
+                      ? 'Local (clique Enregistrer)'
+                      : firestoreConnected
+                        ? 'Synchro auto'
+                        : 'Sauvegarde locale'}
+            </span>
+          </span>
+
+          {onForceSave && (
+            <button
+              type="button"
+              onClick={onForceSave}
+              disabled={bookSaveStatus === 'saving'}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Enregistrer
+            </button>
+          )}
+
           {hasDecorItems && (
             <button
               type="button"
               onClick={handleClearDecor}
-              className="px-2.5 py-1.5 rounded-lg border border-stone-200 text-stone-600 hover:text-rose-700 hover:border-rose-200 hover:bg-rose-50 text-[11px] font-semibold transition-colors"
+              className="px-2.5 py-1.5 rounded-lg border border-stone-200 text-stone-600 hover:text-rose-700 hover:border-rose-200 hover:bg-rose-50 text-[11px] font-semibold transition-colors cursor-pointer"
             >
               Effacer décors
             </button>
           )}
+
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800 text-xs font-semibold transition-colors"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800 text-xs font-semibold transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
             Terminer
@@ -162,36 +252,45 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
         </div>
       </div>
 
-      {/* Mode Tabs */}
+      {bookSaveError && (
+        <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+          {bookSaveError}
+        </p>
+      )}
+
+      {/* Mode Tabs (5 Tabs) */}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={() => setTab('layout')}
-          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border ${
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer ${
             tab === 'layout'
               ? 'bg-stone-900 text-white border-stone-900'
               : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
           }`}
         >
           <LayoutGrid className="w-3.5 h-3.5" />
-          Papier &amp; Mise en page
+          Feuille A4 &amp; Collage
         </button>
         <button
           type="button"
-          onClick={() => setTab('heading')}
-          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border ${
-            tab === 'heading'
+          onClick={() => setTab('fx')}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer ${
+            tab === 'fx'
               ? 'bg-stone-900 text-white border-stone-900'
               : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
           }`}
         >
-          <Palette className="w-3.5 h-3.5" />
-          Titre de page
+          <Zap className="w-3.5 h-3.5" />
+          Effets BD / Manga
+          {currentFx !== 'none' && (
+            <span className="w-2 h-2 rounded-full bg-amber-400" />
+          )}
         </button>
         <button
           type="button"
           onClick={() => setTab('text')}
-          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border ${
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer ${
             tab === 'text'
               ? 'bg-stone-900 text-white border-stone-900'
               : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
@@ -206,108 +305,380 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
         <button
           type="button"
           onClick={() => setTab('stickers')}
-          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border ${
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer ${
             tab === 'stickers'
               ? 'bg-stone-900 text-white border-stone-900'
               : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
           }`}
         >
           <Sticker className="w-3.5 h-3.5" />
-          Stickers
+          Stickers ({BOOK_STICKERS.length})
           {stickers.length > 0 && (
             <span className="ml-0.5 text-[10px] font-mono opacity-80">({stickers.length})</span>
           )}
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('heading')}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer ${
+            tab === 'heading'
+              ? 'bg-stone-900 text-white border-stone-900'
+              : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+          }`}
+        >
+          <Palette className="w-3.5 h-3.5" />
+          Titre de page
+        </button>
       </div>
 
-      {/* TAB 1: Paper texture + Multi-drawing spread layout */}
+      {/* TAB 1: A4 Paper texture + Free Collage & Spread Layouts */}
       {tab === 'layout' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
-          <div className="space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-              Texture du papier
-            </p>
-            <div className="grid grid-cols-5 gap-2">
-              {PAPER_THEME_OPTIONS.map((paper) => {
-                const active = currentPaper === paper.id;
-                return (
-                  <button
-                    key={paper.id}
-                    type="button"
-                    onClick={() => updateField({ paper: paper.id })}
-                    className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border text-center transition-all ${
-                      active
-                        ? 'border-stone-900 ring-2 ring-stone-900/15 bg-stone-50'
-                        : 'border-stone-200 hover:border-stone-400 bg-white'
-                    }`}
-                  >
-                    <span
-                      className={`w-full h-8 rounded-md border border-stone-300/80 ${paper.swatchClass}`}
-                    />
-                    <span className="text-[11px] font-semibold text-stone-800 leading-tight">
-                      {paper.label}
-                    </span>
-                  </button>
-                );
-              })}
+        <div className="space-y-4 pt-1">
+          {/* Prominent 1-Click Free Collage Toggle Banner */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border-2 transition-colors ${
+              currentLayout === 'free_collage'
+                ? 'border-blue-600 bg-blue-50/70'
+                : 'border-stone-200 bg-stone-50/80'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-stone-900 flex items-center gap-1.5">
+                <Move className="w-3.5 h-3.5 text-blue-700" />
+                <span>Collage libre sur feuille A4</span>
+              </p>
+              <p className="text-[11px] text-stone-600 mt-0.5">
+                {currentLayout === 'free_collage'
+                  ? 'Actif ! Glisse chaque dessin où tu veux sur la double page, redimensionne par les coins et gère les plans.'
+                  : 'Active ce mode pour placer, redimensionner et superposer librement tes dessins sur la feuille A4.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {currentLayout === 'free_collage' && hasFreeFrames && onResetFreeFrames && (
+                <button
+                  type="button"
+                  onClick={onResetFreeFrames}
+                  className="px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
+                >
+                  Réinitialiser positions
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  updateField({
+                    layout: currentLayout === 'free_collage' ? 'auto' : 'free_collage',
+                  })
+                }
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  currentLayout === 'free_collage'
+                    ? 'bg-stone-900 text-white hover:bg-stone-800'
+                    : 'bg-blue-700 text-white hover:bg-blue-800'
+                }`}
+              >
+                {currentLayout === 'free_collage' ? 'Collage libre actif ✓' : 'Activer Collage libre A4'}
+              </button>
             </div>
           </div>
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-2">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                Disposition des dessins
+                Papier de la feuille A4
               </p>
-              {!isMultiDrawingSpread && (
-                <span className="text-[11px] text-stone-400">
-                  Idéal avec 2+ dessins sur la double page
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {SPREAD_LAYOUT_OPTIONS.map((opt) => {
-                const active = currentLayout === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => updateField({ layout: opt.id })}
-                    className={`flex flex-col items-start p-2.5 rounded-xl border text-left transition-all ${
-                      active
-                        ? 'border-stone-900 bg-stone-900 text-white'
-                        : 'border-stone-200 bg-white text-stone-800 hover:border-stone-400'
-                    }`}
-                  >
-                    <span className="text-xs font-bold leading-tight">{opt.label}</span>
-                    <span
-                      className={`text-[10px] mt-0.5 leading-tight ${
-                        active ? 'text-stone-300' : 'text-stone-500'
+              <div className="grid grid-cols-4 sm:grid-cols-7 lg:grid-cols-4 gap-2">
+                {PAPER_THEME_OPTIONS.map((paper) => {
+                  const active = currentPaper === paper.id;
+                  return (
+                    <button
+                      key={paper.id}
+                      type="button"
+                      onClick={() => updateField({ paper: paper.id })}
+                      className={`flex flex-col items-center gap-1 p-1.5 rounded-xl border text-center transition-all cursor-pointer ${
+                        active
+                          ? 'border-stone-900 ring-2 ring-stone-900/15 bg-stone-50'
+                          : 'border-stone-200 hover:border-stone-400 bg-white'
                       }`}
                     >
-                      {opt.hint}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span
+                        className={`w-full h-7 rounded-md border border-stone-300/80 ${paper.swatchClass}`}
+                      />
+                      <span className="text-[10px] font-semibold text-stone-800 leading-tight">
+                        {paper.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                  Mise en page
+                </p>
+                {!isMultiDrawingSpread && currentLayout !== 'free_collage' && (
+                  <span className="text-[10px] text-stone-400">
+                    Libre A4 fonctionne même avec 1 dessin
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {SPREAD_LAYOUT_OPTIONS.map((opt) => {
+                  const active = currentLayout === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateField({ layout: opt.id })}
+                      className={`flex flex-col items-start p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        active
+                          ? 'border-stone-900 bg-stone-900 text-white'
+                          : 'border-stone-200 bg-white text-stone-800 hover:border-stone-400'
+                      }`}
+                    >
+                      <span className="text-xs font-bold leading-tight">{opt.label}</span>
+                      <span
+                        className={`text-[10px] mt-0.5 leading-tight ${
+                          active ? 'text-stone-300' : 'text-stone-500'
+                        }`}
+                      >
+                        {opt.hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: Spread Heading & Subtitle */}
+      {/* TAB 2: BD / MANGA FULL-SPREAD GRAPHIC EFFECTS */}
+      {tab === 'fx' && (
+        <div className="space-y-2.5 pt-1">
+          <p className="text-[11px] text-stone-600">
+            Ajoute un effet graphique BD ou Manga sur toute la double page A4 (lignes de vitesse, impact radial, trame Ben-Day…)
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {SPREAD_EFFECT_OPTIONS.map((opt) => {
+              const active = currentFx === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateField({ fx: opt.id })}
+                  className={`flex flex-col items-start p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    active
+                      ? 'border-stone-950 bg-stone-950 text-white'
+                      : 'border-stone-200 bg-white text-stone-800 hover:border-stone-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold leading-tight">{opt.label}</span>
+                  <span
+                    className={`text-[10px] mt-0.5 leading-tight ${
+                      active ? 'text-stone-300' : 'text-stone-500'
+                    }`}
+                  >
+                    {opt.hint}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: Free-placed Text Notes, Character Tags, Manga SFX & Comic Bubbles */}
+      {tab === 'text' && (
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              maxLength={135}
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddNote();
+                }
+              }}
+              placeholder="Réplique BD, pensée, onomatopée (WHOOSH!), nom de personnage..."
+              className="flex-1 px-3 py-2 rounded-xl border border-stone-300 bg-stone-50 focus:bg-white focus:border-stone-900 outline-none text-sm text-stone-900"
+            />
+            <button
+              type="button"
+              disabled={!noteText.trim() || notes.length >= 16}
+              onClick={() => handleAddNote()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-stone-900 text-white hover:bg-stone-800 disabled:opacity-40 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Poser sur la page
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Box style (9 styles including BD/Manga bubbles & SFX) */}
+            <div className="flex flex-wrap items-center gap-1">
+              {TEXT_BOX_STYLE_OPTIONS.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setNoteStyle(st.id)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                    noteStyle === st.id
+                      ? 'bg-amber-100 border-amber-500 text-amber-950'
+                      : 'bg-white border-stone-200 text-stone-700 hover:border-stone-400'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Font */}
+            <div className="flex flex-wrap items-center gap-1">
+              {FONT_OPTIONS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setNoteFont(f.id)}
+                  className={`px-2.5 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${f.className} ${
+                    noteFont === f.id
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-white text-stone-800 border-stone-200 hover:border-stone-400'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Size */}
+            <div className="flex items-center gap-1 border border-stone-200 rounded-lg p-0.5 bg-stone-50">
+              {(['sm', 'md', 'lg'] as const).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => setNoteSize(sz)}
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase cursor-pointer ${
+                    noteSize === sz ? 'bg-stone-900 text-white' : 'text-stone-600'
+                  }`}
+                >
+                  {sz}
+                </button>
+              ))}
+            </div>
+
+            {/* Ink colors */}
+            <div className="flex items-center gap-1.5">
+              {INK_COLOR_OPTIONS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={c.label}
+                  onClick={() => setNoteColor(c.id)}
+                  className={`w-6 h-6 rounded-full transition-transform cursor-pointer ${c.swatchClass} ${
+                    noteColor === c.id ? 'ring-2 ring-offset-1 ring-stone-900 scale-110' : ''
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[11px] text-stone-500 mr-1">Idées BD / Manga :</span>
+            {[
+              { label: 'WHOOSH !', style: 'sfx_manga' as BookTextBoxStyle, font: 'comic' as BookFontStyle },
+              { label: 'PENDANT CE TEMPS...', style: 'narration_box' as BookTextBoxStyle, font: 'display' as BookFontStyle },
+              { label: 'NANI ?!', style: 'shout_bubble' as BookTextBoxStyle, font: 'comic' as BookFontStyle },
+              { label: 'Hmm... intéressant', style: 'thought_bubble' as BookTextBoxStyle, font: 'handwritten' as BookFontStyle },
+              { label: 'Coup de cœur !', style: 'ribbon' as BookTextBoxStyle, font: 'marker' as BookFontStyle },
+              { label: 'À suivre...', style: 'narration_box' as BookTextBoxStyle, font: 'comic' as BookFontStyle },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                disabled={notes.length >= 16}
+                onClick={() => handleAddNote(preset.label, preset.style, preset.font)}
+                className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-medium transition-colors cursor-pointer"
+              >
+                + {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: 28 Illustrated SVG Stickers with Category Filter */}
+      {tab === 'stickers' && (
+        <div className="space-y-2.5 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-stone-500">
+              Clique sur un sticker pour le poser sur la feuille A4, puis glisse-le où tu veux ({stickers.length}/24)
+            </p>
+            <div className="flex items-center gap-1">
+              {([
+                { id: 'all', label: 'Tous (28)' },
+                { id: 'bd', label: 'BD & Manga' },
+                { id: 'atelier', label: 'Atelier' },
+                { id: 'tampon', label: 'Tampons' },
+              ] as const).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setStickerCat(cat.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                    stickerCat === cat.id
+                      ? 'bg-stone-900 text-white'
+                      : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-4 sm:grid-cols-7 lg:grid-cols-10 gap-1.5 max-h-[210px] overflow-y-auto pr-1">
+            {BOOK_STICKERS.filter(
+              (st) => stickerCat === 'all' || st.category === stickerCat
+            ).map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                disabled={stickers.length >= 24}
+                onClick={() => handleAddSticker(st.id)}
+                className="group flex flex-col items-center justify-center gap-1 p-1.5 rounded-xl border border-stone-200 bg-stone-50/70 hover:bg-amber-50 hover:border-amber-400 disabled:opacity-40 transition-all cursor-pointer"
+              >
+                <BookStickerGraphic
+                  stickerId={st.id}
+                  size={40}
+                  className="group-hover:scale-110 transition-transform"
+                />
+                <span className="text-[10px] font-semibold text-stone-700 leading-tight truncate max-w-full">
+                  {st.label}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: Spread Heading & Subtitle */}
       {tab === 'heading' && (
         <div className="space-y-3 pt-1">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
-                Titre en haut de la double page
+                Titre en haut de la double page A4
               </label>
               <input
                 type="text"
                 maxLength={85}
                 value={customization.heading ?? ''}
                 onChange={(e) => updateField({ heading: e.target.value })}
-                placeholder="Ex. Mes héros Manga, Carnage du dimanche..."
+                placeholder="Ex. Chapitre 1 — Mes héros Manga"
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-stone-50 focus:bg-white focus:border-stone-900 outline-none text-sm text-stone-900"
               />
             </div>
@@ -339,7 +710,7 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
                       key={f.id}
                       type="button"
                       onClick={() => updateField({ headingFont: f.id })}
-                      className={`px-3 py-1.5 rounded-lg border text-sm transition-colors ${f.className} ${
+                      className={`px-3 py-1.5 rounded-lg border text-sm transition-colors cursor-pointer ${f.className} ${
                         active
                           ? 'bg-stone-900 text-white border-stone-900'
                           : 'bg-white text-stone-800 border-stone-200 hover:border-stone-400'
@@ -365,7 +736,7 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
                       type="button"
                       title={c.label}
                       onClick={() => updateField({ headingColor: c.id })}
-                      className={`w-7 h-7 rounded-full transition-transform ${c.swatchClass} ${
+                      className={`w-7 h-7 rounded-full transition-transform cursor-pointer ${c.swatchClass} ${
                         active ? 'ring-2 ring-offset-2 ring-stone-900 scale-110' : 'hover:scale-105'
                       }`}
                     />
@@ -376,160 +747,12 @@ export const SketchbookPageStudio: React.FC<SketchbookPageStudioProps> = ({
           </div>
         </div>
       )}
-
-      {/* TAB 3: Free-placed Text Notes, Character Tags & Speech Bubbles */}
-      {tab === 'text' && (
-        <div className="space-y-3 pt-1">
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="text"
-              maxLength={115}
-              value={noteText}
-              onChange={(e) => setNoteText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddNote();
-                }
-              }}
-              placeholder="Nom de personnage, réplique BD, note perso..."
-              className="flex-1 px-3 py-2 rounded-xl border border-stone-300 bg-stone-50 focus:bg-white focus:border-stone-900 outline-none text-sm text-stone-900"
-            />
-            <button
-              type="button"
-              disabled={!noteText.trim() || notes.length >= 12}
-              onClick={() => handleAddNote()}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-stone-900 text-white hover:bg-stone-800 disabled:opacity-40 text-xs font-bold whitespace-nowrap transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              Poser sur la page
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Box style */}
-            <div className="flex flex-wrap items-center gap-1">
-              {TEXT_BOX_STYLE_OPTIONS.map((st) => (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => setNoteStyle(st.id)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
-                    noteStyle === st.id
-                      ? 'bg-amber-100 border-amber-500 text-amber-950'
-                      : 'bg-white border-stone-200 text-stone-700 hover:border-stone-400'
-                  }`}
-                >
-                  {st.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Font */}
-            <div className="flex flex-wrap items-center gap-1">
-              {FONT_OPTIONS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setNoteFont(f.id)}
-                  className={`px-2.5 py-1 rounded-lg border text-xs transition-colors ${f.className} ${
-                    noteFont === f.id
-                      ? 'bg-stone-900 text-white border-stone-900'
-                      : 'bg-white text-stone-800 border-stone-200 hover:border-stone-400'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Size */}
-            <div className="flex items-center gap-1 border border-stone-200 rounded-lg p-0.5 bg-stone-50">
-              {(['sm', 'md', 'lg'] as const).map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setNoteSize(sz)}
-                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase ${
-                    noteSize === sz ? 'bg-stone-900 text-white' : 'text-stone-600'
-                  }`}
-                >
-                  {sz}
-                </button>
-              ))}
-            </div>
-
-            {/* Ink colors */}
-            <div className="flex items-center gap-1.5">
-              {INK_COLOR_OPTIONS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  title={c.label}
-                  onClick={() => setNoteColor(c.id)}
-                  className={`w-6 h-6 rounded-full transition-transform ${c.swatchClass} ${
-                    noteColor === c.id ? 'ring-2 ring-offset-1 ring-stone-900 scale-110' : ''
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <span className="text-[11px] text-stone-500 mr-1">Idées rapides :</span>
-            {['Mon personnage préféré', 'Coup de cœur !', 'Zéro gomme !', 'À suivre...'].map(
-              (preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  disabled={notes.length >= 12}
-                  onClick={() => handleAddNote(preset)}
-                  className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-medium transition-colors"
-                >
-                  + {preset}
-                </button>
-              )
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: Illustrated SVG Stickers */}
-      {tab === 'stickers' && (
-        <div className="space-y-2 pt-1">
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] text-stone-500">
-              Clique sur un sticker pour le coller sur la page, puis glisse-le où tu veux ({stickers.length}/16)
-            </p>
-          </div>
-          <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-            {BOOK_STICKERS.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                disabled={stickers.length >= 16}
-                onClick={() => handleAddSticker(st.id)}
-                className="group flex flex-col items-center justify-center gap-1 p-2 rounded-xl border border-stone-200 bg-stone-50/70 hover:bg-amber-50 hover:border-amber-400 disabled:opacity-40 transition-all"
-              >
-                <BookStickerGraphic
-                  stickerId={st.id}
-                  size={44}
-                  className="group-hover:scale-110 transition-transform"
-                />
-                <span className="text-[10px] font-semibold text-stone-700 leading-tight truncate max-w-full">
-                  {st.label}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 };
 
 // =============================================================================
-// INTERACTIVE DRAGGABLE OVERLAY LAYER FOR OPEN DOUBLE-PAGE SPREAD
+// INTERACTIVE DRAGGABLE OVERLAY LAYER FOR OPEN A4 DOUBLE-PAGE SPREAD
 // =============================================================================
 
 interface BookSpreadOverlayLayerProps {
@@ -551,6 +774,8 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
 }) => {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const [selected, setSelected] = useState<DragTarget | null>(null);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteValue, setEditingNoteValue] = useState<string>('');
   const [draftNotes, setDraftNotes] = useState<BookPageTextNote[]>(customization.notes ?? []);
   const [draftStickers, setDraftStickers] = useState<BookPageSticker[]>(
     customization.stickers ?? []
@@ -581,6 +806,7 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
   useEffect(() => {
     if (!isEditing) {
       setSelected(null);
+      setEditingNoteId(null);
     }
   }, [isEditing]);
 
@@ -603,8 +829,7 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
     origY: number
   ) => {
     if (!isEditing) return;
-    // Don't start drag when clicking a micro-toolbar control button
-    if ((e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button, input')) return;
     e.stopPropagation();
     setSelected(target);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -629,8 +854,8 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
 
     const dxPct = ((e.clientX - drag.startClientX) / rect.width) * 100;
     const dyPct = ((e.clientY - drag.startClientY) / rect.height) * 100;
-    const nextX = Math.max(4, Math.min(96, Math.round((drag.origX + dxPct) * 10) / 10));
-    const nextY = Math.max(4, Math.min(96, Math.round((drag.origY + dyPct) * 10) / 10));
+    const nextX = Math.max(3, Math.min(97, Math.round((drag.origX + dxPct) * 10) / 10));
+    const nextY = Math.max(3, Math.min(97, Math.round((drag.origY + dyPct) * 10) / 10));
     drag.moved = true;
 
     if (drag.target.kind === 'note') {
@@ -667,6 +892,7 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
     const nextNotes = draftNotes.filter((n) => n.id !== id);
     setDraftNotes(nextNotes);
     setSelected(null);
+    setEditingNoteId(null);
     commit(nextNotes, draftStickers);
   };
 
@@ -681,6 +907,19 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
     setDraftStickers(nextStickers);
     setSelected(null);
     commit(draftNotes, nextStickers);
+  };
+
+  const cycleNoteSize = (note: BookPageTextNote) => {
+    const nextSize = note.size === 'sm' ? 'md' : note.size === 'md' ? 'lg' : 'sm';
+    updateNote(note.id, { size: nextSize });
+  };
+
+  const saveInlineEdit = (id: string) => {
+    const cleaned = editingNoteValue.trim().slice(0, 140);
+    if (cleaned) {
+      updateNote(id, { text: cleaned });
+    }
+    setEditingNoteId(null);
   };
 
   const getNoteBoxClasses = (note: BookPageTextNote): string => {
@@ -698,9 +937,23 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
       case 'postit':
         return `${fontClass} ${sizeClass} ${getInkColorClass(note.color, false)} bg-[#fef08a] border border-amber-300 px-3.5 py-2.5 shadow-[0_6px_14px_rgba(24,24,27,0.18)] max-w-[230px]`;
       case 'speech_bubble':
-        return `${fontClass} ${sizeClass} ${getInkColorClass(note.color, false)} bg-white border-[2.5px] border-stone-900 rounded-2xl px-4 py-2 shadow-[0_6px_14px_rgba(24,24,27,0.16)] relative`;
+        return `${fontClass} ${sizeClass} ${getInkColorClass(note.color, false)} bg-white border-[2.5px] border-stone-900 rounded-2xl px-4 py-2 shadow-[0_6px_14px_rgba(24,24,27,0.16)] relative max-w-[260px]`;
+      case 'thought_bubble':
+        return `${fontClass} ${sizeClass} ${getInkColorClass(note.color, false)} bg-white border-[2.5px] border-stone-900 rounded-[28px] px-4 py-2.5 shadow-[0_6px_14px_rgba(24,24,27,0.14)] relative max-w-[250px]`;
+      case 'shout_bubble':
+        return `${fontClass} ${sizeClass} ${getInkColorClass(note.color, false)} bg-white border-[3px] border-stone-950 px-4 py-2 shadow-[4px_4px_0_#18181b] uppercase tracking-wider relative`;
+      case 'narration_box':
+        return `${fontClass} ${sizeClass} ${getInkColorClass(note.color, false)} bg-[#fef9c3] border-2 border-stone-950 px-3.5 py-1.5 shadow-[3px_3px_0_#18181b] max-w-[280px]`;
       case 'comic_burst':
         return `${fontClass} ${sizeClass} ${getInkColorClass(note.color, false)} bg-amber-300 border-[2.5px] border-stone-900 px-4 py-1.5 shadow-[4px_4px_0_#18181b] uppercase tracking-wide`;
+      case 'sfx_manga':
+        return `${fontClass} ${
+          note.size === 'lg'
+            ? 'text-2xl sm:text-4xl'
+            : note.size === 'sm'
+              ? 'text-base sm:text-xl'
+              : 'text-xl sm:text-3xl'
+        } ${getInkColorClass(note.color, darkPaper)} uppercase tracking-wider px-2 py-0.5 font-extrabold`;
       default:
         return `${fontClass} ${sizeClass} ${getInkColorClass(note.color, darkPaper)} px-2 py-1 drop-shadow-[0_1px_1px_rgba(255,255,255,0.35)]`;
     }
@@ -711,51 +964,98 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
       ref={layerRef}
       className="absolute inset-0 z-30 pointer-events-none overflow-hidden"
     >
-      {/* Free-placed Text Notes & Speech Bubbles */}
+      {/* Free-placed Text Notes, Manga SFX & Comic Bubbles */}
       {draftNotes.map((note) => {
         const isSel = isEditing && selected?.kind === 'note' && selected.id === note.id;
+        const isInlineEditing = isEditing && editingNoteId === note.id;
         return (
           <div
             key={note.id}
             style={{
               left: `${note.x}%`,
               top: `${note.y}%`,
+              zIndex: isSel ? 48 : note.z ?? 32,
               transform: `translate(-50%, -50%) rotate(${note.rotate}deg)`,
             }}
-            onPointerDown={(e) => handlePointerDownItem(e, { kind: 'note', id: note.id }, note.x, note.y)}
+            onPointerDown={(e) =>
+              handlePointerDownItem(e, { kind: 'note', id: note.id }, note.x, note.y)
+            }
             onPointerMove={handlePointerMoveItem}
             onPointerUp={handlePointerUpItem}
+            onDoubleClick={(e) => {
+              if (!isEditing) return;
+              e.stopPropagation();
+              setEditingNoteId(note.id);
+              setEditingNoteValue(note.text);
+            }}
             className={`absolute select-none ${
-              isEditing ? 'pointer-events-auto cursor-grab active:cursor-grabbing touch-none' : 'pointer-events-none'
+              isEditing
+                ? 'pointer-events-auto cursor-grab active:cursor-grabbing touch-none'
+                : 'pointer-events-none'
             }`}
           >
-            {isSel && (
+            {isSel && !isInlineEditing && (
               <div
                 style={{ transform: `rotate(${-note.rotate}deg)` }}
-                className="absolute -top-11 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-stone-900 text-white px-2 py-1 rounded-xl shadow-lg whitespace-nowrap z-40"
+                className="absolute -top-11 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-stone-950 text-white px-2 py-1 rounded-xl shadow-lg whitespace-nowrap z-50"
               >
                 <Move className="w-3 h-3 text-amber-300 mr-0.5" />
                 <button
                   type="button"
+                  title="Modifier le texte"
+                  onClick={() => {
+                    setEditingNoteId(note.id);
+                    setEditingNoteValue(note.text);
+                  }}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="Taille S / M / L"
+                  onClick={() => cycleNoteSize(note)}
+                  className="px-1.5 py-0.5 hover:bg-white/15 rounded-md text-[10px] font-mono font-bold uppercase cursor-pointer"
+                >
+                  {note.size}
+                </button>
+                <button
+                  type="button"
                   title="Pivoter à gauche"
-                  onClick={() => updateNote(note.id, { rotate: Math.max(-25, note.rotate - 6) })}
-                  className="p-1 hover:bg-white/15 rounded-md"
+                  onClick={() => updateNote(note.id, { rotate: Math.max(-35, note.rotate - 6) })}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
                   title="Pivoter à droite"
-                  onClick={() => updateNote(note.id, { rotate: Math.min(25, note.rotate + 6) })}
-                  className="p-1 hover:bg-white/15 rounded-md"
+                  onClick={() => updateNote(note.id, { rotate: Math.min(35, note.rotate + 6) })}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <RotateCw className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
+                  title="Mettre devant"
+                  onClick={() => updateNote(note.id, { z: Math.min(48, (note.z ?? 32) + 3) })}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <ArrowUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="Passer derrière"
+                  onClick={() => updateNote(note.id, { z: Math.max(10, (note.z ?? 32) - 3) })}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <ArrowDown className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
                   title="Supprimer"
                   onClick={() => deleteNote(note.id)}
-                  className="p-1 text-rose-300 hover:bg-rose-500/20 rounded-md"
+                  className="p-1 text-rose-300 hover:bg-rose-500/20 rounded-md cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -770,13 +1070,59 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                     : 'hover:ring-2 hover:ring-amber-400/80'
                   : ''
               }`}
+              style={
+                note.style === 'sfx_manga'
+                  ? {
+                      textShadow: darkPaper
+                        ? '2px 2px 0 #09090b, -2px -2px 0 #09090b, 2px -2px 0 #09090b, -2px 2px 0 #09090b'
+                        : '2px 2px 0 #ffffff, -2px -2px 0 #ffffff, 2px -2px 0 #ffffff, -2px 2px 0 #ffffff, 4px 4px 0 rgba(24,24,27,0.35)',
+                    }
+                  : note.style === 'shout_bubble'
+                    ? {
+                        clipPath:
+                          'polygon(4% 12%, 18% 0%, 34% 10%, 52% 0%, 68% 10%, 85% 0%, 96% 14%, 100% 42%, 95% 68%, 100% 90%, 82% 100%, 64% 91%, 48% 100%, 32% 91%, 14% 100%, 2% 86%, 6% 58%, 0% 34%)',
+                        padding: '14px 22px',
+                      }
+                    : undefined
+              }
             >
-              {note.text}
+              {isInlineEditing ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={140}
+                    value={editingNoteValue}
+                    onChange={(e) => setEditingNoteValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') saveInlineEdit(note.id);
+                      if (e.key === 'Escape') setEditingNoteId(null);
+                    }}
+                    onBlur={() => saveInlineEdit(note.id)}
+                    className="bg-white/95 text-stone-950 px-2 py-0.5 rounded border border-blue-600 text-sm outline-none min-w-[120px]"
+                  />
+                </div>
+              ) : (
+                note.text
+              )}
+
               {note.style === 'speech_bubble' && (
                 <span
                   aria-hidden="true"
                   className="absolute -bottom-2.5 left-5 w-4 h-4 bg-white border-r-[2.5px] border-b-[2.5px] border-stone-900 rotate-45"
                 />
+              )}
+              {note.style === 'thought_bubble' && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="absolute -bottom-3 left-6 w-3 h-3 rounded-full bg-white border-2 border-stone-900"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute -bottom-5 left-3.5 w-2 h-2 rounded-full bg-white border-2 border-stone-900"
+                  />
+                </>
               )}
             </div>
           </div>
@@ -793,27 +1139,34 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
             style={{
               left: `${st.x}%`,
               top: `${st.y}%`,
+              zIndex: isSel ? 48 : st.z ?? 35,
               transform: `translate(-50%, -50%) rotate(${st.rotate}deg)`,
             }}
-            onPointerDown={(e) => handlePointerDownItem(e, { kind: 'sticker', id: st.id }, st.x, st.y)}
+            onPointerDown={(e) =>
+              handlePointerDownItem(e, { kind: 'sticker', id: st.id }, st.x, st.y)
+            }
             onPointerMove={handlePointerMoveItem}
             onPointerUp={handlePointerUpItem}
             className={`absolute select-none ${
-              isEditing ? 'pointer-events-auto cursor-grab active:cursor-grabbing touch-none' : 'pointer-events-none'
+              isEditing
+                ? 'pointer-events-auto cursor-grab active:cursor-grabbing touch-none'
+                : 'pointer-events-none'
             }`}
           >
             {isSel && (
               <div
                 style={{ transform: `rotate(${-st.rotate}deg)` }}
-                className="absolute -top-11 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-stone-900 text-white px-2 py-1 rounded-xl shadow-lg whitespace-nowrap z-40"
+                className="absolute -top-11 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-stone-950 text-white px-2 py-1 rounded-xl shadow-lg whitespace-nowrap z-50"
               >
                 <button
                   type="button"
                   title="Réduire"
                   onClick={() =>
-                    updateSticker(st.id, { scale: Math.max(0.55, Math.round((st.scale - 0.15) * 100) / 100) })
+                    updateSticker(st.id, {
+                      scale: Math.max(0.55, Math.round((st.scale - 0.15) * 100) / 100),
+                    })
                   }
-                  className="p-1 hover:bg-white/15 rounded-md"
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <Minus className="w-3 h-3" />
                 </button>
@@ -821,9 +1174,11 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                   type="button"
                   title="Agrandir"
                   onClick={() =>
-                    updateSticker(st.id, { scale: Math.min(1.85, Math.round((st.scale + 0.15) * 100) / 100) })
+                    updateSticker(st.id, {
+                      scale: Math.min(2.1, Math.round((st.scale + 0.15) * 100) / 100),
+                    })
                   }
-                  className="p-1 hover:bg-white/15 rounded-md"
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <Plus className="w-3 h-3" />
                 </button>
@@ -831,7 +1186,7 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                   type="button"
                   title="Pivoter à gauche"
                   onClick={() => updateSticker(st.id, { rotate: Math.max(-35, st.rotate - 10) })}
-                  className="p-1 hover:bg-white/15 rounded-md"
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
@@ -839,15 +1194,31 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                   type="button"
                   title="Pivoter à droite"
                   onClick={() => updateSticker(st.id, { rotate: Math.min(35, st.rotate + 10) })}
-                  className="p-1 hover:bg-white/15 rounded-md"
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <RotateCw className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
+                  title="Mettre devant"
+                  onClick={() => updateSticker(st.id, { z: Math.min(49, (st.z ?? 35) + 3) })}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <ArrowUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="Passer derrière"
+                  onClick={() => updateSticker(st.id, { z: Math.max(10, (st.z ?? 35) - 3) })}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <ArrowDown className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
                   title="Supprimer"
                   onClick={() => deleteSticker(st.id)}
-                  className="p-1 text-rose-300 hover:bg-rose-500/20 rounded-md"
+                  className="p-1 text-rose-300 hover:bg-rose-500/20 rounded-md cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>

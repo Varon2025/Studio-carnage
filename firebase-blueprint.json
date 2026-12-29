@@ -288,7 +288,7 @@
         },
         "links": {
           "type": "object",
-          "description": "Bounded map (max 250 entries) keyed by drawing key, each holding optional artistName, missionId, refDriveFileIds (max 12), hiddenRefIds, tiltDeg (-12..12), tapeStyle, frameStyle, collageScale, pinnedSticker, stickerId, forceOwnSpread, imageFit, imageZoom, imagePosX/Y, aspectRatio, imageFilter, customTitle, characterName, captionText, titleFont, and updatedAtIso."
+          "description": "Bounded map (max 250 entries) keyed by drawing key, each holding optional artistName, missionId, refDriveFileIds (max 12), hiddenRefIds, tiltDeg (-35..35), tapeStyle, frameStyle, collageScale, pinnedSticker, stickerId, forceOwnSpread, imageFit, imageZoom, imagePosX/Y, cropLeft/Top/Right/Bottom (0..85), imageRotate (0|90|180|270), aspectRatio, imageFilter, customTitle, characterName, captionText, titleFont, and updatedAtIso."
         },
         "createdAt": {
           "type": "string",
@@ -305,7 +305,7 @@
     },
     "FamilyBookLayout": {
       "title": "FamilyBookLayout",
-      "description": "Cloud-synced Mon Book presentation config: sort mode (newest, oldest, custom), classic vs collage scrapbook style, custom drawing/page order, explicit page breaks, and per-spread customizations (paper texture, multi-drawing layout, headings, text notes, stickers).",
+      "description": "Cloud-synced Mon Book presentation config: sort mode (newest, oldest, custom), classic vs collage scrapbook style, custom drawing/page order, explicit page breaks, and per-spread A4 customizations (paper texture, layout/free_collage, BD/Manga FX, freeform drawingFrames, headings, text notes/bubbles, stickers).",
       "type": "object",
       "properties": {
         "ownerUid": {
@@ -334,7 +334,7 @@
         },
         "spreadStyles": {
           "type": "object",
-          "description": "Optional bounded map (max 80 spreads) keyed by spread key holding paper texture, layout template, heading/subtitle, free-placed text notes, and illustrated stickers."
+          "description": "Optional bounded map (max 80 spreads) keyed by spread key holding paper texture, layout template (including free_collage), BD/Manga FX overlay, freeform drawingFrames (max 8), heading/subtitle, free-placed text notes/bubbles (max 16), and illustrated stickers (max 24)."
         },
         "createdAt": {
           "type": "string",

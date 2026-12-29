@@ -11,6 +11,7 @@ import {
   BookDrawingLink,
   BookLayoutConfig,
   BookLinksMap,
+  BookSaveStatus,
   CarnageMode,
   ChallengeCard,
   ContestRound,
@@ -61,6 +62,7 @@ import {
   loadArtists,
   loadBookLayout,
   loadBookLinks,
+  loadBookPendingSync,
   loadCustomChallenges,
   loadCustomPrompts,
   loadCustomWords,
@@ -74,6 +76,7 @@ import {
   saveArtists,
   saveBookLayout,
   saveBookLinks,
+  saveBookPendingSync,
   saveCustomChallenges,
   saveCustomPrompts,
   saveCustomWords,
@@ -194,10 +197,154 @@ export default function App() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [bookSaveStatus, setBookSaveStatus] = useState<BookSaveStatus>(() => {
+    const pending = loadBookPendingSync();
+    return pending.links || pending.layout ? 'local_only' : 'idle';
+  });
+  const [bookSaveError, setBookSaveError] = useState<string | null>(null);
   const autoSyncingIdsRef = useRef<Set<string>>(new Set());
   const localSeededUidRef = useRef<string | null>(null);
   const missionsReconciledUidRef = useRef<string | null>(null);
   const syncingMissionIdsRef = useRef<Set<string>>(new Set());
+  const firebaseUidRef = useRef<string | null>(null);
+  const bookLinksRef = useRef<BookLinksMap>(bookLinks);
+  const bookLayoutRef = useRef<BookLayoutConfig>(bookLayout);
+  const bookDirtyRef = useRef(loadBookPendingSync());
+  const bookMutationVersionRef = useRef(0);
+  const lastLocalBookMutationRef = useRef(0);
+  const bookWriteInFlightRef = useRef(false);
+  const bookFlushQueuedRef = useRef(false);
+  const bookFlushTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    firebaseUidRef.current = firebaseUid;
+  }, [firebaseUid]);
+
+  const flushBookToFirestore = useCallback(async (forceReconnect = false): Promise<boolean> => {
+    if (bookFlushTimerRef.current !== null) {
+      window.clearTimeout(bookFlushTimerRef.current);
+      bookFlushTimerRef.current = null;
+    }
+    const needLinks = bookDirtyRef.current.links;
+    const needLayout = bookDirtyRef.current.layout;
+    if (!needLinks && !needLayout && !forceReconnect) {
+      return true;
+    }
+    if (bookWriteInFlightRef.current) {
+      bookFlushQueuedRef.current = true;
+      return false;
+    }
+
+    bookWriteInFlightRef.current = true;
+    bookFlushQueuedRef.current = false;
+    setBookSaveStatus('saving');
+    setBookSaveError(null);
+
+    try {
+      let uid =
+        firebaseUidRef.current ||
+        (auth.currentUser?.emailVerified ? auth.currentUser.uid : null);
+
+      if (!uid) {
+        uid = await trySilentFirebaseCloudBridge();
+        if (uid) {
+          firebaseUidRef.current = uid;
+          setFirebaseUid(uid);
+        }
+      }
+      if (!uid && forceReconnect) {
+        const res = await ensureFirebaseCloudAuth(true);
+        if (res.ok && auth.currentUser?.uid && auth.currentUser.emailVerified) {
+          uid = auth.currentUser.uid;
+          firebaseUidRef.current = uid;
+          setFirebaseUid(uid);
+        }
+      }
+
+      if (!uid) {
+        setBookSaveStatus('local_only');
+        setBookSaveError(null);
+        return false;
+      }
+
+      const startVersion = bookMutationVersionRef.current;
+      const writeLinks = needLinks || forceReconnect;
+      const writeLayout = needLayout || forceReconnect;
+      const linksSnapshot = bookLinksRef.current;
+      const layoutSnapshot = bookLayoutRef.current;
+
+      const tasks: Promise<void>[] = [];
+      if (writeLinks) {
+        tasks.push(saveBookLinksToFirestore(uid, linksSnapshot));
+      }
+      if (writeLayout) {
+        tasks.push(saveBookLayoutToFirestore(uid, layoutSnapshot));
+      }
+      await Promise.all(tasks);
+
+      if (bookMutationVersionRef.current === startVersion) {
+        bookDirtyRef.current = { links: false, layout: false };
+        saveBookPendingSync(bookDirtyRef.current);
+        setBookSaveStatus('saved');
+        setBookSaveError(null);
+      } else {
+        bookFlushQueuedRef.current = true;
+      }
+      return true;
+    } catch (err) {
+      console.error('[Firestore] Book cloud save failed:', err);
+      setBookSaveStatus('error');
+      setBookSaveError(
+        'Enregistré sur cet appareil, mais la synchro cloud a échoué. Clique sur « Enregistrer » pour réessayer.'
+      );
+      return false;
+    } finally {
+      bookWriteInFlightRef.current = false;
+      if (bookFlushQueuedRef.current) {
+        bookFlushQueuedRef.current = false;
+        window.setTimeout(() => {
+          void flushBookToFirestore(false);
+        }, 120);
+      }
+    }
+  }, []);
+
+  const scheduleBookCloudFlush = useCallback(
+    (delayMs = 380) => {
+      if (bookFlushTimerRef.current !== null) {
+        window.clearTimeout(bookFlushTimerRef.current);
+      }
+      setBookSaveStatus('saving');
+      bookFlushTimerRef.current = window.setTimeout(() => {
+        bookFlushTimerRef.current = null;
+        void flushBookToFirestore(false);
+      }, delayMs);
+    },
+    [flushBookToFirestore]
+  );
+
+  const handleForceSaveBook = useCallback(async () => {
+    bookDirtyRef.current = { links: true, layout: true };
+    saveBookPendingSync(bookDirtyRef.current);
+    await flushBookToFirestore(true);
+  }, [flushBookToFirestore]);
+
+  useEffect(() => {
+    const flushOnHide = () => {
+      if (
+        (document.visibilityState === 'hidden' || bookFlushTimerRef.current !== null) &&
+        (bookDirtyRef.current.links || bookDirtyRef.current.layout)
+      ) {
+        void flushBookToFirestore(false);
+      }
+    };
+    document.addEventListener('visibilitychange', flushOnHide);
+    window.addEventListener('pagehide', flushOnHide);
+    return () => {
+      document.removeEventListener('visibilitychange', flushOnHide);
+      window.removeEventListener('pagehide', flushOnHide);
+    };
+  }, [flushBookToFirestore]);
 
   const fullCatalogSynced =
     catalogSyncStatus.words && catalogSyncStatus.challenges && catalogSyncStatus.prompts;
@@ -226,6 +373,14 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Push any pending offline/local book edits to Firestore as soon as Firebase Auth connects
+  useEffect(() => {
+    if (!firebaseUid) return;
+    if (bookDirtyRef.current.links || bookDirtyRef.current.layout) {
+      void flushBookToFirestore(false);
+    }
+  }, [firebaseUid, flushBookToFirestore]);
+
   // Subscribe to Firestore family collections once Firebase user is verified
   useEffect(() => {
     if (!firebaseUid) return;
@@ -245,12 +400,71 @@ export default function App() {
         );
       },
       onBookLinks: (remoteLinks) => {
-        setBookLinks((localLinks) => ({
-          ...localLinks,
-          ...remoteLinks,
-        }));
+        // Never let an older snapshot echo overwrite an in-flight or just-performed local edit
+        if (
+          bookWriteInFlightRef.current ||
+          Date.now() - lastLocalBookMutationRef.current < 2500
+        ) {
+          return;
+        }
+        const localLinks = bookLinksRef.current;
+        const merged: BookLinksMap = { ...remoteLinks };
+        let localHadNewer = false;
+
+        for (const [k, localVal] of Object.entries(localLinks)) {
+          const remoteVal = remoteLinks[k];
+          if (!remoteVal) {
+            if (bookDirtyRef.current.links) {
+              merged[k] = localVal;
+              localHadNewer = true;
+            }
+          } else {
+            const localTs = localVal.updatedAtIso || '';
+            const remoteTs = remoteVal.updatedAtIso || '';
+            if (localTs && (!remoteTs || localTs > remoteTs)) {
+              merged[k] = localVal;
+              localHadNewer = true;
+            }
+          }
+        }
+
+        bookLinksRef.current = merged;
+        saveBookLinks(merged);
+        setBookLinks(merged);
+
+        if (localHadNewer || bookDirtyRef.current.links) {
+          bookDirtyRef.current.links = true;
+          saveBookPendingSync(bookDirtyRef.current);
+          scheduleBookCloudFlush(300);
+        }
       },
       onBookLayout: (remoteLayout) => {
+        // Protect pending local layout edits (free collage coordinates, notes, stickers, paper, order)
+        if (
+          bookWriteInFlightRef.current ||
+          Date.now() - lastLocalBookMutationRef.current < 2500
+        ) {
+          return;
+        }
+        if (bookDirtyRef.current.layout) {
+          // Merge remote spreadStyles we don't have locally, while preserving dirty local edits
+          const localLayout = bookLayoutRef.current;
+          const mergedSpreads = {
+            ...(remoteLayout.spreadStyles ?? {}),
+            ...(localLayout.spreadStyles ?? {}),
+          };
+          const mergedLayout: BookLayoutConfig = {
+            ...localLayout,
+            spreadStyles: mergedSpreads,
+          };
+          bookLayoutRef.current = mergedLayout;
+          saveBookLayout(mergedLayout);
+          setBookLayout(mergedLayout);
+          scheduleBookCloudFlush(300);
+          return;
+        }
+        bookLayoutRef.current = remoteLayout;
+        saveBookLayout(remoteLayout);
         setBookLayout(remoteLayout);
       },
       onCustomWords: (remoteBank) => {
@@ -566,6 +780,64 @@ export default function App() {
             note: round.note,
           });
           if (!cancelled) {
+            const oldKey = `local-${round.id}-${photo.id}`;
+            const newKey = `drive:${uploaded.id}`;
+            if (bookLinksRef.current[oldKey] && !bookLinksRef.current[newKey]) {
+              const migratedLinks: BookLinksMap = {
+                ...bookLinksRef.current,
+                [newKey]: {
+                  ...bookLinksRef.current[oldKey],
+                  updatedAtIso: new Date().toISOString(),
+                },
+              };
+              delete migratedLinks[oldKey];
+              bookLinksRef.current = migratedLinks;
+              saveBookLinks(migratedLinks);
+              setBookLinks(migratedLinks);
+              bookDirtyRef.current.links = true;
+              bookMutationVersionRef.current += 1;
+              lastLocalBookMutationRef.current = Date.now();
+              saveBookPendingSync(bookDirtyRef.current);
+              scheduleBookCloudFlush(400);
+            }
+            const curLayout = bookLayoutRef.current;
+            const needsLayoutMigrate =
+              curLayout.customOrder.includes(oldKey) ||
+              curLayout.pageBreakBeforeKeys.includes(oldKey) ||
+              Boolean(curLayout.spreadStyles?.[oldKey]) ||
+              Object.values(curLayout.spreadStyles ?? {}).some((s) =>
+                Boolean(s.drawingFrames?.[oldKey])
+              );
+            if (needsLayoutMigrate) {
+              const nextSpreadStyles: BookLayoutConfig['spreadStyles'] = {};
+              for (const [sKey, sVal] of Object.entries(curLayout.spreadStyles ?? {})) {
+                const targetSKey = sKey === oldKey ? newKey : sKey;
+                let nextVal = sVal;
+                if (sVal.drawingFrames?.[oldKey]) {
+                  const nextFrames = { ...sVal.drawingFrames, [newKey]: sVal.drawingFrames[oldKey] };
+                  delete nextFrames[oldKey];
+                  nextVal = { ...sVal, drawingFrames: nextFrames };
+                }
+                nextSpreadStyles[targetSKey] = nextVal;
+              }
+              const migratedLayout: BookLayoutConfig = {
+                ...curLayout,
+                customOrder: curLayout.customOrder.map((k) => (k === oldKey ? newKey : k)),
+                pageBreakBeforeKeys: curLayout.pageBreakBeforeKeys.map((k) =>
+                  k === oldKey ? newKey : k
+                ),
+                spreadStyles: nextSpreadStyles,
+              };
+              bookLayoutRef.current = migratedLayout;
+              saveBookLayout(migratedLayout);
+              setBookLayout(migratedLayout);
+              bookDirtyRef.current.layout = true;
+              bookMutationVersionRef.current += 1;
+              lastLocalBookMutationRef.current = Date.now();
+              saveBookPendingSync(bookDirtyRef.current);
+              scheduleBookCloudFlush(400);
+            }
+
             setArchives((prev) =>
               prev.map((r) =>
                 r.id === round.id
@@ -599,7 +871,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [driveToken, archives, artists, handleDriveAuthExpired]);
+  }, [driveToken, archives, artists, handleDriveAuthExpired, scheduleBookCloudFlush]);
 
   const handleUpdateSecurity = (patch: Partial<FamilySecurityConfig>) => {
     setSecurity((prev) => ({ ...prev, ...patch }));
@@ -660,40 +932,37 @@ export default function App() {
   }, [draw]);
 
   useEffect(() => {
+    bookLinksRef.current = bookLinks;
     saveBookLinks(bookLinks);
   }, [bookLinks]);
 
   useEffect(() => {
+    bookLayoutRef.current = bookLayout;
     saveBookLayout(bookLayout);
   }, [bookLayout]);
 
   const handleUpdateBookLink = useCallback(
     (drawingKey: string, patch: BookDrawingLink) => {
       if (!drawingKey) return;
-      setBookLinks((prev) => {
-        const existing = prev[drawingKey] ?? {};
-        const merged: BookDrawingLink = {
-          ...existing,
-          ...patch,
-          updatedAtIso: new Date().toISOString(),
-        };
-        const next: BookLinksMap = { ...prev, [drawingKey]: merged };
-        if (firebaseUid) {
-          void saveBookLinksToFirestore(firebaseUid, next).catch((err) => {
-            console.warn('[Firestore] Save bookLinks failed:', err);
-          });
-        } else {
-          void trySilentFirebaseCloudBridge().then((uid) => {
-            if (uid) {
-              setFirebaseUid(uid);
-              void saveBookLinksToFirestore(uid, next).catch(() => {});
-            }
-          });
-        }
-        return next;
-      });
+      const prev = bookLinksRef.current;
+      const existing = prev[drawingKey] ?? {};
+      const merged: BookDrawingLink = {
+        ...existing,
+        ...patch,
+        updatedAtIso: new Date().toISOString(),
+      };
+      const next: BookLinksMap = { ...prev, [drawingKey]: merged };
+      bookLinksRef.current = next;
+      saveBookLinks(next);
+      setBookLinks(next);
+
+      bookDirtyRef.current.links = true;
+      bookMutationVersionRef.current += 1;
+      lastLocalBookMutationRef.current = Date.now();
+      saveBookPendingSync(bookDirtyRef.current);
+      scheduleBookCloudFlush(360);
     },
-    [firebaseUid]
+    [scheduleBookCloudFlush]
   );
 
   const handleBatchUpdateBookLinks = useCallback(
@@ -701,56 +970,44 @@ export default function App() {
       const keys = Object.keys(patches);
       if (keys.length === 0) return;
       const nowIso = new Date().toISOString();
-      setBookLinks((prev) => {
-        const next: BookLinksMap = { ...prev };
-        for (const key of keys) {
-          next[key] = {
-            ...(next[key] ?? {}),
-            ...patches[key],
-            updatedAtIso: nowIso,
-          };
-        }
-        if (firebaseUid) {
-          void saveBookLinksToFirestore(firebaseUid, next).catch((err) => {
-            console.warn('[Firestore] Save batch bookLinks failed:', err);
-          });
-        } else {
-          void trySilentFirebaseCloudBridge().then((uid) => {
-            if (uid) {
-              setFirebaseUid(uid);
-              void saveBookLinksToFirestore(uid, next).catch(() => {});
-            }
-          });
-        }
-        return next;
-      });
+      const next: BookLinksMap = { ...bookLinksRef.current };
+      for (const key of keys) {
+        next[key] = {
+          ...(next[key] ?? {}),
+          ...patches[key],
+          updatedAtIso: nowIso,
+        };
+      }
+      bookLinksRef.current = next;
+      saveBookLinks(next);
+      setBookLinks(next);
+
+      bookDirtyRef.current.links = true;
+      bookMutationVersionRef.current += 1;
+      lastLocalBookMutationRef.current = Date.now();
+      saveBookPendingSync(bookDirtyRef.current);
+      scheduleBookCloudFlush(360);
     },
-    [firebaseUid]
+    [scheduleBookCloudFlush]
   );
 
   const handleUpdateBookLayout = useCallback(
     (patch: Partial<BookLayoutConfig>) => {
-      setBookLayout((prev) => {
-        const next: BookLayoutConfig = {
-          ...prev,
-          ...patch,
-        };
-        if (firebaseUid) {
-          void saveBookLayoutToFirestore(firebaseUid, next).catch((err) => {
-            console.warn('[Firestore] Save bookLayout failed:', err);
-          });
-        } else {
-          void trySilentFirebaseCloudBridge().then((uid) => {
-            if (uid) {
-              setFirebaseUid(uid);
-              void saveBookLayoutToFirestore(uid, next).catch(() => {});
-            }
-          });
-        }
-        return next;
-      });
+      const next: BookLayoutConfig = {
+        ...bookLayoutRef.current,
+        ...patch,
+      };
+      bookLayoutRef.current = next;
+      saveBookLayout(next);
+      setBookLayout(next);
+
+      bookDirtyRef.current.layout = true;
+      bookMutationVersionRef.current += 1;
+      lastLocalBookMutationRef.current = Date.now();
+      saveBookPendingSync(bookDirtyRef.current);
+      scheduleBookCloudFlush(420);
     },
-    [firebaseUid]
+    [scheduleBookCloudFlush]
   );
 
   const handleAcceptMission = (payload: {
@@ -2493,6 +2750,12 @@ export default function App() {
             firestoreConnected={Boolean(firebaseUid)}
             bookLinks={bookLinks}
             bookLayout={bookLayout}
+            bookSaveStatus={bookSaveStatus}
+            bookSaveError={bookSaveError}
+            onForceSaveBook={handleForceSaveBook}
+            onReconnectCloud={() => {
+              void handleReconnectCloud();
+            }}
             onUpdateBookLink={handleUpdateBookLink}
             onBatchUpdateBookLinks={handleBatchUpdateBookLinks}
             onUpdateBookLayout={handleUpdateBookLayout}

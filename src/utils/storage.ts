@@ -26,6 +26,7 @@ const KEYS = {
   activeDraw: 'atelier_carnage_active_draw_v1',
   bookLinks: 'atelier_carnage_book_links_v1',
   bookLayout: 'atelier_carnage_book_layout_v1',
+  bookPendingSync: 'atelier_carnage_book_pending_sync_v1',
   parentsMigrated: 'atelier_carnage_parents_migrated_v1',
 };
 
@@ -453,6 +454,37 @@ export function loadBookLayout(): BookLayoutConfig {
 export function saveBookLayout(layout: BookLayoutConfig): void {
   try {
     localStorage.setItem(KEYS.bookLayout, JSON.stringify(layout));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export interface BookPendingSyncFlags {
+  links: boolean;
+  layout: boolean;
+}
+
+export function loadBookPendingSync(): BookPendingSyncFlags {
+  try {
+    const raw = localStorage.getItem(KEYS.bookPendingSync);
+    if (!raw) return { links: false, layout: false };
+    const parsed = JSON.parse(raw);
+    return {
+      links: Boolean(parsed?.links),
+      layout: Boolean(parsed?.layout),
+    };
+  } catch {
+    return { links: false, layout: false };
+  }
+}
+
+export function saveBookPendingSync(flags: BookPendingSyncFlags): void {
+  try {
+    if (!flags.links && !flags.layout) {
+      localStorage.removeItem(KEYS.bookPendingSync);
+    } else {
+      localStorage.setItem(KEYS.bookPendingSync, JSON.stringify(flags));
+    }
   } catch {
     // Ignore storage quota issues
   }

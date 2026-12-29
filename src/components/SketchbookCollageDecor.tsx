@@ -10,6 +10,7 @@ import {
   BookStickerId,
   BookTapeStyle,
 } from '../types';
+import { getImageFilterCss } from './SketchbookStickers';
 
 export interface TapeOptionMeta {
   id: BookTapeStyle;
@@ -37,9 +38,11 @@ export const FRAME_OPTIONS: { id: BookFrameStyle; label: string; hint: string }[
   { id: 'photo_corners', label: 'Coins photo', hint: 'Classique atelier' },
   { id: 'polaroid', label: 'Polaroid', hint: 'Marge blanche en bas' },
   { id: 'torn_paper', label: 'Papier déchiré', hint: 'Bord collé découpé' },
+  { id: 'manga_action', label: 'Case Manga', hint: 'Double cadre noir impact' },
+  { id: 'comic_halftone', label: 'Case BD Pop', hint: 'Ombre jaune & encre' },
+  { id: 'comic_ink', label: 'Case BD', hint: 'Bordure encre épaisse' },
   { id: 'vintage_stamp', label: 'Timbre poste', hint: 'Bords dentelés' },
   { id: 'kraft_mat', label: 'Passe-partout', hint: 'Cadre carton kraft' },
-  { id: 'comic_ink', label: 'Case BD', hint: 'Bordure encre épaisse' },
   { id: 'sketch_double', label: 'Double trait', hint: 'Encadrement carnet' },
   { id: 'minimal', label: 'Bord fin', hint: 'Épuré sans coins' },
 ];
@@ -98,6 +101,11 @@ export interface EffectiveCollageStyle {
   imageZoom: number;
   imagePosX: number;
   imagePosY: number;
+  cropLeft: number;
+  cropTop: number;
+  cropRight: number;
+  cropBottom: number;
+  imageRotate: 0 | 90 | 180 | 270;
   aspectRatio: BookAspectRatio;
   imageFilter: BookImageFilter;
   customTitle: string;
@@ -117,6 +125,29 @@ export function resolveEffectiveCollageStyle(
   const autoTape = AUTO_TAPES[hash % AUTO_TAPES.length];
   const autoFrame = AUTO_FRAMES[(hash >>> 3) % AUTO_FRAMES.length];
 
+  const cropLeft =
+    typeof link?.cropLeft === 'number' && Number.isFinite(link.cropLeft)
+      ? Math.max(0, Math.min(85, link.cropLeft))
+      : 0;
+  const cropRight =
+    typeof link?.cropRight === 'number' && Number.isFinite(link.cropRight)
+      ? Math.max(0, Math.min(85, link.cropRight))
+      : 0;
+  const cropTop =
+    typeof link?.cropTop === 'number' && Number.isFinite(link.cropTop)
+      ? Math.max(0, Math.min(85, link.cropTop))
+      : 0;
+  const cropBottom =
+    typeof link?.cropBottom === 'number' && Number.isFinite(link.cropBottom)
+      ? Math.max(0, Math.min(85, link.cropBottom))
+      : 0;
+
+  const hasCustomCrop = cropLeft > 0 || cropRight > 0 || cropTop > 0 || cropBottom > 0;
+  const imageRotate: 0 | 90 | 180 | 270 =
+    link?.imageRotate === 90 || link?.imageRotate === 180 || link?.imageRotate === 270
+      ? link.imageRotate
+      : 0;
+
   const common = {
     collageScale: link?.collageScale ?? ('md' as const),
     pinnedSticker: link?.pinnedSticker ?? '',
@@ -125,7 +156,7 @@ export function resolveEffectiveCollageStyle(
     imageFit: link?.imageFit ?? ('contain' as BookImageFit),
     imageZoom:
       typeof link?.imageZoom === 'number' && Number.isFinite(link.imageZoom)
-        ? Math.max(1, Math.min(2.5, link.imageZoom))
+        ? Math.max(1, Math.min(3, link.imageZoom))
         : 1,
     imagePosX:
       typeof link?.imagePosX === 'number' && Number.isFinite(link.imagePosX)
@@ -135,7 +166,12 @@ export function resolveEffectiveCollageStyle(
       typeof link?.imagePosY === 'number' && Number.isFinite(link.imagePosY)
         ? Math.max(0, Math.min(100, link.imagePosY))
         : 50,
-    aspectRatio: link?.aspectRatio ?? ('4/3' as BookAspectRatio),
+    cropLeft,
+    cropTop,
+    cropRight,
+    cropBottom,
+    imageRotate,
+    aspectRatio: link?.aspectRatio ?? (hasCustomCrop ? ('free' as BookAspectRatio) : ('4/3' as BookAspectRatio)),
     imageFilter: link?.imageFilter ?? ('none' as BookImageFilter),
     customTitle: link?.customTitle ?? '',
     characterName: link?.characterName ?? '',
@@ -233,6 +269,10 @@ export function getFrameWrapperClasses(frameStyle: BookFrameStyle, compact = fal
       return compact ? 'book-frame-kraft p-2.5' : 'book-frame-kraft p-4';
     case 'comic_ink':
       return compact ? 'book-frame-comic p-1.5' : 'book-frame-comic p-2.5';
+    case 'manga_action':
+      return compact ? 'book-frame-manga-action p-1.5' : 'book-frame-manga-action p-2';
+    case 'comic_halftone':
+      return compact ? 'book-frame-comic-halftone p-1.5' : 'book-frame-comic-halftone p-2.5';
     case 'sketch_double':
       return compact ? 'book-frame-sketch-double p-2' : 'book-frame-sketch-double p-3';
     case 'minimal':
@@ -373,5 +413,169 @@ export const BookStickerTag: React.FC<{ label: string }> = ({ label }) => {
     >
       {label}
     </span>
+  );
+};
+
+interface CroppedDrawingImageProps {
+  src: string;
+  alt: string;
+  styleConfig: Pick<
+    EffectiveCollageStyle,
+    | 'cropLeft'
+    | 'cropTop'
+    | 'cropRight'
+    | 'cropBottom'
+    | 'imageRotate'
+    | 'imageFit'
+    | 'imageZoom'
+    | 'imagePosX'
+    | 'imagePosY'
+    | 'imageFilter'
+    | 'aspectRatio'
+  >;
+  fillHeight?: boolean;
+  className?: string;
+}
+
+/**
+ * Renders a drawing with exact free-crop bounds, 90° rotation, zoom/pan, and BD/Manga filter overlays.
+ * Never distorts the original image aspect ratio.
+ */
+export const CroppedDrawingImage: React.FC<CroppedDrawingImageProps> = ({
+  src,
+  alt,
+  styleConfig,
+  fillHeight = false,
+  className = '',
+}) => {
+  const [naturalSize, setNaturalSize] = React.useState<{ w: number; h: number } | null>(null);
+
+  const cropL = Math.max(0, Math.min(85, styleConfig.cropLeft || 0));
+  const cropR = Math.max(0, Math.min(85, styleConfig.cropRight || 0));
+  const cropT = Math.max(0, Math.min(85, styleConfig.cropTop || 0));
+  const cropB = Math.max(0, Math.min(85, styleConfig.cropBottom || 0));
+  const keptW = Math.max(10, 100 - cropL - cropR);
+  const keptH = Math.max(10, 100 - cropT - cropB);
+  const hasCrop = cropL > 0.2 || cropR > 0.2 || cropT > 0.2 || cropB > 0.2;
+  const rot = styleConfig.imageRotate || 0;
+  const cssFilter = getImageFilterCss(styleConfig.imageFilter);
+
+  const naturalRatio = naturalSize ? naturalSize.w / naturalSize.h : 4 / 3;
+  const croppedRatio = (naturalRatio * keptW) / keptH;
+  const isSideways = rot === 90 || rot === 270;
+  const effectiveRatio = isSideways ? 1 / croppedRatio : croppedRatio;
+
+  const filterOverlay =
+    styleConfig.imageFilter === 'manga_screentone' ? (
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 book-img-fx-screentone"
+      />
+    ) : styleConfig.imageFilter === 'comic_pop' ? (
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 book-img-fx-comic-pop"
+      />
+    ) : null;
+
+  if (hasCrop) {
+    // Render the exact cropped sub-rectangle with zero aspect distortion
+    const useDynamicAspect = !fillHeight && styleConfig.aspectRatio === 'free';
+    const isCover = styleConfig.imageFit === 'cover';
+    return (
+      <div
+        className={`relative w-full overflow-hidden flex items-center justify-center ${
+          fillHeight ? 'h-full' : ''
+        } ${className}`}
+        style={useDynamicAspect ? { aspectRatio: `${effectiveRatio}` } : undefined}
+      >
+        <div
+          className="relative overflow-hidden"
+          style={
+            useDynamicAspect
+              ? { width: '100%', height: '100%' }
+              : isCover
+                ? {
+                    width: '100%',
+                    height: '100%',
+                    aspectRatio: `${croppedRatio}`,
+                    minWidth: '100%',
+                    minHeight: '100%',
+                  }
+                : {
+                    aspectRatio: `${croppedRatio}`,
+                    maxWidth: '100%',
+                    maxHeight: '100%',
+                    width: croppedRatio >= 1 ? '100%' : 'auto',
+                    height: croppedRatio < 1 ? '100%' : 'auto',
+                  }
+          }
+        >
+          <img
+            src={src}
+            alt={alt}
+            loading="lazy"
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+              }
+            }}
+            className="absolute max-w-none max-h-none select-none"
+            style={{
+              width: `${(100 / keptW) * 100}%`,
+              height: `${(100 / keptH) * 100}%`,
+              left: `${-(cropL / keptW) * 100}%`,
+              top: `${-(cropT / keptH) * 100}%`,
+              transform:
+                rot !== 0 || styleConfig.imageZoom > 1.01
+                  ? `scale(${styleConfig.imageZoom}) rotate(${rot}deg)`
+                  : undefined,
+              transformOrigin: `${styleConfig.imagePosX}% ${styleConfig.imagePosY}%`,
+              filter: cssFilter !== 'none' ? cssFilter : undefined,
+            }}
+          />
+        </div>
+        {filterOverlay}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`relative w-full overflow-hidden flex items-center justify-center ${
+        fillHeight ? 'h-full' : ''
+      } ${className}`}
+      style={
+        !fillHeight && styleConfig.aspectRatio === 'free'
+          ? { aspectRatio: `${effectiveRatio}` }
+          : undefined
+      }
+    >
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onLoad={(e) => {
+          const img = e.currentTarget;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+          }
+        }}
+        className={`w-full h-full select-none transition-transform duration-300 ${
+          styleConfig.imageFit === 'cover' ? 'object-cover' : 'object-contain'
+        }`}
+        style={{
+          objectPosition: `${styleConfig.imagePosX}% ${styleConfig.imagePosY}%`,
+          transformOrigin: `${styleConfig.imagePosX}% ${styleConfig.imagePosY}%`,
+          transform:
+            rot !== 0 || styleConfig.imageZoom > 1.01
+              ? `scale(${styleConfig.imageZoom}) rotate(${rot}deg)`
+              : undefined,
+          filter: cssFilter !== 'none' ? cssFilter : undefined,
+        }}
+      />
+      {filterOverlay}
+    </div>
   );
 };

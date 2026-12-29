@@ -35,6 +35,7 @@ import { DriveDrawingFile } from '../services/googleDrive';
 import {
   BookStickerTag,
   BookTapeOverlay,
+  CroppedDrawingImage,
   EffectiveCollageStyle,
   FRAME_OPTIONS,
   getFrameWrapperClasses,
@@ -127,13 +128,19 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
 }) => {
   const [tab, setTab] = useState<DrawingStudioTab>(initialTab);
 
-  // Framing & Zoom state
+  // Framing, Free Crop & Zoom state
   const [imageFit, setImageFit] = useState<BookImageFit>(initialStyle.imageFit);
   const [imageZoom, setImageZoom] = useState<number>(initialStyle.imageZoom);
   const [imagePosX, setImagePosX] = useState<number>(initialStyle.imagePosX);
   const [imagePosY, setImagePosY] = useState<number>(initialStyle.imagePosY);
+  const [cropLeft, setCropLeft] = useState<number>(initialStyle.cropLeft);
+  const [cropTop, setCropTop] = useState<number>(initialStyle.cropTop);
+  const [cropRight, setCropRight] = useState<number>(initialStyle.cropRight);
+  const [cropBottom, setCropBottom] = useState<number>(initialStyle.cropBottom);
+  const [imageRotate, setImageRotate] = useState<0 | 90 | 180 | 270>(initialStyle.imageRotate);
   const [aspectRatio, setAspectRatio] = useState<BookAspectRatio>(initialStyle.aspectRatio);
   const [imageFilter, setImageFilter] = useState<BookImageFilter>(initialStyle.imageFilter);
+  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
 
   // Collage, Typography & Stickers state
   const [tiltDeg, setTiltDeg] = useState<number>(initialStyle.tiltDeg);
@@ -144,6 +151,7 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
   const [captionText, setCaptionText] = useState<string>(initialStyle.captionText);
   const [titleFont, setTitleFont] = useState<BookFontStyle>(initialStyle.titleFont);
   const [stickerId, setStickerId] = useState<BookStickerId | undefined>(initialStyle.stickerId);
+  const [stickerCategory, setStickerCategory] = useState<'all' | 'bd' | 'atelier' | 'tampon'>('all');
   const [pinnedSticker, setPinnedSticker] = useState<string>(initialStyle.pinnedSticker);
   const [forceOwnSpread, setForceOwnSpread] = useState<boolean>(initialStyle.forceOwnSpread);
 
@@ -154,60 +162,143 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
   const [showAllDriveRefs, setShowAllDriveRefs] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const previewFrameRef = useRef<HTMLDivElement | null>(null);
-  const panDragRef = useRef<{
+  const cropBoxStageRef = useRef<HTMLDivElement | null>(null);
+  const cropDragRef = useRef<{
     pointerId: number;
+    handle: 'move' | 'n' | 's' | 'w' | 'e' | 'nw' | 'ne' | 'sw' | 'se';
     startX: number;
     startY: number;
-    origPosX: number;
-    origPosY: number;
+    origL: number;
+    origT: number;
+    origR: number;
+    origB: number;
   } | null>(null);
 
   const displayTitle = customTitle.trim() || entry.title;
   const isPolaroid = frameStyle === 'polaroid';
   const showPhotoCorners = frameStyle === 'photo_corners';
+  const hasActiveCrop = cropLeft > 0.2 || cropRight > 0.2 || cropTop > 0.2 || cropBottom > 0.2;
 
-  // Drag directly inside the live frame preview to pan/reframe the drawing
-  const handlePreviewPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!entry.src) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    panDragRef.current = {
+  const startCropDrag = (
+    handle: 'move' | 'n' | 's' | 'w' | 'e' | 'nw' | 'ne' | 'sw' | 'se',
+    e: React.PointerEvent
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    cropDragRef.current = {
       pointerId: e.pointerId,
+      handle,
       startX: e.clientX,
       startY: e.clientY,
-      origPosX: imagePosX,
-      origPosY: imagePosY,
+      origL: cropLeft,
+      origT: cropTop,
+      origR: cropRight,
+      origB: cropBottom,
     };
   };
 
-  const handlePreviewPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = panDragRef.current;
-    const box = previewFrameRef.current;
-    if (!drag || !box || drag.pointerId !== e.pointerId) return;
-    const rect = box.getBoundingClientRect();
+  const handleCropPointerMove = (e: React.PointerEvent) => {
+    const drag = cropDragRef.current;
+    const stage = cropBoxStageRef.current;
+    if (!drag || !stage || drag.pointerId !== e.pointerId) return;
+    const rect = stage.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    // Moving mouse right shifts the image right -> focal point (objectPosition / translate) shifts
-    const sensitivity = 110 / Math.max(1, imageZoom);
-    const dxPct = ((e.clientX - drag.startX) / rect.width) * sensitivity;
-    const dyPct = ((e.clientY - drag.startY) / rect.height) * sensitivity;
+    const dxPct = ((e.clientX - drag.startX) / rect.width) * 100;
+    const dyPct = ((e.clientY - drag.startY) / rect.height) * 100;
+    const MIN_KEEP = 14;
+    const round1 = (v: number) => Math.round(v * 10) / 10;
 
-    const nextX = Math.max(0, Math.min(100, Math.round((drag.origPosX - dxPct) * 10) / 10));
-    const nextY = Math.max(0, Math.min(100, Math.round((drag.origPosY - dyPct) * 10) / 10));
-    setImagePosX(nextX);
-    setImagePosY(nextY);
+    if (drag.handle === 'move') {
+      const boxW = 100 - drag.origL - drag.origR;
+      const boxH = 100 - drag.origT - drag.origB;
+      const nextL = Math.max(0, Math.min(100 - boxW, drag.origL + dxPct));
+      const nextT = Math.max(0, Math.min(100 - boxH, drag.origT + dyPct));
+      setCropLeft(round1(nextL));
+      setCropRight(round1(100 - boxW - nextL));
+      setCropTop(round1(nextT));
+      setCropBottom(round1(100 - boxH - nextT));
+      return;
+    }
+
+    let nextL = drag.origL;
+    let nextR = drag.origR;
+    let nextT = drag.origT;
+    let nextB = drag.origB;
+
+    if (drag.handle.includes('w')) {
+      nextL = Math.max(0, Math.min(100 - nextR - MIN_KEEP, drag.origL + dxPct));
+    }
+    if (drag.handle.includes('e')) {
+      nextR = Math.max(0, Math.min(100 - nextL - MIN_KEEP, drag.origR - dxPct));
+    }
+    if (drag.handle.includes('n')) {
+      nextT = Math.max(0, Math.min(100 - nextB - MIN_KEEP, drag.origT + dyPct));
+    }
+    if (drag.handle.includes('s')) {
+      nextB = Math.max(0, Math.min(100 - nextT - MIN_KEEP, drag.origB - dyPct));
+    }
+
+    setCropLeft(round1(nextL));
+    setCropRight(round1(nextR));
+    setCropTop(round1(nextT));
+    setCropBottom(round1(nextB));
+    // Free-crop automatically switches ratio to 'free' so the book respects the exact cut
+    if (aspectRatio !== 'free') {
+      setAspectRatio('free');
+    }
   };
 
-  const handlePreviewPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (panDragRef.current?.pointerId === e.pointerId) {
-      panDragRef.current = null;
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
+  const handleCropPointerUp = (e: React.PointerEvent) => {
+    if (cropDragRef.current?.pointerId === e.pointerId) {
+      cropDragRef.current = null;
+      if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
       }
     }
   };
 
+  const applyAspectRatioPreset = (ratioId: BookAspectRatio) => {
+    setAspectRatio(ratioId);
+    if (ratioId === 'free') return;
+
+    const targetMap: Record<Exclude<BookAspectRatio, 'free'>, number> = {
+      a4: 210 / 297,
+      '4/3': 4 / 3,
+      '1/1': 1,
+      '3/4': 3 / 4,
+      '16/9': 16 / 9,
+    };
+    const target = targetMap[ratioId];
+    const imgRatio = naturalSize ? naturalSize.w / naturalSize.h : 4 / 3;
+    const round1 = (v: number) => Math.round(v * 10) / 10;
+
+    if (imgRatio > target) {
+      // Image is wider than target -> trim left & right
+      const keepW = Math.max(20, Math.min(100, (target / imgRatio) * 100));
+      const padX = (100 - keepW) / 2;
+      setCropLeft(round1(padX));
+      setCropRight(round1(padX));
+      setCropTop(0);
+      setCropBottom(0);
+    } else {
+      // Image is taller than target -> trim top & bottom
+      const keepH = Math.max(20, Math.min(100, (imgRatio / target) * 100));
+      const padY = (100 - keepH) / 2;
+      setCropLeft(0);
+      setCropRight(0);
+      setCropTop(round1(padY));
+      setCropBottom(round1(padY));
+    }
+  };
+
   const handleRecenter = () => {
+    setCropLeft(0);
+    setCropTop(0);
+    setCropRight(0);
+    setCropBottom(0);
+    setImageRotate(0);
     setImageZoom(1);
     setImagePosX(50);
     setImagePosY(50);
@@ -239,6 +330,11 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
         imageZoom,
         imagePosX,
         imagePosY,
+        cropLeft,
+        cropTop,
+        cropRight,
+        cropBottom,
+        imageRotate,
         aspectRatio,
         imageFilter,
         customTitle: customTitle.trim() || undefined,
@@ -248,10 +344,6 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
       },
     });
   };
-
-  // Compute CSS image transform matching how SketchbookView renders the drawing
-  const panOffsetX = (50 - imagePosX) * 0.65;
-  const panOffsetY = (50 - imagePosY) * 0.65;
 
   return (
     <div
@@ -329,11 +421,273 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
 
         {/* Body */}
         <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
-          {/* Interactive Live Preview (shown on Crop & Collage tabs) */}
-          {tab !== 'links' && (
-            <div className="sketchbook-paper rounded-2xl border border-stone-300/90 p-5 sm:p-7 flex flex-col items-center justify-center gap-3 overflow-hidden">
+          {/* TAB 1: TRUE INTERACTIVE FREE CROP, ROTATE, ZOOM & BD/MANGA FILTERS */}
+          {tab === 'crop' && (
+            <div className="space-y-5">
+              {/* Interactive Visual Crop Stage */}
+              <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-4 sm:p-5 flex flex-col items-center gap-3 overflow-hidden">
+                {entry.src ? (
+                  <div
+                    ref={cropBoxStageRef}
+                    className="relative inline-block max-w-full select-none touch-none overflow-hidden rounded-lg"
+                  >
+                    <img
+                      src={entry.src}
+                      alt={displayTitle}
+                      draggable={false}
+                      referrerPolicy="no-referrer"
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                          setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+                        }
+                      }}
+                      className="block max-h-[300px] sm:max-h-[340px] max-w-full w-auto h-auto object-contain"
+                      style={{
+                        filter: getImageFilterCss(imageFilter),
+                        transform: imageRotate !== 0 ? `rotate(${imageRotate}deg)` : undefined,
+                      }}
+                    />
+
+                    {/* Interactive Draggable 8-Handle Crop Box */}
+                    <div
+                      onPointerDown={(e) => startCropDrag('move', e)}
+                      onPointerMove={handleCropPointerMove}
+                      onPointerUp={handleCropPointerUp}
+                      className="absolute border-2 border-white cursor-move touch-none"
+                      style={{
+                        left: `${cropLeft}%`,
+                        top: `${cropTop}%`,
+                        right: `${cropRight}%`,
+                        bottom: `${cropBottom}%`,
+                        boxShadow: '0 0 0 9999px rgba(9, 9, 11, 0.62)',
+                      }}
+                    >
+                      {/* Rule-of-thirds visual grid */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-1/3 w-px bg-white/35"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-2/3 w-px bg-white/35"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 top-1/3 h-px bg-white/35"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 top-2/3 h-px bg-white/35"
+                      />
+
+                      {/* 4 Corner Drag Handles */}
+                      {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
+                        const posCls =
+                          corner === 'nw'
+                            ? '-top-2.5 -left-2.5 cursor-nwse-resize'
+                            : corner === 'ne'
+                              ? '-top-2.5 -right-2.5 cursor-nesw-resize'
+                              : corner === 'sw'
+                                ? '-bottom-2.5 -left-2.5 cursor-nesw-resize'
+                                : '-bottom-2.5 -right-2.5 cursor-nwse-resize';
+                        return (
+                          <span
+                            key={corner}
+                            onPointerDown={(e) => startCropDrag(corner, e)}
+                            onPointerMove={handleCropPointerMove}
+                            onPointerUp={handleCropPointerUp}
+                            className={`absolute ${posCls} w-5 h-5 rounded-full bg-white border-2 border-blue-600 shadow-md touch-none`}
+                          />
+                        );
+                      })}
+
+                      {/* 4 Edge Mid-Handles */}
+                      <span
+                        onPointerDown={(e) => startCropDrag('n', e)}
+                        onPointerMove={handleCropPointerMove}
+                        onPointerUp={handleCropPointerUp}
+                        className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-8 h-3 rounded-full bg-white border border-blue-600 shadow cursor-ns-resize touch-none"
+                      />
+                      <span
+                        onPointerDown={(e) => startCropDrag('s', e)}
+                        onPointerMove={handleCropPointerMove}
+                        onPointerUp={handleCropPointerUp}
+                        className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-8 h-3 rounded-full bg-white border border-blue-600 shadow cursor-ns-resize touch-none"
+                      />
+                      <span
+                        onPointerDown={(e) => startCropDrag('w', e)}
+                        onPointerMove={handleCropPointerMove}
+                        onPointerUp={handleCropPointerUp}
+                        className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-8 rounded-full bg-white border border-blue-600 shadow cursor-ew-resize touch-none"
+                      />
+                      <span
+                        onPointerDown={(e) => startCropDrag('e', e)}
+                        onPointerMove={handleCropPointerMove}
+                        onPointerUp={handleCropPointerUp}
+                        className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-8 rounded-full bg-white border border-blue-600 shadow cursor-ew-resize touch-none"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <BookOpen className="w-8 h-8 text-zinc-500 my-10" />
+                )}
+
+                <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-zinc-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Move className="w-3.5 h-3.5 text-blue-400" />
+                    Tire les poignées blanches pour couper exactement ce que tu veux garder
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setImageRotate((prev) => (((prev + 90) % 360) as 0 | 90 | 180 | 270))
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-semibold cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    Tourner 90° {imageRotate > 0 ? `(${imageRotate}°)` : ''}
+                  </button>
+                  {(hasActiveCrop || imageRotate !== 0 || imageZoom !== 1) && (
+                    <button
+                      type="button"
+                      onClick={handleRecenter}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-zinc-900 hover:bg-zinc-200 font-semibold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Tout réinitialiser
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Aspect Ratio Presets */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-800">Format &amp; découpe rapide</p>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                  {ASPECT_RATIO_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => applyAspectRatioPreset(opt.id)}
+                      className={`px-2.5 py-2 rounded-xl border-2 text-[11px] font-bold transition-all cursor-pointer ${
+                        aspectRatio === opt.id
+                          ? 'border-blue-700 bg-blue-50/80 text-zinc-950'
+                          : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Fit Mode & Fine Zoom */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-zinc-800">Remplissage du cadre</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setImageFit('contain')}
+                      className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                        imageFit === 'contain'
+                          ? 'border-blue-700 bg-blue-50/70'
+                          : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                      }`}
+                    >
+                      <span className="block text-xs font-bold text-zinc-900">Adapter entier</span>
+                      <span className="block text-[10px] text-zinc-500 mt-0.5">
+                        Rien n&apos;est coupé
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setImageFit('cover')}
+                      className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                        imageFit === 'cover'
+                          ? 'border-blue-700 bg-blue-50/70'
+                          : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                      }`}
+                    >
+                      <span className="block text-xs font-bold text-zinc-900">Plein cadre</span>
+                      <span className="block text-[10px] text-zinc-500 mt-0.5">
+                        Remplit toute la case
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="book-zoom-slider"
+                      className="text-xs font-bold text-zinc-800 flex items-center gap-1.5"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Zoom fin</span>
+                    </label>
+                    <span className="font-mono text-xs font-bold text-zinc-900 tabular-nums">
+                      {Math.round(imageZoom * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="book-zoom-slider"
+                    type="range"
+                    min={1}
+                    max={2.6}
+                    step={0.05}
+                    value={imageZoom}
+                    onChange={(e) => setImageZoom(Number(e.target.value))}
+                    className="w-full accent-zinc-900 cursor-pointer"
+                  />
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[1, 1.25, 1.5, 2].map((z) => (
+                      <button
+                        key={z}
+                        type="button"
+                        onClick={() => setImageZoom(z)}
+                        className={`px-2 py-0.5 rounded-lg border text-[11px] font-mono font-semibold tabular-nums cursor-pointer ${
+                          Math.abs(imageZoom - z) < 0.03
+                            ? 'bg-zinc-950 text-white border-zinc-950'
+                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                        }`}
+                      >
+                        {Math.round(z * 100)}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Ink, Manga & BD Image Filter */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-800">Effets BD / Manga &amp; Ambiance encre</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {IMAGE_FILTER_OPTIONS.map((flt) => (
+                    <button
+                      key={flt.id}
+                      type="button"
+                      onClick={() => setImageFilter(flt.id)}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                        imageFilter === flt.id
+                          ? 'bg-zinc-950 text-white border-zinc-950'
+                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                      }`}
+                    >
+                      {flt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Live Scrapbook Card Preview (shown on Collage tab) */}
+          {tab === 'collage' && (
+            <div className="sketchbook-paper rounded-2xl border border-stone-300/90 p-5 sm:p-6 flex flex-col items-center justify-center gap-2 overflow-hidden">
               <div
-                className="relative w-60 sm:w-72 transition-transform duration-200"
+                className="relative w-56 sm:w-64 transition-transform duration-200"
                 style={{
                   transform: tiltDeg !== 0 ? `rotate(${tiltDeg}deg)` : undefined,
                 }}
@@ -372,37 +726,31 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
                   )}
 
                   <div
-                    ref={previewFrameRef}
-                    onPointerDown={handlePreviewPointerDown}
-                    onPointerMove={handlePreviewPointerMove}
-                    onPointerUp={handlePreviewPointerUp}
-                    className={`relative w-full ${getAspectRatioClass(aspectRatio)} overflow-hidden bg-stone-100 flex items-center justify-center select-none touch-none ${
-                      entry.src ? 'cursor-grab active:cursor-grabbing' : ''
-                    }`}
+                    className={`relative w-full ${getAspectRatioClass(aspectRatio)} overflow-hidden bg-stone-100 flex items-center justify-center`}
                   >
                     {entry.src ? (
-                      <img
+                      <CroppedDrawingImage
                         src={entry.src}
                         alt={displayTitle}
-                        draggable={false}
-                        referrerPolicy="no-referrer"
-                        className={`w-full h-full ${
-                          imageFit === 'cover' ? 'object-cover' : 'object-contain'
-                        } transition-none`}
-                        style={{
-                          objectPosition: `${imagePosX}% ${imagePosY}%`,
-                          transform:
-                            imageZoom > 1 || (imageFit === 'contain' && (imagePosX !== 50 || imagePosY !== 50))
-                              ? `scale(${imageZoom}) translate(${panOffsetX}%, ${panOffsetY}%)`
-                              : undefined,
-                          filter: getImageFilterCss(imageFilter),
+                        styleConfig={{
+                          cropLeft,
+                          cropTop,
+                          cropRight,
+                          cropBottom,
+                          imageRotate,
+                          imageFit,
+                          imageZoom,
+                          imagePosX,
+                          imagePosY,
+                          imageFilter,
+                          aspectRatio,
                         }}
+                        fillHeight={aspectRatio !== 'free'}
                       />
                     ) : (
                       <BookOpen className="w-6 h-6 text-stone-400" />
                     )}
 
-                    {/* Character nameplate ribbon preview */}
                     {characterName.trim() && (
                       <span
                         className={`pointer-events-none absolute bottom-2 left-2 max-w-[85%] truncate px-2.5 py-0.5 bg-stone-950/90 text-amber-300 border border-amber-300/40 rounded-xs text-xs shadow-md ${getFontClass(titleFont)}`}
@@ -422,155 +770,6 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
                       </span>
                     </div>
                   )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-stone-600">
-                <span className="inline-flex items-center gap-1">
-                  <Move className="w-3.5 h-3.5 text-stone-500" />
-                  Glisse l&apos;image dans le cadre pour recadrer
-                </span>
-                {(imageZoom !== 1 || imagePosX !== 50 || imagePosY !== 50) && (
-                  <button
-                    type="button"
-                    onClick={handleRecenter}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-stone-300 text-stone-800 hover:bg-stone-100 font-semibold cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    Recentrer
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 1: CROP, ZOOM & FILTER */}
-          {tab === 'crop' && (
-            <div className="space-y-5">
-              {/* Fit Mode: Contain vs Cover */}
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-zinc-800">Adaptation dans le cadre</p>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setImageFit('contain')}
-                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
-                      imageFit === 'contain'
-                        ? 'border-blue-700 bg-blue-50/70'
-                        : 'border-zinc-200 hover:border-zinc-300 bg-white'
-                    }`}
-                  >
-                    <span className="block text-xs font-bold text-zinc-900">Adapter entier</span>
-                    <span className="block text-[11px] text-zinc-500 mt-0.5">
-                      Tout le dessin reste visible sans couper les bords
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setImageFit('cover')}
-                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
-                      imageFit === 'cover'
-                        ? 'border-blue-700 bg-blue-50/70'
-                        : 'border-zinc-200 hover:border-zinc-300 bg-white'
-                    }`}
-                  >
-                    <span className="block text-xs font-bold text-zinc-900">Remplir le cadre</span>
-                    <span className="block text-[11px] text-zinc-500 mt-0.5">
-                      Plein cadre style magazine (glisse pour ajuster)
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Zoom Slider */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="book-zoom-slider"
-                    className="text-xs font-bold text-zinc-800 flex items-center gap-1.5"
-                  >
-                    <ZoomIn className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>Zoom dans le cadre</span>
-                  </label>
-                  <span className="font-mono text-xs font-bold text-zinc-900 tabular-nums">
-                    {Math.round(imageZoom * 100)}%
-                  </span>
-                </div>
-                <input
-                  id="book-zoom-slider"
-                  type="range"
-                  min={1}
-                  max={2.5}
-                  step={0.05}
-                  value={imageZoom}
-                  onChange={(e) => setImageZoom(Number(e.target.value))}
-                  className="w-full accent-zinc-900 cursor-pointer"
-                />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[1, 1.2, 1.4, 1.75, 2.2].map((z) => (
-                    <button
-                      key={z}
-                      type="button"
-                      onClick={() => setImageZoom(z)}
-                      className={`px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-mono font-semibold tabular-nums cursor-pointer ${
-                        Math.abs(imageZoom - z) < 0.03
-                          ? 'bg-zinc-950 text-white border-zinc-950'
-                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                      }`}
-                    >
-                      {Math.round(z * 100)}%
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={handleRecenter}
-                    className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 text-xs font-semibold text-zinc-700 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    Réinitialiser
-                  </button>
-                </div>
-              </div>
-
-              {/* Aspect Ratio */}
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-zinc-800">Format du cadre</p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {ASPECT_RATIO_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setAspectRatio(opt.id)}
-                      className={`px-3 py-2.5 rounded-xl border-2 text-xs font-bold transition-all cursor-pointer ${
-                        aspectRatio === opt.id
-                          ? 'border-blue-700 bg-blue-50/70 text-zinc-950'
-                          : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Ink & Paper Image Filter */}
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-zinc-800">Ambiance photo / Encre</p>
-                <div className="flex flex-wrap gap-2">
-                  {IMAGE_FILTER_OPTIONS.map((flt) => (
-                    <button
-                      key={flt.id}
-                      type="button"
-                      onClick={() => setImageFilter(flt.id)}
-                      className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                        imageFilter === flt.id
-                          ? 'bg-zinc-950 text-white border-zinc-950'
-                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                      }`}
-                    >
-                      {flt.label}
-                    </button>
-                  ))}
                 </div>
               </div>
             </div>
@@ -688,15 +887,15 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
                 <input
                   id="book-tilt-slider"
                   type="range"
-                  min={-10}
-                  max={10}
+                  min={-30}
+                  max={30}
                   step={1}
                   value={tiltDeg}
                   onChange={(e) => setTiltDeg(Number(e.target.value))}
                   className="w-full accent-zinc-900 cursor-pointer"
                 />
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {[-8, -5, -3, 0, 3, 5, 8].map((deg) => (
+                  {[-18, -10, -4, 0, 4, 10, 18].map((deg) => (
                     <button
                       key={deg}
                       type="button"
@@ -778,23 +977,46 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
 
               {/* Illustrated SVG Sticker Badge on the Frame */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
                     <Sticker className="w-3.5 h-3.5 text-amber-700" />
-                    <span>Sticker illustré sur le cadre</span>
+                    <span>Sticker illustré sur le cadre ({BOOK_STICKERS.length})</span>
                   </p>
-                  {stickerId && (
-                    <button
-                      type="button"
-                      onClick={() => setStickerId(undefined)}
-                      className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
-                    >
-                      Retirer le sticker
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1">
+                    {([
+                      { id: 'all', label: 'Tous' },
+                      { id: 'bd', label: 'BD & Manga' },
+                      { id: 'atelier', label: 'Atelier' },
+                      { id: 'tampon', label: 'Tampons' },
+                    ] as const).map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setStickerCategory(cat.id)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          stickerCategory === cat.id
+                            ? 'bg-zinc-900 text-white'
+                            : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                    {stickerId && (
+                      <button
+                        type="button"
+                        onClick={() => setStickerId(undefined)}
+                        className="ml-1 text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                      >
+                        Retirer
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
-                  {BOOK_STICKERS.map((st) => {
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 max-h-[190px] overflow-y-auto pr-1">
+                  {BOOK_STICKERS.filter(
+                    (st) => stickerCategory === 'all' || st.category === stickerCategory
+                  ).map((st) => {
                     const active = stickerId === st.id;
                     return (
                       <button
@@ -807,7 +1029,7 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
                             : 'border-zinc-200 bg-zinc-50 hover:bg-amber-50 hover:border-amber-300'
                         }`}
                       >
-                        <BookStickerGraphic stickerId={st.id} size={38} />
+                        <BookStickerGraphic stickerId={st.id} size={36} />
                         <span className="text-[9px] font-semibold text-zinc-700 truncate max-w-full">
                           {st.label}
                         </span>
