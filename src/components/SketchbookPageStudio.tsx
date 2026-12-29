@@ -4,6 +4,8 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronsDown,
+  ChevronsUp,
   Cloud,
   CloudOff,
   LayoutGrid,
@@ -909,6 +911,47 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
     commit(draftNotes, nextStickers);
   };
 
+  const getAllSpreadZValues = (): number[] => {
+    const frameZs = Object.values(customization.drawingFrames ?? {}).map((f) => f.z ?? 10);
+    const noteZs = draftNotes.map((n) => n.z ?? 32);
+    const stickerZs = draftStickers.map((s) => s.z ?? 35);
+    return [...frameZs, ...noteZs, ...stickerZs];
+  };
+
+  const adjustOverlayLayer = (
+    kind: 'note' | 'sticker',
+    id: string,
+    action: 'front' | 'up' | 'down' | 'back'
+  ) => {
+    const curZ =
+      kind === 'note'
+        ? draftNotes.find((n) => n.id === id)?.z ?? 32
+        : draftStickers.find((s) => s.id === id)?.z ?? 35;
+
+    const allZs = getAllSpreadZValues();
+    const maxZ = allZs.length > 0 ? Math.max(...allZs) : 35;
+    const minZ = allZs.length > 0 ? Math.min(...allZs) : 6;
+
+    let nextZ = curZ;
+    if (action === 'front') {
+      nextZ = Math.min(48, Math.max(curZ + 1, maxZ + 1));
+    } else if (action === 'back') {
+      nextZ = Math.max(4, Math.min(curZ - 1, minZ - 1));
+    } else if (action === 'up') {
+      const above = allZs.filter((z) => z > curZ).sort((a, b) => a - b);
+      nextZ = above.length > 0 ? Math.min(48, above[0] + 1) : Math.min(48, curZ + 2);
+    } else {
+      const below = allZs.filter((z) => z < curZ).sort((a, b) => b - a);
+      nextZ = below.length > 0 ? Math.max(4, below[0] - 1) : Math.max(4, curZ - 2);
+    }
+
+    if (kind === 'note') {
+      updateNote(id, { z: nextZ });
+    } else {
+      updateSticker(id, { z: nextZ });
+    }
+  };
+
   const cycleNoteSize = (note: BookPageTextNote) => {
     const nextSize = note.size === 'sm' ? 'md' : note.size === 'md' ? 'lg' : 'sm';
     updateNote(note.id, { size: nextSize });
@@ -962,19 +1005,20 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
   return (
     <div
       ref={layerRef}
-      className="absolute inset-0 z-30 pointer-events-none overflow-hidden"
+      className="absolute inset-0 pointer-events-none overflow-hidden"
     >
       {/* Free-placed Text Notes, Manga SFX & Comic Bubbles */}
       {draftNotes.map((note) => {
         const isSel = isEditing && selected?.kind === 'note' && selected.id === note.id;
         const isInlineEditing = isEditing && editingNoteId === note.id;
+        const flipBarBelow = note.y < 20;
         return (
           <div
             key={note.id}
             style={{
               left: `${note.x}%`,
               top: `${note.y}%`,
-              zIndex: isSel ? 48 : note.z ?? 32,
+              zIndex: note.z ?? 32,
               transform: `translate(-50%, -50%) rotate(${note.rotate}deg)`,
             }}
             onPointerDown={(e) =>
@@ -997,7 +1041,9 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
             {isSel && !isInlineEditing && (
               <div
                 style={{ transform: `rotate(${-note.rotate}deg)` }}
-                className="absolute -top-11 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-stone-950 text-white px-2 py-1 rounded-xl shadow-lg whitespace-nowrap z-50"
+                className={`absolute ${
+                  flipBarBelow ? '-bottom-11' : '-top-11'
+                } left-1/2 -translate-x-1/2 flex items-center gap-0.5 bg-stone-950 text-white px-2 py-1 rounded-xl shadow-lg border border-white/15 whitespace-nowrap z-50`}
               >
                 <Move className="w-3 h-3 text-amber-300 mr-0.5" />
                 <button
@@ -1022,7 +1068,7 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                 <button
                   type="button"
                   title="Pivoter à gauche"
-                  onClick={() => updateNote(note.id, { rotate: Math.max(-35, note.rotate - 6) })}
+                  onClick={() => updateNote(note.id, { rotate: Math.max(-45, note.rotate - 6) })}
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
@@ -1030,27 +1076,45 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                 <button
                   type="button"
                   title="Pivoter à droite"
-                  onClick={() => updateNote(note.id, { rotate: Math.min(35, note.rotate + 6) })}
+                  onClick={() => updateNote(note.id, { rotate: Math.min(45, note.rotate + 6) })}
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <RotateCw className="w-3 h-3" />
                 </button>
+                <span className="w-px h-3.5 bg-white/20 mx-0.5" />
                 <button
                   type="button"
-                  title="Mettre devant"
-                  onClick={() => updateNote(note.id, { z: Math.min(48, (note.z ?? 32) + 3) })}
+                  title="Tout devant (au-dessus de tout)"
+                  onClick={() => adjustOverlayLayer('note', note.id, 'front')}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <ChevronsUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="Monter d'un plan"
+                  onClick={() => adjustOverlayLayer('note', note.id, 'up')}
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <ArrowUp className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
-                  title="Passer derrière"
-                  onClick={() => updateNote(note.id, { z: Math.max(10, (note.z ?? 32) - 3) })}
+                  title="Descendre d'un plan"
+                  onClick={() => adjustOverlayLayer('note', note.id, 'down')}
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <ArrowDown className="w-3 h-3" />
                 </button>
+                <button
+                  type="button"
+                  title="Tout derrière (sous les dessins)"
+                  onClick={() => adjustOverlayLayer('note', note.id, 'back')}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <ChevronsDown className="w-3 h-3" />
+                </button>
+                <span className="w-px h-3.5 bg-white/20 mx-0.5" />
                 <button
                   type="button"
                   title="Supprimer"
@@ -1133,13 +1197,14 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
       {draftStickers.map((st) => {
         const isSel = isEditing && selected?.kind === 'sticker' && selected.id === st.id;
         const pxSize = Math.round(64 * st.scale);
+        const flipBarBelow = st.y < 20;
         return (
           <div
             key={st.id}
             style={{
               left: `${st.x}%`,
               top: `${st.y}%`,
-              zIndex: isSel ? 48 : st.z ?? 35,
+              zIndex: st.z ?? 35,
               transform: `translate(-50%, -50%) rotate(${st.rotate}deg)`,
             }}
             onPointerDown={(e) =>
@@ -1156,7 +1221,9 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
             {isSel && (
               <div
                 style={{ transform: `rotate(${-st.rotate}deg)` }}
-                className="absolute -top-11 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-stone-950 text-white px-2 py-1 rounded-xl shadow-lg whitespace-nowrap z-50"
+                className={`absolute ${
+                  flipBarBelow ? '-bottom-11' : '-top-11'
+                } left-1/2 -translate-x-1/2 flex items-center gap-0.5 bg-stone-950 text-white px-2 py-1 rounded-xl shadow-lg border border-white/15 whitespace-nowrap z-50`}
               >
                 <button
                   type="button"
@@ -1175,7 +1242,7 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                   title="Agrandir"
                   onClick={() =>
                     updateSticker(st.id, {
-                      scale: Math.min(2.1, Math.round((st.scale + 0.15) * 100) / 100),
+                      scale: Math.min(2.2, Math.round((st.scale + 0.15) * 100) / 100),
                     })
                   }
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
@@ -1185,7 +1252,7 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                 <button
                   type="button"
                   title="Pivoter à gauche"
-                  onClick={() => updateSticker(st.id, { rotate: Math.max(-35, st.rotate - 10) })}
+                  onClick={() => updateSticker(st.id, { rotate: Math.max(-45, st.rotate - 10) })}
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
@@ -1193,27 +1260,45 @@ export const BookSpreadOverlayLayer: React.FC<BookSpreadOverlayLayerProps> = ({
                 <button
                   type="button"
                   title="Pivoter à droite"
-                  onClick={() => updateSticker(st.id, { rotate: Math.min(35, st.rotate + 10) })}
+                  onClick={() => updateSticker(st.id, { rotate: Math.min(45, st.rotate + 10) })}
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <RotateCw className="w-3 h-3" />
                 </button>
+                <span className="w-px h-3.5 bg-white/20 mx-0.5" />
                 <button
                   type="button"
-                  title="Mettre devant"
-                  onClick={() => updateSticker(st.id, { z: Math.min(49, (st.z ?? 35) + 3) })}
+                  title="Tout devant (au-dessus de tout)"
+                  onClick={() => adjustOverlayLayer('sticker', st.id, 'front')}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <ChevronsUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="Monter d'un plan"
+                  onClick={() => adjustOverlayLayer('sticker', st.id, 'up')}
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <ArrowUp className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
-                  title="Passer derrière"
-                  onClick={() => updateSticker(st.id, { z: Math.max(10, (st.z ?? 35) - 3) })}
+                  title="Descendre d'un plan"
+                  onClick={() => adjustOverlayLayer('sticker', st.id, 'down')}
                   className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
                 >
                   <ArrowDown className="w-3 h-3" />
                 </button>
+                <button
+                  type="button"
+                  title="Tout derrière (sous les dessins)"
+                  onClick={() => adjustOverlayLayer('sticker', st.id, 'back')}
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <ChevronsDown className="w-3 h-3" />
+                </button>
+                <span className="w-px h-3.5 bg-white/20 mx-0.5" />
                 <button
                   type="button"
                   title="Supprimer"

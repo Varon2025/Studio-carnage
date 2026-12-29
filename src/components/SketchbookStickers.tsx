@@ -948,7 +948,7 @@ export const BookSpreadEffectOverlay: React.FC<BookSpreadEffectOverlayProps> = (
         aria-hidden="true"
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-0 w-full h-full z-10"
+        className="pointer-events-none absolute inset-0 w-full h-full z-[1]"
       >
         {rays.map((r, i) => (
           <line
@@ -984,7 +984,7 @@ export const BookSpreadEffectOverlay: React.FC<BookSpreadEffectOverlayProps> = (
         aria-hidden="true"
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-0 w-full h-full z-10"
+        className="pointer-events-none absolute inset-0 w-full h-full z-[1]"
       >
         {wedges.map((pts, i) => (
           <polygon key={i} points={pts} fill={i % 2 === 0 ? inkStrong : inkStroke} />
@@ -997,7 +997,7 @@ export const BookSpreadEffectOverlay: React.FC<BookSpreadEffectOverlayProps> = (
     return (
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+        className="pointer-events-none absolute inset-0 z-[1] overflow-hidden"
       >
         <div
           className="absolute -top-6 -left-6 w-52 h-52 opacity-40"
@@ -1037,7 +1037,7 @@ export const BookSpreadEffectOverlay: React.FC<BookSpreadEffectOverlayProps> = (
         aria-hidden="true"
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-0 w-full h-full z-10"
+        className="pointer-events-none absolute inset-0 w-full h-full z-[1]"
       >
         {lines.map((pos, idx) => (
           <line
@@ -1070,7 +1070,7 @@ export const BookSpreadEffectOverlay: React.FC<BookSpreadEffectOverlayProps> = (
         aria-hidden="true"
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-0 w-full h-full z-10"
+        className="pointer-events-none absolute inset-0 w-full h-full z-[1]"
       >
         {stars.map((st, idx) => (
           <g

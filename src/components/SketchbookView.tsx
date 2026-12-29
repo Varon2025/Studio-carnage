@@ -24,11 +24,13 @@ import {
   Palette,
   Pencil,
   Pin,
+  Redo2,
   RefreshCw,
   Save,
   Shuffle,
   Sparkles,
   Square,
+  Undo2,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -223,12 +225,14 @@ const TwinWireCoverSpiral: React.FC = () => {
 };
 
 // Realistic metallic silver twin-wire coil down the center gutter of the open double-page spread
-const TwinWireCenterSpine: React.FC = () => {
+const TwinWireCenterSpine: React.FC<{ behindCollage?: boolean }> = ({ behindCollage = false }) => {
   const ringCount = 15;
   return (
     <div
       aria-hidden="true"
-      className="hidden lg:flex pointer-events-none absolute inset-y-5 left-1/2 -translate-x-1/2 w-14 z-20 flex-col justify-between py-1"
+      className={`hidden lg:flex pointer-events-none absolute inset-y-5 left-1/2 -translate-x-1/2 w-14 ${
+        behindCollage ? 'z-[3]' : 'z-20'
+      } flex-col justify-between py-1`}
     >
       {Array.from({ length: ringCount }).map((_, idx) => (
         <div key={idx} className="relative h-5 flex items-center justify-center">
@@ -564,6 +568,9 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [pageStudioOpen, setPageStudioOpen] = useState(false);
   const [preselectedCollageKey, setPreselectedCollageKey] = useState<string | null>(null);
+  const [hasCanvasSelection, setHasCanvasSelection] = useState(false);
+  const [spreadUndoStack, setSpreadUndoStack] = useState<BookSpreadCustomization[]>([]);
+  const [spreadRedoStack, setSpreadRedoStack] = useState<BookSpreadCustomization[]>([]);
   const isEditMode = bookMode === 'edit' && !isFullscreen;
 
   // Interactive per-drawing Studio modal state
@@ -1136,7 +1143,14 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     return bookLayout.spreadStyles?.[activeSpreadKey] ?? {};
   }, [activeSpreadKey, bookLayout.spreadStyles]);
 
-  const handleUpdateActiveSpreadStyle = useCallback(
+  // Clear per-spread undo/redo history when switching spreads
+  useEffect(() => {
+    setSpreadUndoStack([]);
+    setSpreadRedoStack([]);
+    setHasCanvasSelection(false);
+  }, [activeSpreadKey]);
+
+  const applySpreadStyleDirect = useCallback(
     (nextStyle: BookSpreadCustomization) => {
       if (!activeSpreadKey) return;
       onUpdateBookLayout({
@@ -1148,6 +1162,41 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     },
     [activeSpreadKey, bookLayout.spreadStyles, onUpdateBookLayout]
   );
+
+  const handleUpdateActiveSpreadStyle = useCallback(
+    (nextStyle: BookSpreadCustomization) => {
+      if (!activeSpreadKey) return;
+      const snapshot: BookSpreadCustomization = JSON.parse(
+        JSON.stringify(activeSpreadStyle ?? {})
+      );
+      setSpreadUndoStack((prev) => [...prev.slice(-24), snapshot]);
+      setSpreadRedoStack([]);
+      applySpreadStyleDirect(nextStyle);
+    },
+    [activeSpreadKey, activeSpreadStyle, applySpreadStyleDirect]
+  );
+
+  const handleUndoSpread = useCallback(() => {
+    if (spreadUndoStack.length === 0) return;
+    const previous = spreadUndoStack[spreadUndoStack.length - 1];
+    const currentSnapshot: BookSpreadCustomization = JSON.parse(
+      JSON.stringify(activeSpreadStyle ?? {})
+    );
+    setSpreadUndoStack((prev) => prev.slice(0, -1));
+    setSpreadRedoStack((prev) => [...prev.slice(-24), currentSnapshot]);
+    applySpreadStyleDirect(previous);
+  }, [spreadUndoStack, activeSpreadStyle, applySpreadStyleDirect]);
+
+  const handleRedoSpread = useCallback(() => {
+    if (spreadRedoStack.length === 0) return;
+    const next = spreadRedoStack[spreadRedoStack.length - 1];
+    const currentSnapshot: BookSpreadCustomization = JSON.parse(
+      JSON.stringify(activeSpreadStyle ?? {})
+    );
+    setSpreadRedoStack((prev) => prev.slice(0, -1));
+    setSpreadUndoStack((prev) => [...prev.slice(-24), currentSnapshot]);
+    applySpreadStyleDirect(next);
+  }, [spreadRedoStack, activeSpreadStyle, applySpreadStyleDirect]);
 
   const handleResetActiveFreeFrames = useCallback(() => {
     if (!activeSpreadKey) return;
@@ -1173,6 +1222,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     setBookMode('read');
     setPageStudioOpen(false);
     setPreselectedCollageKey(null);
+    setHasCanvasSelection(false);
   }, []);
 
   useEffect(() => {
@@ -1225,7 +1275,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     }
   }, [spreadIndex, spreads.length, goToSpread]);
 
-  // Keyboard navigation (← / → / Esc / F)
+  // Keyboard navigation (← / → / Esc / F) + Edit Mode Undo/Redo (Ctrl+Z / Ctrl+Y)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -1233,10 +1283,29 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
       if (zoomSlideIndex !== null) return;
 
+      if (isEditMode && (e.ctrlKey || e.metaKey)) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndoSpread();
+          return;
+        }
+        if ((lower === 'z' && e.shiftKey) || lower === 'y') {
+          e.preventDefault();
+          handleRedoSpread();
+          return;
+        }
+      }
+
       if (e.key === 'Escape') {
         if (isFullscreen) {
           setIsFullscreen(false);
         }
+        return;
+      }
+
+      // Let arrow keys nudge the selected drawing instead of flipping pages
+      if (isEditMode && hasCanvasSelection) {
         return;
       }
 
@@ -1258,7 +1327,18 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNextSpread, handlePrevSpread, goToSpread, spreads.length, isFullscreen, zoomSlideIndex]);
+  }, [
+    handleNextSpread,
+    handlePrevSpread,
+    goToSpread,
+    spreads.length,
+    isFullscreen,
+    zoomSlideIndex,
+    isEditMode,
+    hasCanvasSelection,
+    handleUndoSpread,
+    handleRedoSpread,
+  ]);
 
   // Touch swipe handlers
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -2269,9 +2349,9 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 {/* Central realistic crease shadow + Metallic Silver Twin-Wire Spiral Spine */}
                 <div
                   aria-hidden="true"
-                  className="hidden lg:block pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-16 sketchbook-spine-shadow z-10"
+                  className="hidden lg:block pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-16 sketchbook-spine-shadow z-[2]"
                 />
-                <TwinWireCenterSpine />
+                <TwinWireCenterSpine behindCollage={showFreeCollageCanvas} />
 
                 {/* Free-placed Draggable Text Notes, BD/Manga Bubbles, SFX & 28 Illustrated SVG Stickers */}
                 <BookSpreadOverlayLayer
@@ -2288,7 +2368,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     onClick={handlePrevSpread}
                     title="Tourner vers la page précédente"
                     aria-label="Tourner vers la page précédente"
-                    className="hidden sm:block absolute bottom-10 left-0 z-30 book-corner-curl-left rounded-tr-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="hidden sm:block absolute bottom-10 left-0 z-[49] book-corner-curl-left rounded-tr-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
                   />
                 )}
                 {canGoNext && !isEditMode && (
@@ -2297,14 +2377,16 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     onClick={handleNextSpread}
                     title="Tourner vers la page suivante"
                     aria-label="Tourner vers la page suivante"
-                    className="hidden sm:block absolute bottom-10 right-0 z-30 book-corner-curl-right rounded-tl-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="hidden sm:block absolute bottom-10 right-0 z-[49] book-corner-curl-right rounded-tl-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
                   />
                 )}
 
-                {/* SPREAD CONTENT */}
+                {/* SPREAD CONTENT (No z-index wrapper in Free Collage so drawings, texts & stickers share one unified stacking context!) */}
                 <div
-                  className={`relative z-10 flex-1 flex flex-col ${
-                    showFreeCollageCanvas ? 'p-3 sm:p-5 lg:p-6' : 'p-5 sm:p-8 lg:px-12 lg:py-9'
+                  className={`relative flex-1 flex flex-col ${
+                    showFreeCollageCanvas
+                      ? 'p-3 sm:p-4 lg:p-5'
+                      : 'z-10 p-5 sm:p-8 lg:px-12 lg:py-9'
                   }`}
                 >
                   {/* Optional Custom Page Title & Subtitle Banner */}
@@ -2337,16 +2419,21 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
                   {showFreeCollageCanvas ? (
                     /* TRUE FREEFORM A4 COLLAGE CANVAS: Drag, resize, rotate & layer drawings anywhere on the double A4 sheet */
-                    <div className="flex-1 flex flex-col gap-3 min-h-[430px]">
+                    <div className="flex-1 flex flex-col gap-2 min-h-[450px]">
                       <SketchbookFreeCollageCanvas
                         entries={freeCollageItems}
                         savedFrames={activeSpreadStyle.drawingFrames}
+                        overlayZValues={[
+                          ...(activeSpreadStyle.notes ?? []).map((n) => n.z ?? 32),
+                          ...(activeSpreadStyle.stickers ?? []).map((s) => s.z ?? 35),
+                        ]}
                         bookLinks={bookLinks}
                         bookStyle={bookStyle}
                         isEditing={isEditMode}
                         readOnly={!isEditMode}
                         initialSelectedKey={preselectedCollageKey}
                         darkPaper={darkPaper}
+                        onSelectionChange={setHasCanvasSelection}
                         onCommitFrames={(nextFrames: Record<string, BookFreeFrame>) =>
                           handleUpdateActiveSpreadStyle({
                             ...activeSpreadStyle,
@@ -2863,12 +2950,12 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 )}
               </div>
 
-                {/* Bottom Paper Folio Strip with Page Numbers, A4 Cue & Quick Collage / Page Studio Toggle */}
+                {/* Bottom Paper Folio Strip with Page Numbers, Undo/Redo, A4 Cue & Mode Switch */}
                 <div
-                  className={`relative z-20 px-5 sm:px-10 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
+                  className={`relative z-[49] px-5 sm:px-10 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
                     darkPaper
-                      ? 'border-stone-700/75 text-stone-400'
-                      : 'border-stone-200/75 text-stone-500'
+                      ? 'border-stone-700/75 text-stone-400 bg-stone-950/35'
+                      : 'border-stone-200/75 text-stone-500 bg-[#fbf8f1]/75'
                   }`}
                 >
                   <button
@@ -2895,6 +2982,41 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     {!isFullscreen && (
                       isEditMode ? (
                         <>
+                          {/* Undo / Redo for this A4 Spread */}
+                          <div
+                            role="group"
+                            aria-label="Annuler ou rétablir"
+                            className="inline-flex items-center gap-0.5 font-sans"
+                          >
+                            <button
+                              type="button"
+                              onClick={handleUndoSpread}
+                              disabled={spreadUndoStack.length === 0}
+                              title="Annuler la dernière modification (Ctrl+Z)"
+                              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                                darkPaper
+                                  ? 'bg-stone-800 hover:bg-stone-700 text-stone-200'
+                                  : 'bg-white hover:bg-stone-100 text-stone-800 border border-stone-300'
+                              }`}
+                            >
+                              <Undo2 className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Annuler</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleRedoSpread}
+                              disabled={spreadRedoStack.length === 0}
+                              title="Rétablir (Ctrl+Y)"
+                              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                                darkPaper
+                                  ? 'bg-stone-800 hover:bg-stone-700 text-stone-200'
+                                  : 'bg-white hover:bg-stone-100 text-stone-800 border border-stone-300'
+                              }`}
+                            >
+                              <Redo2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
                           <button
                             type="button"
                             onClick={() => setPageStudioOpen((v) => !v)}
