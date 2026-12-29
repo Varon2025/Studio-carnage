@@ -305,6 +305,8 @@ export type BookPresentationStyle = 'classic' | 'collage';
 export interface BookDrawingLink {
   artistName?: string;
   refDriveFileIds?: string[];
+  refsManualOverride?: boolean;
+  hiddenRefIds?: string[];
   missionId?: string;
   tiltDeg?: number;
   tapeStyle?: BookTapeStyle;

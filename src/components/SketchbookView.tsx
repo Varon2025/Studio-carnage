@@ -271,31 +271,87 @@ function extractCoreKey(raw: string): string {
   return normalizeWordKey(cleaned);
 }
 
-function extractDatePrefix(raw: string, fallbackIso?: string): string {
-  const match = raw.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (match) return match[1];
-  return (fallbackIso || '').slice(0, 10);
-}
+const GENERIC_REF_STOPWORDS = new Set([
+  'dessin',
+  'dessins',
+  'libre',
+  'atelier',
+  'carnage',
+  'photo',
+  'photos',
+  'image',
+  'images',
+  'img',
+  'pxl',
+  'dcim',
+  'screenshot',
+  'capture',
+  'scan',
+  'croquis',
+  'esquisse',
+  'modele',
+  'modeles',
+  'ref',
+  'refs',
+  'reference',
+  'references',
+  'sans',
+  'titre',
+  'famille',
+  'collectif',
+  'avec',
+  'dans',
+  'pour',
+  'chez',
+  'plus',
+  'tout',
+  'tous',
+  'comme',
+  'tres',
+  'bien',
+  'petit',
+  'petite',
+  'grand',
+  'grande',
+  'nouveau',
+  'nouvelle',
+  'page',
+  'fiche',
+  'mission',
+  'defi',
+  'defis',
+  'copie',
+  'final',
+  'test',
+  'pinterest',
+  'whatsapp',
+]);
 
-function datesWithinDays(dateA: string, dateB: string, maxDays = 2): boolean {
-  if (!dateA || !dateB) return false;
-  const ta = Date.parse(dateA);
-  const tb = Date.parse(dateB);
-  if (Number.isNaN(ta) || Number.isNaN(tb)) return false;
-  return Math.abs(ta - tb) <= maxDays * 24 * 60 * 60 * 1000;
+function extractMeaningfulWords(raw: string): string[] {
+  const core = extractCoreKey(raw);
+  if (!core) return [];
+  return core
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !GENERIC_REF_STOPWORDS.has(w));
 }
 
 function titlesLookRelated(a: string, b: string): boolean {
   const ka = extractCoreKey(a);
   const kb = extractCoreKey(b);
   if (!ka || !kb) return false;
-  if (ka === kb) return true;
-  if (ka.length >= 4 && kb.includes(ka)) return true;
-  if (kb.length >= 4 && ka.includes(kb)) return true;
-  const wordsA = ka.split(/\s+/).filter((w) => w.length >= 4);
-  const wordsB = new Set(kb.split(/\s+/).filter((w) => w.length >= 4));
-  const shared = wordsA.filter((w) => wordsB.has(w));
-  return shared.length >= 1 && (wordsA.length <= 2 || shared.length >= 2);
+  if (ka === kb && ka.length >= 4 && !GENERIC_REF_STOPWORDS.has(ka)) return true;
+
+  const wordsA = extractMeaningfulWords(a);
+  const wordsB = extractMeaningfulWords(b);
+  if (wordsA.length === 0 || wordsB.length === 0) return false;
+
+  const setB = new Set(wordsB);
+  const shared = wordsA.filter((w) => setB.has(w));
+  if (shared.length >= 2) return true;
+  if (shared.length === 1 && shared[0].length >= 5 && wordsA.length === 1 && wordsB.length === 1) {
+    return true;
+  }
+  return false;
 }
 
 function buildReferenceSrc(ref: ReferenceImageItem): string {
@@ -633,10 +689,14 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
       const results: BookRefItem[] = [];
       const seenKeys = new Set<string>();
       const manualLink = bookLinks[params.drawingKey];
+      const hasManualRefOverride = manualLink?.refsManualOverride === true;
+      const hiddenRefSet = new Set(manualLink?.hiddenRefIds ?? []);
       const baseArtistName = manualLink?.artistName || params.artistName;
       const effectiveMissionId = manualLink?.missionId || params.missionId;
 
       const pushRef = (item: BookRefItem) => {
+        if (hiddenRefSet.has(item.id)) return;
+        if (item.driveFileId && hiddenRefSet.has(`drive:${item.driveFileId}`)) return;
         const dedupKey = item.driveFileId
           ? `drive:${item.driveFileId}`
           : item.externalUrl
@@ -649,10 +709,12 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         results.push(item);
       };
 
-      // 0. Explicitly linked Drive reference files (saved in Firestore bookLinks or Drive appProperties)
-      const explicitRefIds = Array.from(
-        new Set([...(manualLink?.refDriveFileIds ?? []), ...(params.driveLinkedRefIds ?? [])])
-      );
+      // 0. Explicitly linked Drive reference files (if manual override is set, trust ONLY manualLink.refDriveFileIds)
+      const explicitRefIds = hasManualRefOverride
+        ? Array.from(new Set(manualLink?.refDriveFileIds ?? []))
+        : Array.from(
+            new Set([...(manualLink?.refDriveFileIds ?? []), ...(params.driveLinkedRefIds ?? [])])
+          );
       for (const refId of explicitRefIds) {
         const refFile = driveRefById.get(refId);
         if (refFile) {
@@ -660,7 +722,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         }
       }
 
-      // 1. Direct references stored on the round itself
+      // 1. Direct references stored on the round itself (unless explicitly detached/hidden)
       for (const ref of params.directRefs ?? []) {
         const src = buildReferenceSrc(ref);
         if (!src && !ref.url) continue;
@@ -680,6 +742,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
       const matchedMission = acceptedMissions.find((mission) => {
         if (effectiveMissionId && mission.id === effectiveMissionId) return true;
+        if (hasManualRefOverride && !manualLink?.missionId) return false;
         if (params.driveFileId && mission.driveDrawingUrl?.includes(params.driveFileId)) return true;
 
         const missionArtist = normalizeWordKey(mission.artistName);
@@ -730,48 +793,39 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         }
       }
 
-      // 3. Match against Google Drive dessins/<Prénom>/réf/ (and root dessins/réf/) files
-      const drawingDate = extractDatePrefix(params.title, params.dateIso);
-      const drawingCoreKey = extractCoreKey(params.title);
-      const drawingKeywords = drawingCoreKey.split(/\s+/).filter((w) => w.length >= 3);
+      // 3. Auto-match against Google Drive dessins/<Prénom>/réf/ files ONLY when user has not manually customized refs
+      if (!hasManualRefOverride) {
+        for (const refFile of driveRefFiles) {
+          const refArtist = normalizeWordKey(
+            refFile.childFolderName || refFile.appProperties?.artistName || ''
+          );
+          const refMissionId = refFile.appProperties?.missionId;
 
-      for (const refFile of driveRefFiles) {
-        const refArtist = normalizeWordKey(
-          refFile.childFolderName || refFile.appProperties?.artistName || ''
-        );
-        const refMissionId = refFile.appProperties?.missionId;
+          // Exact missionId match always wins (even across multiplayer folders)
+          if (effectiveMissionId && refMissionId && refMissionId === effectiveMissionId) {
+            pushDriveRefFile(pushRef, refFile);
+            continue;
+          }
 
-        // Exact missionId match always wins (even across multiplayer folders)
-        if (effectiveMissionId && refMissionId && refMissionId === effectiveMissionId) {
-          pushDriveRefFile(pushRef, refFile);
-          continue;
-        }
+          // Strict artist check: never attach a child's /réf image to a generic "Famille" drawing without missionId
+          const artistCompatible =
+            (!resolvedIsGeneric &&
+              (refArtist === resolvedNormArtist || multiplayerArtistNames.has(refArtist))) ||
+            (resolvedIsGeneric && (!refArtist || refArtist === 'famille'));
+          if (!artistCompatible) continue;
 
-        const artistCompatible =
-          resolvedIsGeneric ||
-          !refArtist ||
-          refArtist === 'famille' ||
-          refArtist === resolvedNormArtist ||
-          multiplayerArtistNames.has(refArtist);
-        if (!artistCompatible) continue;
+          const refTitle = refFile.appProperties?.title || refFile.name;
+          const titleMatch =
+            titlesLookRelated(refTitle, params.title) ||
+            titlesLookRelated(refFile.name, params.title) ||
+            (matchedMission
+              ? titlesLookRelated(refTitle, matchedMission.prompt.title) ||
+                titlesLookRelated(refFile.name, matchedMission.prompt.title)
+              : false);
 
-        const refTitle = refFile.appProperties?.title || refFile.name;
-        const refDate = extractDatePrefix(refFile.name, refFile.createdTime);
-        const titleMatch =
-          titlesLookRelated(refTitle, params.title) ||
-          titlesLookRelated(refFile.name, params.title) ||
-          (matchedMission
-            ? titlesLookRelated(refTitle, matchedMission.prompt.title) ||
-              titlesLookRelated(refFile.name, matchedMission.prompt.title)
-            : false);
-
-        const refCoreKey = extractCoreKey(refFile.name);
-        const sharedKeyword = drawingKeywords.some((kw) => refCoreKey.includes(kw));
-        const nearDateKeywordMatch =
-          datesWithinDays(drawingDate, refDate, 2) && sharedKeyword;
-
-        if (titleMatch || nearDateKeywordMatch) {
-          pushDriveRefFile(pushRef, refFile);
+          if (titleMatch) {
+            pushDriveRefFile(pushRef, refFile);
+          }
         }
       }
 
@@ -1333,16 +1387,50 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     }
   };
 
+  const handleDetachReference = (entry: BookEntry, ref: BookRefItem) => {
+    const existing = bookLinks[entry.drawingKey];
+    const remainingDriveIds = entry.references
+      .filter((r) => r.id !== ref.id && r.driveFileId)
+      .map((r) => r.driveFileId as string);
+    const nextHidden = Array.from(
+      new Set([
+        ...(existing?.hiddenRefIds ?? []),
+        ref.id,
+        ...(ref.driveFileId ? [`drive:${ref.driveFileId}`] : []),
+      ])
+    );
+
+    onUpdateBookLink(entry.drawingKey, {
+      refsManualOverride: true,
+      refDriveFileIds: remainingDriveIds,
+      hiddenRefIds: nextHidden,
+    });
+
+    if (driveToken && entry.driveFileId) {
+      void updateDriveDrawingMetadata(driveToken, entry.driveFileId, {
+        linkedRefIds: remainingDriveIds,
+      }).catch(() => {});
+    }
+  };
+
   const handleSaveEntryLinks = async () => {
     if (!editingEntry) return;
     setIsSavingLink(true);
     setLinkModalFeedback(null);
     try {
       const cleanArtist = editArtistName.trim() || editingEntry.artistName;
+      const existingHidden = bookLinks[editingEntry.drawingKey]?.hiddenRefIds ?? [];
+      const reselectedDriveKeys = new Set(editRefDriveIds.map((id) => `drive:${id}`));
+      const cleanedHidden = existingHidden.filter(
+        (hid) => !reselectedDriveKeys.has(hid) && !editRefDriveIds.some((id) => hid === `drive-ref-${id}`)
+      );
+
       onUpdateBookLink(editingEntry.drawingKey, {
         artistName: cleanArtist,
         missionId: editMissionId || undefined,
         refDriveFileIds: editRefDriveIds,
+        refsManualOverride: true,
+        hiddenRefIds: cleanedHidden,
         tiltDeg: editTiltDeg,
         tapeStyle: editTapeStyle,
         frameStyle: editFrameStyle,
@@ -1386,8 +1474,8 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     }
   };
 
-  // Renders a pinned studio reference card around a drawing
-  const renderReferencePin = (ref: BookRefItem, idx: number, entryId: string) => {
+  // Renders a pinned studio reference card around a drawing (with 1-click detach button)
+  const renderReferencePin = (ref: BookRefItem, idx: number, entry: BookEntry) => {
     const rotation =
       bookStyle === 'collage' ? TAPE_ROTATIONS[idx % TAPE_ROTATIONS.length] : 'rotate-0';
     const tapeColorClass =
@@ -1395,11 +1483,9 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         ? REF_TAPE_CLASSES[idx % REF_TAPE_CLASSES.length]
         : 'book-tape-scotch';
     return (
-      <button
+      <div
         key={ref.id}
-        type="button"
-        onClick={() => openRefZoom(ref, entryId)}
-        className={`group relative bg-white p-1.5 sm:p-2 rounded-sm border border-stone-200/95 shadow-[0_5px_14px_rgba(24,24,27,0.11)] hover:shadow-[0_12px_24px_rgba(24,24,27,0.18)] hover:scale-[1.03] hover:z-20 transition-all text-left cursor-pointer ${rotation}`}
+        className={`group relative bg-white p-1.5 sm:p-2 rounded-sm border border-stone-200/95 shadow-[0_5px_14px_rgba(24,24,27,0.11)] hover:shadow-[0_12px_24px_rgba(24,24,27,0.18)] hover:scale-[1.03] hover:z-20 transition-all text-left ${rotation}`}
       >
         {/* Serrated masking/washi tape strip at top center */}
         <span
@@ -1408,39 +1494,60 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
             idx % 2 === 0 ? '-rotate-2' : 'rotate-2'
           }`}
         />
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[2px] bg-stone-100 flex items-center justify-center">
-          {ref.src ? (
-            <>
-              <img
-                src={ref.src}
-                alt={ref.label}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-              <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute inset-0 bg-black/25 flex items-center justify-center">
-                <span className="w-8 h-8 rounded-full bg-white/95 text-stone-900 flex items-center justify-center shadow-md">
-                  <ZoomIn className="w-4 h-4" />
+
+        {/* Quick 1-click detach button to remove an unwanted reference */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleDetachReference(entry, ref);
+          }}
+          title="Retirer cette référence de ce dessin"
+          aria-label={`Retirer la référence ${ref.label || idx + 1}`}
+          className="absolute -top-2 -right-2 z-30 w-6 h-6 rounded-full bg-white hover:bg-rose-600 text-stone-500 hover:text-white border border-stone-300 hover:border-rose-600 shadow-sm flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openRefZoom(ref, entry.id)}
+          className="w-full text-left cursor-pointer"
+        >
+          <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[2px] bg-stone-100 flex items-center justify-center">
+            {ref.src ? (
+              <>
+                <img
+                  src={ref.src}
+                  alt={ref.label}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute inset-0 bg-black/25 flex items-center justify-center">
+                  <span className="w-8 h-8 rounded-full bg-white/95 text-stone-900 flex items-center justify-center shadow-md">
+                    <ZoomIn className="w-4 h-4" />
+                  </span>
                 </span>
-              </span>
-            </>
-          ) : (
-            <div className="p-2 text-center space-y-1">
-              <Pin className="w-4 h-4 text-stone-400 mx-auto" />
-              <span className="text-[10px] font-medium text-stone-500 line-clamp-2 block">
-                {ref.label || 'Lien modèle'}
-              </span>
-            </div>
-          )}
-        </div>
-        <div className="pt-1.5 flex items-center justify-between gap-1">
-          <span className="text-[11px] font-medium text-stone-700 truncate">
-            {ref.label || `Réf #${idx + 1}`}
-          </span>
-          {ref.externalUrl && (
-            <ExternalLink className="w-3 h-3 text-stone-400 shrink-0 group-hover:text-blue-700" />
-          )}
-        </div>
-      </button>
+              </>
+            ) : (
+              <div className="p-2 text-center space-y-1">
+                <Pin className="w-4 h-4 text-stone-400 mx-auto" />
+                <span className="text-[10px] font-medium text-stone-500 line-clamp-2 block">
+                  {ref.label || 'Lien modèle'}
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="pt-1.5 flex items-center justify-between gap-1">
+            <span className="text-[11px] font-medium text-stone-700 truncate">
+              {ref.label || `Réf #${idx + 1}`}
+            </span>
+            {ref.externalUrl && (
+              <ExternalLink className="w-3 h-3 text-stone-400 shrink-0 group-hover:text-blue-700" />
+            )}
+          </div>
+        </button>
+      </div>
     );
   };
 
@@ -1472,7 +1579,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     return (
       <figure
         key={entry.id}
-        className={`flex flex-col ${compact ? 'gap-2.5' : 'gap-3.5 h-full justify-center'}`}
+        className={`flex flex-col ${compact ? 'gap-2.5 px-1.5 pt-2' : 'gap-3.5 h-full justify-center px-2 pt-3'}`}
       >
         <div
           className="relative transition-transform duration-300 ease-out hover:z-20"
@@ -1762,14 +1869,36 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                   </div>
 
                   {/* Mounted Atelier Paper Previews pinned onto the dark hardcover */}
-                  <div className="grid grid-cols-3 gap-2.5 sm:gap-3 w-full md:w-auto md:min-w-[300px] lg:min-w-[340px]">
+                  <div className="grid grid-cols-3 gap-2.5 sm:gap-3 w-full md:w-auto md:min-w-[300px] lg:min-w-[340px] pt-1">
                     {previewArtworks.map((art, idx) => (
                       <div
                         key={art.id}
-                        className={`bg-[#faf8f2] rounded-sm p-1.5 shadow-[0_6px_14px_rgba(0,0,0,0.4)] transition-transform duration-300 group-hover:scale-[1.03] ${
-                          idx === 0 ? '-rotate-2' : idx === 2 ? 'rotate-2' : 'rotate-0'
+                        className={`relative bg-[#faf8f2] rounded-sm p-1.5 shadow-[0_6px_14px_rgba(0,0,0,0.4)] transition-transform duration-300 group-hover:scale-[1.03] ${
+                          bookStyle === 'collage'
+                            ? idx === 0
+                              ? '-rotate-3'
+                              : idx === 2
+                                ? 'rotate-3'
+                                : '-rotate-1'
+                            : idx === 0
+                              ? '-rotate-2'
+                              : idx === 2
+                                ? 'rotate-2'
+                                : 'rotate-0'
                         }`}
                       >
+                        {bookStyle === 'collage' && (
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 w-10 h-3 book-tape-strip ${
+                              idx === 0
+                                ? 'book-tape-scotch -rotate-2'
+                                : idx === 1
+                                  ? 'book-tape-kraft rotate-2'
+                                  : 'book-tape-sage -rotate-1'
+                            }`}
+                          />
+                        )}
                         <div className="aspect-[4/3] w-full overflow-hidden bg-white flex items-center justify-center">
                           {art.src ? (
                             <img
@@ -1993,7 +2122,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                             } grid grid-cols-2 lg:grid-cols-1 gap-4 order-2 lg:order-1`}
                           >
                             {leftRefs.map((ref, idx) =>
-                              renderReferencePin(ref, idx * 2, entry.id)
+                              renderReferencePin(ref, idx * 2, entry)
                             )}
                           </div>
 
@@ -2021,7 +2150,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                               <div
                                 className={`${
                                   rightRefs.length > 0 ? 'lg:col-span-6' : 'lg:col-span-8'
-                                } order-1 lg:order-2 flex flex-col items-center gap-3`}
+                                } order-1 lg:order-2 flex flex-col items-center gap-3 px-2 pt-3`}
                               >
                                 <div
                                   className="relative w-full transition-transform duration-300 ease-out"
@@ -2114,7 +2243,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                           {rightRefs.length > 0 && (
                             <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-4 order-3">
                               {rightRefs.map((ref, idx) =>
-                                renderReferencePin(ref, idx * 2 + 1, entry.id)
+                                renderReferencePin(ref, idx * 2 + 1, entry)
                               )}
                             </div>
                           )}
@@ -2124,7 +2253,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                         {overflowBottomRefs.length > 0 && (
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 border-t border-stone-200/70">
                             {overflowBottomRefs.map((ref, idx) =>
-                              renderReferencePin(ref, idx + 6, entry.id)
+                              renderReferencePin(ref, idx + 6, entry)
                             )}
                           </div>
                         )}
@@ -3183,6 +3312,15 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                       </p>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {editRefDriveIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setEditRefDriveIds([])}
+                            className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                          >
+                            Tout détacher
+                          </button>
+                        )}
                         {driveRefFiles.length > 0 && (
                           <button
                             type="button"

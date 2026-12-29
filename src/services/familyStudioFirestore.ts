@@ -314,6 +314,9 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
     if (typeof rawVal.missionId === 'string' && rawVal.missionId.trim()) {
       entry.missionId = sanitizeFirestoreId(rawVal.missionId.trim(), 'mission');
     }
+    if (rawVal.refsManualOverride === true) {
+      entry.refsManualOverride = true;
+    }
     if (Array.isArray(rawVal.refDriveFileIds)) {
       const ids = Array.from(
         new Set(
@@ -322,8 +325,20 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
             .filter(Boolean)
         )
       ).slice(0, 12);
-      if (ids.length > 0) {
+      if (ids.length > 0 || entry.refsManualOverride) {
         entry.refDriveFileIds = ids;
+      }
+    }
+    if (Array.isArray(rawVal.hiddenRefIds)) {
+      const hidden = Array.from(
+        new Set(
+          rawVal.hiddenRefIds
+            .map((id) => String(id || '').trim().slice(0, 120))
+            .filter(Boolean)
+        )
+      ).slice(0, 24);
+      if (hidden.length > 0) {
+        entry.hiddenRefIds = hidden;
       }
     }
     if (typeof rawVal.tiltDeg === 'number' && Number.isFinite(rawVal.tiltDeg)) {
@@ -350,7 +365,9 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
     const hasMeaningfulField = Boolean(
       entry.artistName ||
         entry.missionId ||
+        entry.refsManualOverride ||
         (entry.refDriveFileIds && entry.refDriveFileIds.length > 0) ||
+        (entry.hiddenRefIds && entry.hiddenRefIds.length > 0) ||
         entry.tiltDeg !== undefined ||
         entry.tapeStyle !== undefined ||
         entry.frameStyle !== undefined ||

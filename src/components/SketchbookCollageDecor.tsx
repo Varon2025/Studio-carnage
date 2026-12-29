@@ -167,7 +167,7 @@ export const BookTapeOverlay: React.FC<BookTapeOverlayProps> = ({
 
   const stripHeight = compact ? 'h-4' : 'h-5';
   const topWidth = compact ? 'w-20' : 'w-28';
-  const cornerWidth = compact ? 'w-14' : 'w-18';
+  const cornerWidth = compact ? 'w-[58px]' : 'w-[74px]';
 
   const colorClass =
     tapeStyle === 'washi_kraft'
@@ -187,11 +187,11 @@ export const BookTapeOverlay: React.FC<BookTapeOverlayProps> = ({
       <>
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute -top-1.5 -left-4 z-20 ${cornerWidth} ${stripHeight} -rotate-35 book-tape-strip ${colorClass}`}
+          className={`pointer-events-none absolute -top-1.5 -left-4 z-20 ${cornerWidth} ${stripHeight} -rotate-[35deg] book-tape-strip ${colorClass}`}
         />
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute -top-1.5 -right-4 z-20 ${cornerWidth} ${stripHeight} rotate-35 book-tape-strip ${colorClass}`}
+          className={`pointer-events-none absolute -top-1.5 -right-4 z-20 ${cornerWidth} ${stripHeight} rotate-[35deg] book-tape-strip ${colorClass}`}
         />
       </>
     );
@@ -202,11 +202,11 @@ export const BookTapeOverlay: React.FC<BookTapeOverlayProps> = ({
       <>
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute -top-1.5 -left-4 z-20 ${cornerWidth} ${stripHeight} -rotate-35 book-tape-strip ${colorClass}`}
+          className={`pointer-events-none absolute -top-1.5 -left-4 z-20 ${cornerWidth} ${stripHeight} -rotate-[35deg] book-tape-strip ${colorClass}`}
         />
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute -bottom-1.5 -right-4 z-20 ${cornerWidth} ${stripHeight} -rotate-35 book-tape-strip ${colorClass}`}
+          className={`pointer-events-none absolute -bottom-1.5 -right-4 z-20 ${cornerWidth} ${stripHeight} -rotate-[35deg] book-tape-strip ${colorClass}`}
         />
       </>
     );
