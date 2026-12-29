@@ -3,9 +3,12 @@ import {
   ArrowDown,
   ArrowUp,
   Crop,
+  Link2,
   Maximize2,
+  Minus,
   Move,
   Palette,
+  Plus,
   RotateCcw,
   RotateCw,
   ZoomIn,
@@ -91,10 +94,13 @@ interface SketchbookFreeCollageCanvasProps {
   bookLinks: BookLinksMap;
   bookStyle: BookPresentationStyle;
   isEditing: boolean;
+  readOnly?: boolean;
+  initialSelectedKey?: string | null;
   darkPaper?: boolean;
   onCommitFrames: (nextFrames: Record<string, BookFreeFrame>) => void;
   onOpenCrop: (entryKey: string) => void;
   onOpenStyle: (entryKey: string) => void;
+  onOpenLinks?: (entryKey: string) => void;
   onOpenZoom: (entryKey: string) => void;
 }
 
@@ -104,14 +110,18 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
   bookLinks,
   bookStyle,
   isEditing,
+  readOnly = false,
+  initialSelectedKey = null,
   darkPaper = false,
   onCommitFrames,
   onOpenCrop,
   onOpenStyle,
+  onOpenLinks,
   onOpenZoom,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const canInteract = !readOnly;
+  const [selectedKey, setSelectedKey] = useState<string | null>(initialSelectedKey);
   const [frames, setFrames] = useState<Record<string, BookFreeFrame>>(() =>
     computeDefaultA4Frames(entries, savedFrames)
   );
@@ -121,7 +131,7 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
 
   const dragRef = useRef<{
     key: string;
-    mode: 'move' | 'resize-se' | 'resize-sw';
+    mode: 'move' | 'resize-se' | 'resize-sw' | 'resize-ne' | 'resize-nw';
     pointerId: number;
     startClientX: number;
     startClientY: number;
@@ -136,17 +146,23 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
   }, [entries, savedFrames]);
 
   useEffect(() => {
-    if (!isEditing) {
+    if (initialSelectedKey && entries.some((e) => e.key === initialSelectedKey)) {
+      setSelectedKey(initialSelectedKey);
+    }
+  }, [initialSelectedKey, entries]);
+
+  useEffect(() => {
+    if (readOnly) {
       setSelectedKey(null);
     }
-  }, [isEditing]);
+  }, [readOnly]);
 
   const startDrag = (
     e: React.PointerEvent,
     key: string,
-    mode: 'move' | 'resize-se' | 'resize-sw'
+    mode: 'move' | 'resize-se' | 'resize-sw' | 'resize-ne' | 'resize-nw'
   ) => {
-    if (!isEditing) return;
+    if (!canInteract) return;
     if ((e.target as HTMLElement).closest('button')) return;
     e.stopPropagation();
     e.preventDefault();
@@ -175,12 +191,14 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
 
     const dxPct = ((e.clientX - drag.startClientX) / rect.width) * 100;
     const dyPct = ((e.clientY - drag.startClientY) / rect.height) * 100;
+    if (Math.abs(e.clientX - drag.startClientX) > 2 || Math.abs(e.clientY - drag.startClientY) > 2) {
+      drag.moved = true;
+    }
     const round1 = (v: number) => Math.round(v * 10) / 10;
-    drag.moved = true;
 
     if (drag.mode === 'move') {
-      const nextX = Math.max(5, Math.min(95, round1(drag.origFrame.x + dxPct)));
-      const nextY = Math.max(8, Math.min(92, round1(drag.origFrame.y + dyPct)));
+      const nextX = Math.max(2, Math.min(98, round1(drag.origFrame.x + dxPct)));
+      const nextY = Math.max(4, Math.min(96, round1(drag.origFrame.y + dyPct)));
       setFrames((prev) => ({
         ...prev,
         [drag.key]: {
@@ -190,8 +208,9 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
         },
       }));
     } else {
-      const deltaW = drag.mode === 'resize-se' ? dxPct * 1.45 : -dxPct * 1.45;
-      const nextW = Math.max(15, Math.min(88, round1(drag.origFrame.w + deltaW)));
+      const isRight = drag.mode === 'resize-se' || drag.mode === 'resize-ne';
+      const deltaW = isRight ? dxPct * 1.45 : -dxPct * 1.45;
+      const nextW = Math.max(10, Math.min(94, round1(drag.origFrame.w + deltaW)));
       setFrames((prev) => ({
         ...prev,
         [drag.key]: {
@@ -249,10 +268,10 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
       }}
       className="relative w-full h-full min-h-[460px] sm:min-h-[540px] lg:min-h-0"
     >
-      {/* Subtle A4 helper banner while editing free collage */}
-      {isEditing && (
-        <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-stone-900/85 text-white text-[11px] font-semibold shadow-sm whitespace-nowrap">
-          Mode Collage libre A4 · Glisse un dessin ou tire son coin pour redimensionner
+      {/* Subtle A4 helper banner while in free collage mode */}
+      {canInteract && (isEditing || selectedKey) && (
+        <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-lg bg-stone-900/85 text-white text-[11px] font-semibold shadow-sm whitespace-nowrap">
+          Collage libre A4 · Glisse un dessin où tu veux ou tire un coin pour changer sa taille
         </div>
       )}
 
@@ -260,7 +279,7 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
         const frame = frames[entry.key] ?? { x: 50, y: 50, w: 38, rotate: 0, z: 6 };
         const link = bookLinks[entry.key];
         const style = resolveEffectiveCollageStyle(entry.key, entry.index, link, bookStyle);
-        const isSel = isEditing && selectedKey === entry.key;
+        const isSel = canInteract && selectedKey === entry.key;
         const displayTitle = style.customTitle.trim() || entry.title;
         const isPolaroid = style.frameStyle === 'polaroid';
         const showPhotoCorners = style.frameStyle === 'photo_corners';
@@ -279,19 +298,47 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
             onPointerDown={(e) => startDrag(e, entry.key, 'move')}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onOpenZoom(entry.key);
+            }}
             className={`absolute select-none ${
-              isEditing
+              canInteract
                 ? 'cursor-grab active:cursor-grabbing touch-none'
                 : 'cursor-pointer'
             }`}
           >
-            {/* Floating micro-toolbar above selected drawing in free collage mode */}
+            {/* Floating micro-toolbar above selected drawing in Edit Mode */}
             {isSel && (
               <div
                 style={{ transform: `rotate(${-frame.rotate}deg)` }}
-                className="absolute -top-12 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 bg-stone-950 text-white px-2 py-1 rounded-xl shadow-xl border border-white/15 whitespace-nowrap"
+                className="absolute -top-12 left-1/2 -translate-x-1/2 z-40 flex items-center gap-0.5 sm:gap-1 bg-stone-950 text-white px-2 py-1 rounded-xl shadow-xl border border-white/15 whitespace-nowrap"
               >
                 <Move className="w-3 h-3 text-amber-300 mr-0.5 shrink-0" />
+                <button
+                  type="button"
+                  title="Réduire la taille sur la page"
+                  onClick={() =>
+                    updateFrame(entry.key, { w: Math.max(10, Math.round(frame.w - 5)) })
+                  }
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="font-mono text-[10px] text-stone-300 tabular-nums px-0.5">
+                  {Math.round(frame.w)}%
+                </span>
+                <button
+                  type="button"
+                  title="Agrandir sur la page"
+                  onClick={() =>
+                    updateFrame(entry.key, { w: Math.min(94, Math.round(frame.w + 5)) })
+                  }
+                  className="p-1 hover:bg-white/15 rounded-md cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+                <span className="w-px h-3.5 bg-white/20 mx-0.5" />
                 <button
                   type="button"
                   title="Incliner à gauche"
@@ -332,7 +379,7 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
                 <span className="w-px h-3.5 bg-white/20 mx-0.5" />
                 <button
                   type="button"
-                  title="Recadrer librement"
+                  title="Recadrer Haut / Droite / Bas / Gauche"
                   onClick={() => onOpenCrop(entry.key)}
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 hover:bg-emerald-500/30 text-emerald-300 rounded-md text-[10px] font-bold cursor-pointer"
                 >
@@ -341,13 +388,23 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
                 </button>
                 <button
                   type="button"
-                  title="Cadre, scotch, sticker"
+                  title="Cadre, scotch, police, sticker"
                   onClick={() => onOpenStyle(entry.key)}
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 hover:bg-amber-500/30 text-amber-300 rounded-md text-[10px] font-bold cursor-pointer"
                 >
                   <Palette className="w-3 h-3" />
                   <span>Style</span>
                 </button>
+                {onOpenLinks && (
+                  <button
+                    type="button"
+                    title="Artiste, mission & modèles liés"
+                    onClick={() => onOpenLinks(entry.key)}
+                    className="p-1 hover:bg-sky-500/30 text-sky-300 rounded-md cursor-pointer"
+                  >
+                    <Link2 className="w-3 h-3" />
+                  </button>
+                )}
                 <button
                   type="button"
                   title="Voir en grand"
@@ -377,7 +434,7 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
             {/* Framed Drawing Card */}
             <div
               onClick={() => {
-                if (!isEditing) {
+                if (!canInteract) {
                   onOpenZoom(entry.key);
                 } else {
                   setSelectedKey(entry.key);
@@ -387,7 +444,7 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
                 style.frameStyle,
                 frame.w < 34
               )} ${
-                isEditing
+                canInteract
                   ? isSel
                     ? 'ring-2 ring-blue-600 ring-offset-2'
                     : 'hover:ring-2 hover:ring-amber-400/80'
@@ -438,9 +495,16 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
                   </span>
                 )}
 
-                {!isEditing && (
-                  <span className="pointer-events-none absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity w-7 h-7 rounded-lg bg-stone-950/75 text-white flex items-center justify-center shadow">
-                    <Maximize2 className="w-3.5 h-3.5" />
+                {!isSel && (
+                  <span className="pointer-events-none absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity px-2 py-1 rounded-lg bg-stone-950/80 text-white text-[10px] font-semibold inline-flex items-center gap-1 shadow">
+                    {canInteract ? (
+                      <>
+                        <Move className="w-3 h-3 text-amber-300" />
+                        <span>Déplacer</span>
+                      </>
+                    ) : (
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    )}
                   </span>
                 )}
               </div>
@@ -468,9 +532,27 @@ export const SketchbookFreeCollageCanvas: React.FC<SketchbookFreeCollageCanvasPr
                 )
               )}
 
-              {/* Corner resize handles in Edit Mode */}
+              {/* 4 Corner Resize Handles when selected */}
               {isSel && (
                 <>
+                  <span
+                    title="Redimensionner"
+                    onPointerDown={(e) => startDrag(e, entry.key, 'resize-nw')}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    className="absolute -top-2.5 -left-2.5 z-40 w-6 h-6 rounded-full bg-blue-600 border-2 border-white shadow-md cursor-nwse-resize flex items-center justify-center touch-none"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                  </span>
+                  <span
+                    title="Redimensionner"
+                    onPointerDown={(e) => startDrag(e, entry.key, 'resize-ne')}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    className="absolute -top-2.5 -right-2.5 z-40 w-6 h-6 rounded-full bg-blue-600 border-2 border-white shadow-md cursor-nesw-resize flex items-center justify-center touch-none"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                  </span>
                   <span
                     title="Redimensionner"
                     onPointerDown={(e) => startDrag(e, entry.key, 'resize-se')}

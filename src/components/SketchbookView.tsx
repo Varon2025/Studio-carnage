@@ -13,6 +13,7 @@ import {
   CloudOff,
   Crop,
   ExternalLink,
+  Eye,
   ImagePlus,
   LayoutGrid,
   Link2,
@@ -21,6 +22,7 @@ import {
   Minimize2,
   Move,
   Palette,
+  Pencil,
   Pin,
   RefreshCw,
   Save,
@@ -558,8 +560,11 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   const flipTimerRef = useRef<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [zoomSlideIndex, setZoomSlideIndex] = useState<number | null>(null);
+  const [bookMode, setBookMode] = useState<'read' | 'edit'>('read');
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [pageStudioOpen, setPageStudioOpen] = useState(false);
+  const [preselectedCollageKey, setPreselectedCollageKey] = useState<string | null>(null);
+  const isEditMode = bookMode === 'edit' && !isFullscreen;
 
   // Interactive per-drawing Studio modal state
   const [editingEntryKey, setEditingEntryKey] = useState<string | null>(null);
@@ -1151,6 +1156,25 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     handleUpdateActiveSpreadStyle(rest);
   }, [activeSpreadKey, activeSpreadStyle, handleUpdateActiveSpreadStyle]);
 
+  const activateFreePlacementFor = useCallback(
+    (drawingKey: string) => {
+      if (!activeSpreadKey) return;
+      setBookMode('edit');
+      handleUpdateActiveSpreadStyle({
+        ...activeSpreadStyle,
+        layout: 'free_collage',
+      });
+      setPreselectedCollageKey(drawingKey);
+    },
+    [activeSpreadKey, activeSpreadStyle, handleUpdateActiveSpreadStyle]
+  );
+
+  const enterReadMode = useCallback(() => {
+    setBookMode('read');
+    setPageStudioOpen(false);
+    setPreselectedCollageKey(null);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (flipTimerRef.current !== null) {
@@ -1193,6 +1217,13 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   const handlePrevSpread = useCallback(() => {
     if (canGoPrev) goToSpread(spreadIndex - 1);
   }, [canGoPrev, goToSpread, spreadIndex]);
+
+  const enterEditMode = useCallback(() => {
+    setBookMode('edit');
+    if (spreadIndex === 0 && spreads.length > 1) {
+      goToSpread(1);
+    }
+  }, [spreadIndex, spreads.length, goToSpread]);
 
   // Keyboard navigation (← / → / Esc / F)
   useEffect(() => {
@@ -1518,6 +1549,9 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
           }
         }
       }
+      if (payload.enableFreePlacement) {
+        activateFreePlacementFor(editingEntry.drawingKey);
+      }
       setEditingEntryKey(null);
     } finally {
       setIsSavingLink(false);
@@ -1545,19 +1579,21 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
           }`}
         />
 
-        {/* Quick 1-click detach button to remove an unwanted reference */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            handleDetachReference(entry, ref);
-          }}
-          title="Retirer cette référence de ce dessin"
-          aria-label={`Retirer la référence ${ref.label || idx + 1}`}
-          className="absolute -top-2 -right-2 z-30 w-6 h-6 rounded-full bg-white hover:bg-rose-600 text-stone-500 hover:text-white border border-stone-300 hover:border-rose-600 shadow-sm flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
+        {/* Quick 1-click detach button (shown only in Edit Mode) */}
+        {isEditMode && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDetachReference(entry, ref);
+            }}
+            title="Retirer cette référence de ce dessin"
+            aria-label={`Retirer la référence ${ref.label || idx + 1}`}
+            className="absolute -top-2 -right-2 z-30 w-6 h-6 rounded-full bg-white hover:bg-rose-600 text-stone-500 hover:text-white border border-stone-300 hover:border-rose-600 shadow-sm flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         <button
           type="button"
@@ -1778,86 +1814,102 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-1">
-              {filteredEntries.length > 1 && (
-                <div
-                  className={`inline-flex items-center rounded-md border overflow-hidden mr-0.5 ${
+            {isEditMode && (
+              <div className="flex items-center gap-1">
+                {filteredEntries.length > 1 && (
+                  <div
+                    className={`inline-flex items-center rounded-md border overflow-hidden mr-0.5 ${
+                      darkPaper
+                        ? 'border-stone-700 bg-stone-800/80'
+                        : 'border-stone-200/90 bg-white/70'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={!canMoveEarlier}
+                      onClick={() => handleQuickMoveEntry(entry.drawingKey, -1)}
+                      title="Avancer ce dessin dans le book"
+                      className={`p-1 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default ${
+                        darkPaper
+                          ? 'text-stone-300 hover:text-white hover:bg-stone-700'
+                          : 'text-stone-500 hover:text-stone-950 hover:bg-stone-100'
+                      }`}
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canMoveLater}
+                      onClick={() => handleQuickMoveEntry(entry.drawingKey, 1)}
+                      title="Reculer ce dessin dans le book"
+                      className={`p-1 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default ${
+                        darkPaper
+                          ? 'text-stone-300 hover:text-white hover:bg-stone-700'
+                          : 'text-stone-500 hover:text-stone-950 hover:bg-stone-100'
+                      }`}
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => openLinkEditor(entry, 'crop')}
+                  title="Cadrage personnalisé Haut / Droite / Bas / Gauche et zoom"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                     darkPaper
-                      ? 'border-stone-700 bg-stone-800/80'
-                      : 'border-stone-200/90 bg-white/70'
+                      ? 'text-emerald-300 hover:bg-stone-800'
+                      : 'text-emerald-800 hover:bg-emerald-100/80'
                   }`}
                 >
-                  <button
-                    type="button"
-                    disabled={!canMoveEarlier}
-                    onClick={() => handleQuickMoveEntry(entry.drawingKey, -1)}
-                    title="Avancer ce dessin dans le book"
-                    className={`p-1 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default ${
-                      darkPaper
-                        ? 'text-stone-300 hover:text-white hover:bg-stone-700'
-                        : 'text-stone-500 hover:text-stone-950 hover:bg-stone-100'
-                    }`}
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canMoveLater}
-                    onClick={() => handleQuickMoveEntry(entry.drawingKey, 1)}
-                    title="Reculer ce dessin dans le book"
-                    className={`p-1 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default ${
-                      darkPaper
-                        ? 'text-stone-300 hover:text-white hover:bg-stone-700'
-                        : 'text-stone-500 hover:text-stone-950 hover:bg-stone-100'
-                    }`}
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
+                  <Crop className="w-3 h-3" />
+                  <span>Recadrer</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => openLinkEditor(entry, 'crop')}
-                title="Zoomer, recadrer ou adapter le dessin dans le cadre"
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                  darkPaper
-                    ? 'text-emerald-300 hover:bg-stone-800'
-                    : 'text-emerald-800 hover:bg-emerald-100/80'
-                }`}
-              >
-                <Crop className="w-3 h-3" />
-                <span>Cadrer</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => activateFreePlacementFor(entry.drawingKey)}
+                  title="Placer, déplacer et redimensionner librement ce dessin sur la feuille A4"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    darkPaper
+                      ? 'text-sky-300 hover:bg-stone-800'
+                      : 'text-blue-700 hover:bg-blue-100/80'
+                  }`}
+                >
+                  <Move className="w-3 h-3" />
+                  <span>Placer</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => openLinkEditor(entry, 'collage')}
-                title="Scotch, cadre, police, personnage & stickers"
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                  darkPaper
-                    ? 'text-amber-300 hover:bg-stone-800'
-                    : 'text-amber-900 hover:bg-amber-100/80'
-                }`}
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>Style</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => openLinkEditor(entry, 'collage')}
+                  title="Scotch, cadre, police, personnage & stickers"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    darkPaper
+                      ? 'text-amber-300 hover:bg-stone-800'
+                      : 'text-amber-900 hover:bg-amber-100/80'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Style</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => openLinkEditor(entry, 'links')}
-                title="Associer un artiste, une mission ou des images de référence"
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                  darkPaper
-                    ? 'text-stone-300 hover:text-sky-300 hover:bg-stone-800'
-                    : 'text-stone-600 hover:text-blue-700 hover:bg-stone-200/70'
-                }`}
-              >
-                <Link2 className="w-3 h-3" />
-                <span>Réfs</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => openLinkEditor(entry, 'links')}
+                  title="Associer un artiste, une mission ou des images de référence"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    darkPaper
+                      ? 'text-stone-300 hover:text-sky-300 hover:bg-stone-800'
+                      : 'text-stone-600 hover:text-blue-700 hover:bg-stone-200/70'
+                  }`}
+                >
+                  <Link2 className="w-3 h-3" />
+                  <span>Réfs</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {displayCaption && (
@@ -2133,6 +2185,9 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     const paperTextureClass = getPaperThemeClass(activeSpreadStyle.paper);
     const spreadLayout = activeSpreadStyle.layout ?? 'auto';
     const isFreeCollage = spreadLayout === 'free_collage';
+    const showFreeCollageCanvas =
+      isFreeCollage ||
+      (isEditMode && currentSpread.kind === 'gallery_spread' && spreadLayout === 'auto');
     const spreadEntriesFlat =
       currentSpread.kind === 'gallery_spread'
         ? [...currentSpread.leftEntries, ...currentSpread.rightEntries]
@@ -2156,8 +2211,8 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
     return (
       <div className="book-perspective relative mx-auto w-full max-w-6xl space-y-4">
-        {/* Live Collapsible Page Studio Drawer (mounted right above the open double A4 page) */}
-        {pageStudioOpen && activeSpreadKey && (
+        {/* Live Collapsible Page Studio Drawer (mounted right above the open double A4 page in Edit Mode) */}
+        {isEditMode && pageStudioOpen && activeSpreadKey && (
           <SketchbookPageStudio
             spreadLabel={`Pages ${String(currentSpread.pageStart).padStart(2, '0')}–${String(currentSpread.pageEnd).padStart(2, '0')} · Double A4`}
             customization={activeSpreadStyle}
@@ -2174,9 +2229,11 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
         {/* Matte Charcoal Hardcover Backing Board */}
         <div
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-          className="relative rounded-2xl sm:rounded-[22px] sketchbook-cover-matte p-2 sm:p-3.5 shadow-[0_28px_60px_-16px_rgba(24,24,27,0.48)] border border-stone-700/80"
+          onTouchStart={isEditMode ? undefined : handleTouchStart}
+          onTouchEnd={isEditMode ? undefined : handleTouchEnd}
+          className={`relative rounded-2xl sm:rounded-[22px] sketchbook-cover-matte p-2 sm:p-3.5 shadow-[0_28px_60px_-16px_rgba(24,24,27,0.48)] border transition-colors ${
+            isEditMode ? 'border-amber-400/80 ring-2 ring-amber-400/25' : 'border-stone-700/80'
+          }`}
         >
           {/* Stacked page-block thickness peeking on left & right sides */}
           <div className="relative flex items-stretch">
@@ -2195,7 +2252,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 } rounded-lg sm:rounded-md border ${
                   darkPaper ? 'border-stone-700/90' : 'border-stone-300/90'
                 } overflow-hidden ${
-                  isFreeCollage
+                  showFreeCollageCanvas
                     ? 'min-h-[540px] sm:aspect-[420/297] lg:aspect-[420/297]'
                     : 'min-h-[540px] lg:min-h-[680px]'
                 } flex flex-col justify-between shadow-inner ${
@@ -2219,13 +2276,13 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 {/* Free-placed Draggable Text Notes, BD/Manga Bubbles, SFX & 28 Illustrated SVG Stickers */}
                 <BookSpreadOverlayLayer
                   customization={activeSpreadStyle}
-                  isEditing={pageStudioOpen}
+                  isEditing={isEditMode}
                   darkPaper={darkPaper}
                   onChange={handleUpdateActiveSpreadStyle}
                 />
 
-                {/* Interactive Physical Corner-Curl ("Dog-Ear") Page Turn Triggers */}
-                {canGoPrev && !pageStudioOpen && (
+                {/* Interactive Physical Corner-Curl ("Dog-Ear") Page Turn Triggers (Reading Mode) */}
+                {canGoPrev && !isEditMode && (
                   <button
                     type="button"
                     onClick={handlePrevSpread}
@@ -2234,7 +2291,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     className="hidden sm:block absolute bottom-10 left-0 z-30 book-corner-curl-left rounded-tr-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
                   />
                 )}
-                {canGoNext && !pageStudioOpen && (
+                {canGoNext && !isEditMode && (
                   <button
                     type="button"
                     onClick={handleNextSpread}
@@ -2247,7 +2304,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                 {/* SPREAD CONTENT */}
                 <div
                   className={`relative z-10 flex-1 flex flex-col ${
-                    isFreeCollage ? 'p-3 sm:p-5 lg:p-6' : 'p-5 sm:p-8 lg:px-12 lg:py-9'
+                    showFreeCollageCanvas ? 'p-3 sm:p-5 lg:p-6' : 'p-5 sm:p-8 lg:px-12 lg:py-9'
                   }`}
                 >
                   {/* Optional Custom Page Title & Subtitle Banner */}
@@ -2278,7 +2335,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     </header>
                   )}
 
-                  {isFreeCollage ? (
+                  {showFreeCollageCanvas ? (
                     /* TRUE FREEFORM A4 COLLAGE CANVAS: Drag, resize, rotate & layer drawings anywhere on the double A4 sheet */
                     <div className="flex-1 flex flex-col gap-3 min-h-[430px]">
                       <SketchbookFreeCollageCanvas
@@ -2286,7 +2343,9 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                         savedFrames={activeSpreadStyle.drawingFrames}
                         bookLinks={bookLinks}
                         bookStyle={bookStyle}
-                        isEditing={pageStudioOpen}
+                        isEditing={isEditMode}
+                        readOnly={!isEditMode}
+                        initialSelectedKey={preselectedCollageKey}
                         darkPaper={darkPaper}
                         onCommitFrames={(nextFrames: Record<string, BookFreeFrame>) =>
                           handleUpdateActiveSpreadStyle({
@@ -2302,6 +2361,10 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                         onOpenStyle={(key) => {
                           const found = spreadEntriesFlat.find((e) => e.drawingKey === key);
                           if (found) openLinkEditor(found, 'collage');
+                        }}
+                        onOpenLinks={(key) => {
+                          const found = spreadEntriesFlat.find((e) => e.drawingKey === key);
+                          if (found) openLinkEditor(found, 'links');
                         }}
                         onOpenZoom={(key) => {
                           const found = spreadEntriesFlat.find((e) => e.drawingKey === key);
@@ -2429,30 +2492,42 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                             >
                               {refs.length} réf{refs.length > 1 ? 's' : ''}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => openLinkEditor(entry, 'crop')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300/90 text-[11px] font-semibold text-emerald-950 transition-colors cursor-pointer"
-                            >
-                              <Crop className="w-3 h-3 text-emerald-700" />
-                              <span>Cadrer &amp; Zoom</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openLinkEditor(entry, 'collage')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300/90 text-[11px] font-semibold text-amber-950 transition-colors cursor-pointer"
-                            >
-                              <Sparkles className="w-3 h-3 text-amber-700" />
-                              <span>Style &amp; Stickers</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openLinkEditor(entry, 'links')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/90 hover:bg-white border border-stone-300/90 text-[11px] font-semibold text-stone-700 hover:text-blue-700 transition-colors cursor-pointer"
-                            >
-                              <Link2 className="w-3 h-3" />
-                              <span>Réfs / Artiste</span>
-                            </button>
+                            {isEditMode && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openLinkEditor(entry, 'crop')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300/90 text-[11px] font-semibold text-emerald-950 transition-colors cursor-pointer"
+                                >
+                                  <Crop className="w-3 h-3 text-emerald-700" />
+                                  <span>Recadrer</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => activateFreePlacementFor(entry.drawingKey)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-300/90 text-[11px] font-semibold text-blue-950 transition-colors cursor-pointer"
+                                >
+                                  <Move className="w-3 h-3 text-blue-700" />
+                                  <span>Placer sur A4</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openLinkEditor(entry, 'collage')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300/90 text-[11px] font-semibold text-amber-950 transition-colors cursor-pointer"
+                                >
+                                  <Sparkles className="w-3 h-3 text-amber-700" />
+                                  <span>Style &amp; Stickers</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openLinkEditor(entry, 'links')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/90 hover:bg-white border border-stone-300/90 text-[11px] font-semibold text-stone-700 hover:text-blue-700 transition-colors cursor-pointer"
+                                >
+                                  <Link2 className="w-3 h-3" />
+                                  <span>Réfs / Artiste</span>
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
 
@@ -2817,56 +2892,57 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                       A4 · 210 × 297 mm
                     </span>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isFreeCollage) {
-                          handleUpdateActiveSpreadStyle({
-                            ...activeSpreadStyle,
-                            layout: 'auto',
-                          });
-                        } else {
-                          handleUpdateActiveSpreadStyle({
-                            ...activeSpreadStyle,
-                            layout: 'free_collage',
-                          });
-                          setPageStudioOpen(true);
-                        }
-                      }}
-                      title="Placer, redimensionner et incliner librement vos dessins sur la double feuille A4"
-                      className={`font-sans inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                        isFreeCollage
-                          ? 'bg-blue-700 text-white shadow-xs'
-                          : darkPaper
-                            ? 'bg-stone-800 hover:bg-stone-700 text-sky-300 border border-stone-600'
-                            : 'bg-blue-50 hover:bg-blue-100 text-blue-950 border border-blue-200'
-                      }`}
-                    >
-                      <Move className="w-3.5 h-3.5" />
-                      <span>{isFreeCollage ? 'Collage libre A4 actif' : 'Collage libre A4'}</span>
-                    </button>
+                    {!isFullscreen && (
+                      isEditMode ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setPageStudioOpen((v) => !v)}
+                            className={`font-sans inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                              pageStudioOpen
+                                ? 'bg-amber-400 text-stone-950 shadow-xs'
+                                : darkPaper
+                                  ? 'bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-600'
+                                  : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
+                            }`}
+                          >
+                            <Palette className="w-3.5 h-3.5" />
+                            <span>
+                              {pageStudioOpen
+                                ? 'Masquer les outils'
+                                : 'Textes, Stickers & Effets BD'}
+                            </span>
+                            {spreadDecorCount > 0 && !pageStudioOpen && (
+                              <span className="font-mono text-[10px] opacity-80">
+                                ({spreadDecorCount})
+                              </span>
+                            )}
+                          </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setPageStudioOpen((v) => !v)}
-                      className={`font-sans inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                        pageStudioOpen
-                          ? 'bg-amber-400 text-stone-950 shadow-xs'
-                          : darkPaper
-                            ? 'bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-600'
-                            : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
-                      }`}
-                    >
-                      <Palette className="w-3.5 h-3.5" />
-                      <span>
-                        {pageStudioOpen ? 'Fermer l’atelier de page' : 'Décorer cette page'}
-                      </span>
-                      {spreadDecorCount > 0 && !pageStudioOpen && (
-                        <span className="font-mono text-[10px] opacity-80">
-                          ({spreadDecorCount})
-                        </span>
-                      )}
-                    </button>
+                          <button
+                            type="button"
+                            onClick={enterReadMode}
+                            className="font-sans inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-stone-900 hover:bg-stone-800 text-white transition-colors cursor-pointer shadow-xs"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-emerald-300" />
+                            <span>Passer en lecture</span>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={enterEditMode}
+                          className={`font-sans inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                            darkPaper
+                              ? 'text-stone-300 hover:text-white hover:bg-stone-800'
+                              : 'text-stone-600 hover:text-stone-950 hover:bg-stone-200/70'
+                          }`}
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Modifier cette page</span>
+                        </button>
+                      )
+                    )}
                   </div>
 
                   <button
@@ -3103,6 +3179,40 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Prominent Mode Lecture / Mode Édition Switcher */}
+          {filteredEntries.length > 0 && (
+            <div
+              role="group"
+              aria-label="Mode du cahier"
+              className="inline-flex items-center gap-1 p-1 bg-zinc-200/80 rounded-xl border border-zinc-300/80"
+            >
+              <button
+                type="button"
+                onClick={enterReadMode}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  !isEditMode
+                    ? 'bg-white text-zinc-950 shadow-sm'
+                    : 'text-zinc-600 hover:text-zinc-950'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5 text-blue-700" />
+                <span>Mode Lecture</span>
+              </button>
+              <button
+                type="button"
+                onClick={enterEditMode}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  isEditMode
+                    ? 'bg-amber-400 text-stone-950 shadow-sm'
+                    : 'text-zinc-700 hover:text-zinc-950'
+                }`}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Mode Édition</span>
+              </button>
+            </div>
+          )}
+
           {/* Reliable Cloud/Local Book Save Status + Manual Save Trigger */}
           {onForceSaveBook && (
             <button
@@ -3423,14 +3533,14 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
             </button>
           </div>
 
-          {/* Open Page Studio, Page Organizer & Quick Auto Collage */}
-          {filteredEntries.length > 0 && (
+          {/* Edit-only Page Studio, Page Organizer & Quick Auto Collage */}
+          {filteredEntries.length > 0 && isEditMode && (
             <>
               {currentSpread.kind !== 'cover' && (
                 <button
                   type="button"
                   onClick={() => setPageStudioOpen((v) => !v)}
-                  title="Personnaliser cette double page : papier, disposition, textes, bulles BD et stickers"
+                  title="Personnaliser cette double page : papier A4, effets BD/Manga, textes, bulles et stickers"
                   className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
                     pageStudioOpen
                       ? 'bg-amber-400 text-stone-950 border-amber-500'
@@ -3438,7 +3548,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                   }`}
                 >
                   <Palette className="w-3.5 h-3.5 text-amber-700" />
-                  <span>{pageStudioOpen ? 'Fermer l’atelier' : 'Décorer cette page'}</span>
+                  <span>{pageStudioOpen ? 'Masquer outils' : 'Outils de page'}</span>
                 </button>
               )}
 

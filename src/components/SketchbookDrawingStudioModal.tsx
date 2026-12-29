@@ -70,6 +70,7 @@ export interface DrawingStudioSavePayload {
   missionId: string;
   refDriveFileIds: string[];
   linkPatch: BookDrawingLink;
+  enableFreePlacement?: boolean;
 }
 
 interface SketchbookDrawingStudioModalProps {
@@ -293,6 +294,24 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
     }
   };
 
+  const MIN_CROP_KEEP = 10;
+
+  const setCustomCropSide = (side: 'top' | 'right' | 'bottom' | 'left', rawValue: number) => {
+    const clamped = Math.max(0, Math.min(85, Math.round(rawValue * 10) / 10));
+    if (side === 'top') {
+      setCropTop(Math.min(clamped, Math.max(0, 100 - cropBottom - MIN_CROP_KEEP)));
+    } else if (side === 'bottom') {
+      setCropBottom(Math.min(clamped, Math.max(0, 100 - cropTop - MIN_CROP_KEEP)));
+    } else if (side === 'left') {
+      setCropLeft(Math.min(clamped, Math.max(0, 100 - cropRight - MIN_CROP_KEEP)));
+    } else {
+      setCropRight(Math.min(clamped, Math.max(0, 100 - cropLeft - MIN_CROP_KEEP)));
+    }
+    if (aspectRatio !== 'free') {
+      setAspectRatio('free');
+    }
+  };
+
   const handleRecenter = () => {
     setCropLeft(0);
     setCropTop(0);
@@ -302,6 +321,7 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
     setImageZoom(1);
     setImagePosX(50);
     setImagePosY(50);
+    setAspectRatio('free');
   };
 
   const toggleRefDriveId = (fileId: string) => {
@@ -310,11 +330,12 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
     );
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (enableFreePlacement = false) => {
     await onSave({
       artistName: artistName.trim() || entry.artistName,
       missionId,
       refDriveFileIds: refDriveIds,
+      enableFreePlacement,
       linkPatch: {
         artistName: artistName.trim() || entry.artistName,
         missionId: missionId || undefined,
@@ -421,143 +442,315 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
 
         {/* Body */}
         <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
-          {/* TAB 1: TRUE INTERACTIVE FREE CROP, ROTATE, ZOOM & BD/MANGA FILTERS */}
+          {/* TAB 1: TRUE INTERACTIVE CUSTOM CROP (HAUT / DROITE / BAS / GAUCHE), ROTATE, ZOOM & BD/MANGA FILTERS */}
           {tab === 'crop' && (
             <div className="space-y-5">
-              {/* Interactive Visual Crop Stage */}
-              <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-4 sm:p-5 flex flex-col items-center gap-3 overflow-hidden">
-                {entry.src ? (
-                  <div
-                    ref={cropBoxStageRef}
-                    className="relative inline-block max-w-full select-none touch-none overflow-hidden rounded-lg"
-                  >
-                    <img
-                      src={entry.src}
-                      alt={displayTitle}
-                      draggable={false}
-                      referrerPolicy="no-referrer"
-                      onLoad={(e) => {
-                        const img = e.currentTarget;
-                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                          setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
-                        }
-                      }}
-                      className="block max-h-[300px] sm:max-h-[340px] max-w-full w-auto h-auto object-contain"
-                      style={{
-                        filter: getImageFilterCss(imageFilter),
-                        transform: imageRotate !== 0 ? `rotate(${imageRotate}deg)` : undefined,
-                      }}
-                    />
-
-                    {/* Interactive Draggable 8-Handle Crop Box */}
+              {/* Interactive Visual Crop Stage + Live Cut Result Preview */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                {/* Left: Interactive Unclipped 8-Handle Crop Stage */}
+                <div className="md:col-span-8 rounded-2xl bg-zinc-950 border border-zinc-800 p-6 sm:p-7 flex flex-col items-center justify-center gap-4">
+                  {entry.src ? (
                     <div
-                      onPointerDown={(e) => startCropDrag('move', e)}
-                      onPointerMove={handleCropPointerMove}
-                      onPointerUp={handleCropPointerUp}
-                      className="absolute border-2 border-white cursor-move touch-none"
-                      style={{
-                        left: `${cropLeft}%`,
-                        top: `${cropTop}%`,
-                        right: `${cropRight}%`,
-                        bottom: `${cropBottom}%`,
-                        boxShadow: '0 0 0 9999px rgba(9, 9, 11, 0.62)',
-                      }}
+                      ref={cropBoxStageRef}
+                      className="relative inline-block max-w-full select-none touch-none"
                     >
-                      {/* Rule-of-thirds visual grid */}
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-1/3 w-px bg-white/35"
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-2/3 w-px bg-white/35"
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 top-1/3 h-px bg-white/35"
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 top-2/3 h-px bg-white/35"
-                      />
+                      {/* Inner image + dark outer crop mask (clipped cleanly to image bounds) */}
+                      <div className="relative overflow-hidden rounded-md">
+                        <img
+                          src={entry.src}
+                          alt={displayTitle}
+                          draggable={false}
+                          referrerPolicy="no-referrer"
+                          onLoad={(e) => {
+                            const img = e.currentTarget;
+                            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                              setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+                            }
+                          }}
+                          className="block max-h-[280px] sm:max-h-[320px] max-w-full w-auto h-auto object-contain"
+                          style={{
+                            filter: getImageFilterCss(imageFilter),
+                            transform: imageRotate !== 0 ? `rotate(${imageRotate}deg)` : undefined,
+                          }}
+                        />
 
-                      {/* 4 Corner Drag Handles */}
-                      {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
-                        const posCls =
-                          corner === 'nw'
-                            ? '-top-2.5 -left-2.5 cursor-nwse-resize'
-                            : corner === 'ne'
-                              ? '-top-2.5 -right-2.5 cursor-nesw-resize'
-                              : corner === 'sw'
-                                ? '-bottom-2.5 -left-2.5 cursor-nesw-resize'
-                                : '-bottom-2.5 -right-2.5 cursor-nwse-resize';
-                        return (
-                          <span
-                            key={corner}
-                            onPointerDown={(e) => startCropDrag(corner, e)}
-                            onPointerMove={handleCropPointerMove}
-                            onPointerUp={handleCropPointerUp}
-                            className={`absolute ${posCls} w-5 h-5 rounded-full bg-white border-2 border-blue-600 shadow-md touch-none`}
-                          />
-                        );
-                      })}
+                        {/* Shaded cut-away mask outside the crop rectangle */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute"
+                          style={{
+                            left: `${cropLeft}%`,
+                            top: `${cropTop}%`,
+                            right: `${cropRight}%`,
+                            bottom: `${cropBottom}%`,
+                            boxShadow: '0 0 0 9999px rgba(9, 9, 11, 0.68)',
+                          }}
+                        />
+                      </div>
 
-                      {/* 4 Edge Mid-Handles */}
-                      <span
-                        onPointerDown={(e) => startCropDrag('n', e)}
+                      {/* Unclipped Interactive Crop Rectangle with Chunky Grab Handles on All 4 Sides & Corners */}
+                      <div
+                        onPointerDown={(e) => startCropDrag('move', e)}
                         onPointerMove={handleCropPointerMove}
                         onPointerUp={handleCropPointerUp}
-                        className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-8 h-3 rounded-full bg-white border border-blue-600 shadow cursor-ns-resize touch-none"
-                      />
-                      <span
-                        onPointerDown={(e) => startCropDrag('s', e)}
-                        onPointerMove={handleCropPointerMove}
-                        onPointerUp={handleCropPointerUp}
-                        className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-8 h-3 rounded-full bg-white border border-blue-600 shadow cursor-ns-resize touch-none"
-                      />
-                      <span
-                        onPointerDown={(e) => startCropDrag('w', e)}
-                        onPointerMove={handleCropPointerMove}
-                        onPointerUp={handleCropPointerUp}
-                        className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-8 rounded-full bg-white border border-blue-600 shadow cursor-ew-resize touch-none"
-                      />
-                      <span
-                        onPointerDown={(e) => startCropDrag('e', e)}
-                        onPointerMove={handleCropPointerMove}
-                        onPointerUp={handleCropPointerUp}
-                        className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-8 rounded-full bg-white border border-blue-600 shadow cursor-ew-resize touch-none"
-                      />
+                        className="absolute border-2 border-amber-400 cursor-move touch-none shadow-[0_0_0_1px_rgba(0,0,0,0.65)]"
+                        style={{
+                          left: `${cropLeft}%`,
+                          top: `${cropTop}%`,
+                          right: `${cropRight}%`,
+                          bottom: `${cropBottom}%`,
+                        }}
+                      >
+                        {/* Rule-of-thirds visual grid */}
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 left-1/3 w-px bg-white/40"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 left-2/3 w-px bg-white/40"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-1/3 h-px bg-white/40"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-2/3 h-px bg-white/40"
+                        />
+
+                        {/* 4 Corner Drag Handles (large touch targets, never clipped) */}
+                        {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
+                          const posCls =
+                            corner === 'nw'
+                              ? '-top-3.5 -left-3.5 cursor-nwse-resize'
+                              : corner === 'ne'
+                                ? '-top-3.5 -right-3.5 cursor-nesw-resize'
+                                : corner === 'sw'
+                                  ? '-bottom-3.5 -left-3.5 cursor-nesw-resize'
+                                  : '-bottom-3.5 -right-3.5 cursor-nwse-resize';
+                          return (
+                            <span
+                              key={corner}
+                              title="Tirer ce coin pour recadrer"
+                              onPointerDown={(e) => startCropDrag(corner, e)}
+                              onPointerMove={handleCropPointerMove}
+                              onPointerUp={handleCropPointerUp}
+                              className={`absolute ${posCls} z-20 w-7 h-7 flex items-center justify-center touch-none`}
+                            >
+                              <span className="w-4 h-4 rounded-full bg-white border-2 border-blue-600 shadow-md" />
+                            </span>
+                          );
+                        })}
+
+                        {/* 4 Labeled Edge Drag Bars: HAUT / BAS / GAUCHE / DROITE */}
+                        <span
+                          title="Tirer le bord HAUT"
+                          onPointerDown={(e) => startCropDrag('n', e)}
+                          onPointerMove={handleCropPointerMove}
+                          onPointerUp={handleCropPointerUp}
+                          className="absolute -top-4 left-1/2 -translate-x-1/2 z-20 h-8 w-16 flex items-center justify-center cursor-ns-resize touch-none"
+                        >
+                          <span className="w-11 h-2.5 rounded-full bg-amber-400 border border-zinc-950 shadow-md" />
+                        </span>
+                        <span
+                          title="Tirer le bord BAS"
+                          onPointerDown={(e) => startCropDrag('s', e)}
+                          onPointerMove={handleCropPointerMove}
+                          onPointerUp={handleCropPointerUp}
+                          className="absolute -bottom-4 left-1/2 -translate-x-1/2 z-20 h-8 w-16 flex items-center justify-center cursor-ns-resize touch-none"
+                        >
+                          <span className="w-11 h-2.5 rounded-full bg-amber-400 border border-zinc-950 shadow-md" />
+                        </span>
+                        <span
+                          title="Tirer le bord GAUCHE"
+                          onPointerDown={(e) => startCropDrag('w', e)}
+                          onPointerMove={handleCropPointerMove}
+                          onPointerUp={handleCropPointerUp}
+                          className="absolute -left-4 top-1/2 -translate-y-1/2 z-20 w-8 h-16 flex items-center justify-center cursor-ew-resize touch-none"
+                        >
+                          <span className="w-2.5 h-11 rounded-full bg-amber-400 border border-zinc-950 shadow-md" />
+                        </span>
+                        <span
+                          title="Tirer le bord DROIT"
+                          onPointerDown={(e) => startCropDrag('e', e)}
+                          onPointerMove={handleCropPointerMove}
+                          onPointerUp={handleCropPointerUp}
+                          className="absolute -right-4 top-1/2 -translate-y-1/2 z-20 w-8 h-16 flex items-center justify-center cursor-ew-resize touch-none"
+                        >
+                          <span className="w-2.5 h-11 rounded-full bg-amber-400 border border-zinc-950 shadow-md" />
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <BookOpen className="w-8 h-8 text-zinc-500 my-10" />
-                )}
+                  ) : (
+                    <BookOpen className="w-8 h-8 text-zinc-500 my-10" />
+                  )}
 
-                <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-zinc-300">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Move className="w-3.5 h-3.5 text-blue-400" />
-                    Tire les poignées blanches pour couper exactement ce que tu veux garder
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setImageRotate((prev) => (((prev + 90) % 360) as 0 | 90 | 180 | 270))
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-semibold cursor-pointer"
-                  >
-                    <RotateCw className="w-3.5 h-3.5" />
-                    Tourner 90° {imageRotate > 0 ? `(${imageRotate}°)` : ''}
-                  </button>
-                  {(hasActiveCrop || imageRotate !== 0 || imageZoom !== 1) && (
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-zinc-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Scissors className="w-3.5 h-3.5 text-amber-400" />
+                      Tire les barres jaunes (Haut, Droite, Bas, Gauche) ou les coins
+                    </span>
                     <button
                       type="button"
-                      onClick={handleRecenter}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-zinc-900 hover:bg-zinc-200 font-semibold cursor-pointer"
+                      onClick={() =>
+                        setImageRotate((prev) => (((prev + 90) % 360) as 0 | 90 | 180 | 270))
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-semibold cursor-pointer"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Tout réinitialiser
+                      <RotateCw className="w-3.5 h-3.5" />
+                      Tourner 90° {imageRotate > 0 ? `(${imageRotate}°)` : ''}
+                    </button>
+                    {(hasActiveCrop || imageRotate !== 0 || imageZoom !== 1) && (
+                      <button
+                        type="button"
+                        onClick={handleRecenter}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-zinc-900 hover:bg-zinc-200 font-semibold cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Réinitialiser
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right: Live Result Preview on Paper */}
+                <div className="md:col-span-4 rounded-2xl sketchbook-paper border border-stone-300 p-4 flex flex-col items-center justify-between gap-3">
+                  <div className="w-full flex items-center justify-between text-[11px] font-bold text-stone-700">
+                    <span>Résultat découpé</span>
+                    <span className="font-mono text-[10px] text-stone-500 tabular-nums">
+                      {Math.round(100 - cropLeft - cropRight)}% × {Math.round(100 - cropTop - cropBottom)}%
+                    </span>
+                  </div>
+                  <div className="w-full flex-1 flex items-center justify-center min-h-[160px] max-h-[260px]">
+                    {entry.src ? (
+                      <div className="w-full max-w-[200px] bg-white p-1.5 border border-stone-300 shadow-md">
+                        <CroppedDrawingImage
+                          src={entry.src}
+                          alt={displayTitle}
+                          styleConfig={{
+                            cropLeft,
+                            cropTop,
+                            cropRight,
+                            cropBottom,
+                            imageRotate,
+                            imageFit,
+                            imageZoom,
+                            imagePosX,
+                            imagePosY,
+                            imageFilter,
+                            aspectRatio,
+                          }}
+                          fillHeight={false}
+                        />
+                      </div>
+                    ) : (
+                      <BookOpen className="w-6 h-6 text-stone-400" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-stone-500 text-center leading-snug">
+                    Ensuite, place ce dessin où tu veux sur la feuille A4 !
+                  </p>
+                </div>
+              </div>
+
+              {/* Explicit 4-Side Precision Controls: HAUT / DROITE / BAS / GAUCHE */}
+              <div className="rounded-2xl bg-stone-50 border border-stone-200 p-3.5 sm:p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
+                    <Crop className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Cadrage personnalisé · Haut, Droite, Bas, Gauche</span>
+                  </p>
+                  {hasActiveCrop && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCropTop(0);
+                        setCropRight(0);
+                        setCropBottom(0);
+                        setCropLeft(0);
+                      }}
+                      className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Remettre les 4 bords à 0%
                     </button>
                   )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(
+                    [
+                      {
+                        side: 'top' as const,
+                        label: 'Haut',
+                        value: cropTop,
+                        max: Math.max(0, 100 - cropBottom - MIN_CROP_KEEP),
+                      },
+                      {
+                        side: 'right' as const,
+                        label: 'Droite',
+                        value: cropRight,
+                        max: Math.max(0, 100 - cropLeft - MIN_CROP_KEEP),
+                      },
+                      {
+                        side: 'bottom' as const,
+                        label: 'Bas',
+                        value: cropBottom,
+                        max: Math.max(0, 100 - cropTop - MIN_CROP_KEEP),
+                      },
+                      {
+                        side: 'left' as const,
+                        label: 'Gauche',
+                        value: cropLeft,
+                        max: Math.max(0, 100 - cropRight - MIN_CROP_KEEP),
+                      },
+                    ]
+                  ).map((ctrl) => (
+                    <div
+                      key={ctrl.side}
+                      className="bg-white rounded-xl border border-stone-200 px-3 py-2 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`crop-side-${ctrl.side}`}
+                          className="text-xs font-bold text-zinc-800"
+                        >
+                          Rogner {ctrl.label}
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setCustomCropSide(ctrl.side, ctrl.value - 2)}
+                            aria-label={`Diminuer ${ctrl.label}`}
+                            className="w-6 h-6 rounded-md bg-stone-100 hover:bg-stone-200 text-zinc-800 text-xs font-bold flex items-center justify-center cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <span className="font-mono text-xs font-bold text-zinc-900 tabular-nums w-10 text-center">
+                            {Math.round(ctrl.value)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCustomCropSide(ctrl.side, ctrl.value + 2)}
+                            aria-label={`Augmenter ${ctrl.label}`}
+                            className="w-6 h-6 rounded-md bg-stone-100 hover:bg-stone-200 text-zinc-800 text-xs font-bold flex items-center justify-center cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        id={`crop-side-${ctrl.side}`}
+                        type="range"
+                        min={0}
+                        max={Math.min(85, Math.floor(ctrl.max))}
+                        step={0.5}
+                        value={ctrl.value}
+                        onChange={(e) => setCustomCropSide(ctrl.side, Number(e.target.value))}
+                        className="w-full accent-blue-700 cursor-pointer"
+                      />
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -1338,7 +1531,7 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
         </div>
 
         {/* Footer */}
-        <div className="px-5 sm:px-6 py-4 border-t border-zinc-200 bg-zinc-50 flex items-center justify-end gap-2.5">
+        <div className="px-5 sm:px-6 py-4 border-t border-zinc-200 bg-zinc-50 flex flex-wrap items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={onClose}
@@ -1347,19 +1540,34 @@ export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModal
           >
             Annuler
           </button>
-          <button
-            type="button"
-            onClick={() => void handleSubmit()}
-            disabled={isSaving}
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
-          >
-            {isSaving ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Check className="w-3.5 h-3.5" />
-            )}
-            <span>Enregistrer dans le Book</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleSubmit(false)}
+              disabled={isSaving}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-xl bg-white hover:bg-zinc-100 border border-zinc-300 disabled:opacity-60 text-zinc-900 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {isSaving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5 text-emerald-700" />
+              )}
+              <span>Enregistrer</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSubmit(true)}
+              disabled={isSaving}
+              className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+            >
+              {isSaving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Move className="w-3.5 h-3.5" />
+              )}
+              <span>Enregistrer &amp; placer sur la page A4</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
