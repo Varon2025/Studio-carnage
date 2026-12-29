@@ -427,6 +427,12 @@ export function loadBookLayout(): BookLayoutConfig {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return DEFAULT_BOOK_LAYOUT;
     }
+    const spreadStyles =
+      parsed.spreadStyles &&
+      typeof parsed.spreadStyles === 'object' &&
+      !Array.isArray(parsed.spreadStyles)
+        ? parsed.spreadStyles
+        : {};
     return {
       sortMode:
         parsed.sortMode === 'oldest' || parsed.sortMode === 'custom' ? parsed.sortMode : 'newest',
@@ -437,6 +443,7 @@ export function loadBookLayout(): BookLayoutConfig {
       pageBreakBeforeKeys: Array.isArray(parsed.pageBreakBeforeKeys)
         ? parsed.pageBreakBeforeKeys.filter((k: unknown): k is string => typeof k === 'string')
         : [],
+      spreadStyles,
     };
   } catch {
     return DEFAULT_BOOK_LAYOUT;

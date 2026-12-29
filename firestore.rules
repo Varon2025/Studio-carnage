@@ -241,13 +241,14 @@ service cloud.firestore {
           'ownerUid', 'sortMode', 'bookStyle', 'customOrder', 'pageBreakBeforeKeys', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerUid', 'sortMode', 'bookStyle', 'customOrder', 'pageBreakBeforeKeys', 'createdAt', 'updatedAt'
+          'ownerUid', 'sortMode', 'bookStyle', 'customOrder', 'pageBreakBeforeKeys', 'spreadStyles', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
         && data.sortMode is string && data.sortMode in ['newest', 'oldest', 'custom']
         && data.bookStyle is string && data.bookStyle in ['classic', 'collage']
         && isValidBookKeyList(data.customOrder, 250)
         && isValidBookKeyList(data.pageBreakBeforeKeys, 120)
+        && (!('spreadStyles' in data) || (data.spreadStyles is map && data.spreadStyles.size() <= 80))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

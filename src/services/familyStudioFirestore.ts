@@ -16,13 +16,24 @@ import {
   AcceptedMission,
   AgeTier,
   Artist,
+  BookAspectRatio,
   BookDrawingLink,
+  BookFontStyle,
   BookFrameStyle,
+  BookImageFilter,
+  BookInkColor,
   BookLayoutConfig,
   BookLinksMap,
+  BookPageSticker,
+  BookPageTextNote,
+  BookPaperTheme,
   BookPresentationStyle,
   BookSortMode,
+  BookSpreadCustomization,
+  BookSpreadLayout,
+  BookStickerId,
   BookTapeStyle,
+  BookTextBoxStyle,
   CarnageMode,
   ChallengeCard,
   ChallengeCategory,
@@ -289,6 +300,10 @@ const VALID_TAPE_STYLES = new Set<BookTapeStyle>([
   'washi_rose',
   'washi_sage',
   'washi_mustard',
+  'washi_check',
+  'pushpin_red',
+  'pushpin_gold',
+  'paperclip',
 ]);
 
 const VALID_FRAME_STYLES = new Set<BookFrameStyle>([
@@ -296,10 +311,86 @@ const VALID_FRAME_STYLES = new Set<BookFrameStyle>([
   'polaroid',
   'torn_paper',
   'minimal',
+  'vintage_stamp',
+  'kraft_mat',
+  'comic_ink',
+  'sketch_double',
+]);
+
+const VALID_ASPECT_RATIOS = new Set<BookAspectRatio>(['4/3', '1/1', '3/4', '16/9']);
+const VALID_IMAGE_FILTERS = new Set<BookImageFilter>([
+  'none',
+  'crisp_ink',
+  'warm_paper',
+  'vintage',
+  'bw_ink',
+]);
+const VALID_FONT_STYLES = new Set<BookFontStyle>([
+  'display',
+  'handwritten',
+  'comic',
+  'marker',
+  'serif',
+  'mono',
+]);
+const VALID_PAPER_THEMES = new Set<BookPaperTheme>([
+  'cream',
+  'dot_grid',
+  'graph',
+  'kraft',
+  'charcoal',
+]);
+const VALID_SPREAD_LAYOUTS = new Set<BookSpreadLayout>([
+  'auto',
+  'scrapbook',
+  'hero_left',
+  'magazine',
+  'grid',
+]);
+const VALID_TEXT_BOX_STYLES = new Set<BookTextBoxStyle>([
+  'plain',
+  'ribbon',
+  'postit',
+  'speech_bubble',
+  'comic_burst',
+]);
+const VALID_INK_COLORS = new Set<BookInkColor>([
+  'ink',
+  'cobalt',
+  'crimson',
+  'emerald',
+  'amber',
+  'violet',
+  'white',
+]);
+const VALID_STICKER_IDS = new Set<BookStickerId>([
+  'star_burst',
+  'crown',
+  'heart_doodle',
+  'lightning',
+  'pow_burst',
+  'boom_burst',
+  'top_badge',
+  'woah_bubble',
+  'pencil_tip',
+  'paintbrush',
+  'trophy',
+  'flame',
+  'paw_print',
+  'stamp_carnage',
+  'stamp_no_eraser',
+  'sparkle_trio',
 ]);
 
 const VALID_BOOK_SORT_MODES = new Set<BookSortMode>(['newest', 'oldest', 'custom']);
 const VALID_BOOK_STYLES = new Set<BookPresentationStyle>(['classic', 'collage']);
+
+function clampFloat(val: unknown, min: number, max: number, decimals = 2): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+  const clamped = Math.max(min, Math.min(max, val));
+  const factor = Math.pow(10, decimals);
+  return Math.round(clamped * factor) / factor;
+}
 
 function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
   const clean: BookLinksMap = {};
@@ -356,8 +447,44 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
     if (typeof rawVal.pinnedSticker === 'string' && rawVal.pinnedSticker.trim()) {
       entry.pinnedSticker = rawVal.pinnedSticker.trim().slice(0, 28);
     }
+    if (typeof rawVal.stickerId === 'string' && VALID_STICKER_IDS.has(rawVal.stickerId as BookStickerId)) {
+      entry.stickerId = rawVal.stickerId as BookStickerId;
+    }
     if (typeof rawVal.forceOwnSpread === 'boolean' && rawVal.forceOwnSpread) {
       entry.forceOwnSpread = true;
+    }
+    if (rawVal.imageFit === 'contain' || rawVal.imageFit === 'cover') {
+      entry.imageFit = rawVal.imageFit;
+    }
+    const zoom = clampFloat(rawVal.imageZoom, 1, 2.5, 2);
+    if (zoom !== undefined) {
+      entry.imageZoom = zoom;
+    }
+    const posX = clampFloat(rawVal.imagePosX, 0, 100, 1);
+    if (posX !== undefined) {
+      entry.imagePosX = posX;
+    }
+    const posY = clampFloat(rawVal.imagePosY, 0, 100, 1);
+    if (posY !== undefined) {
+      entry.imagePosY = posY;
+    }
+    if (typeof rawVal.aspectRatio === 'string' && VALID_ASPECT_RATIOS.has(rawVal.aspectRatio as BookAspectRatio)) {
+      entry.aspectRatio = rawVal.aspectRatio as BookAspectRatio;
+    }
+    if (typeof rawVal.imageFilter === 'string' && VALID_IMAGE_FILTERS.has(rawVal.imageFilter as BookImageFilter)) {
+      entry.imageFilter = rawVal.imageFilter as BookImageFilter;
+    }
+    if (typeof rawVal.customTitle === 'string' && rawVal.customTitle.trim()) {
+      entry.customTitle = rawVal.customTitle.trim().slice(0, 80);
+    }
+    if (typeof rawVal.characterName === 'string' && rawVal.characterName.trim()) {
+      entry.characterName = rawVal.characterName.trim().slice(0, 48);
+    }
+    if (typeof rawVal.captionText === 'string' && rawVal.captionText.trim()) {
+      entry.captionText = rawVal.captionText.trim().slice(0, 160);
+    }
+    if (typeof rawVal.titleFont === 'string' && VALID_FONT_STYLES.has(rawVal.titleFont as BookFontStyle)) {
+      entry.titleFont = rawVal.titleFont as BookFontStyle;
     }
     if (typeof rawVal.updatedAtIso === 'string' && rawVal.updatedAtIso.trim()) {
       entry.updatedAtIso = rawVal.updatedAtIso.trim().slice(0, 40);
@@ -373,13 +500,113 @@ function sanitizeBookLinksMap(links: BookLinksMap): BookLinksMap {
         entry.frameStyle !== undefined ||
         entry.collageScale !== undefined ||
         entry.pinnedSticker ||
-        entry.forceOwnSpread
+        entry.stickerId ||
+        entry.forceOwnSpread ||
+        entry.imageFit !== undefined ||
+        entry.imageZoom !== undefined ||
+        entry.imagePosX !== undefined ||
+        entry.imagePosY !== undefined ||
+        entry.aspectRatio !== undefined ||
+        entry.imageFilter !== undefined ||
+        entry.customTitle ||
+        entry.characterName ||
+        entry.captionText ||
+        entry.titleFont !== undefined
     );
     if (hasMeaningfulField) {
       clean[key] = entry;
     }
   }
   return clean;
+}
+
+function sanitizeSpreadStyles(
+  raw: Record<string, BookSpreadCustomization> | null | undefined
+): Record<string, BookSpreadCustomization> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, BookSpreadCustomization> = {};
+  const entries = Object.entries(raw).slice(0, 80);
+  for (const [rawKey, val] of entries) {
+    const key = String(rawKey || '').trim().slice(0, 120);
+    if (!key || !val || typeof val !== 'object') continue;
+    const spread: BookSpreadCustomization = {};
+    if (typeof val.paper === 'string' && VALID_PAPER_THEMES.has(val.paper as BookPaperTheme)) {
+      spread.paper = val.paper as BookPaperTheme;
+    }
+    if (typeof val.layout === 'string' && VALID_SPREAD_LAYOUTS.has(val.layout as BookSpreadLayout)) {
+      spread.layout = val.layout as BookSpreadLayout;
+    }
+    if (typeof val.heading === 'string' && val.heading.trim()) {
+      spread.heading = val.heading.trim().slice(0, 90);
+    }
+    if (typeof val.subtitle === 'string' && val.subtitle.trim()) {
+      spread.subtitle = val.subtitle.trim().slice(0, 140);
+    }
+    if (typeof val.headingFont === 'string' && VALID_FONT_STYLES.has(val.headingFont as BookFontStyle)) {
+      spread.headingFont = val.headingFont as BookFontStyle;
+    }
+    if (typeof val.headingColor === 'string' && VALID_INK_COLORS.has(val.headingColor as BookInkColor)) {
+      spread.headingColor = val.headingColor as BookInkColor;
+    }
+    if (Array.isArray(val.notes) && val.notes.length > 0) {
+      const notes: BookPageTextNote[] = [];
+      for (const n of val.notes.slice(0, 12)) {
+        if (!n || typeof n !== 'object') continue;
+        const text = String(n.text || '').trim().slice(0, 120);
+        if (!text) continue;
+        notes.push({
+          id: sanitizeFirestoreId(String(n.id || `note_${notes.length}`), 'note'),
+          text,
+          font: VALID_FONT_STYLES.has(n.font as BookFontStyle) ? (n.font as BookFontStyle) : 'handwritten',
+          color: VALID_INK_COLORS.has(n.color as BookInkColor) ? (n.color as BookInkColor) : 'ink',
+          style: VALID_TEXT_BOX_STYLES.has(n.style as BookTextBoxStyle)
+            ? (n.style as BookTextBoxStyle)
+            : 'ribbon',
+          size: n.size === 'sm' || n.size === 'lg' ? n.size : 'md',
+          x: clampFloat(n.x, 4, 96, 1) ?? 50,
+          y: clampFloat(n.y, 4, 96, 1) ?? 18,
+          rotate: Math.max(-25, Math.min(25, Math.round(Number(n.rotate) || 0))),
+        });
+      }
+      if (notes.length > 0) {
+        spread.notes = notes;
+      }
+    }
+    if (Array.isArray(val.stickers) && val.stickers.length > 0) {
+      const stickers: BookPageSticker[] = [];
+      for (const st of val.stickers.slice(0, 16)) {
+        if (!st || typeof st !== 'object') continue;
+        if (typeof st.stickerId !== 'string' || !VALID_STICKER_IDS.has(st.stickerId as BookStickerId)) {
+          continue;
+        }
+        stickers.push({
+          id: sanitizeFirestoreId(String(st.id || `st_${stickers.length}`), 'st'),
+          stickerId: st.stickerId as BookStickerId,
+          x: clampFloat(st.x, 4, 96, 1) ?? 80,
+          y: clampFloat(st.y, 4, 96, 1) ?? 20,
+          scale: clampFloat(st.scale, 0.5, 2, 2) ?? 1,
+          rotate: Math.max(-35, Math.min(35, Math.round(Number(st.rotate) || 0))),
+        });
+      }
+      if (stickers.length > 0) {
+        spread.stickers = stickers;
+      }
+    }
+    const hasContent = Boolean(
+      spread.paper ||
+        spread.layout ||
+        spread.heading ||
+        spread.subtitle ||
+        spread.headingFont ||
+        spread.headingColor ||
+        (spread.notes && spread.notes.length > 0) ||
+        (spread.stickers && spread.stickers.length > 0)
+    );
+    if (hasContent) {
+      result[key] = spread;
+    }
+  }
+  return result;
 }
 
 export function sanitizeBookLayoutConfig(raw: Partial<BookLayoutConfig> | null | undefined): BookLayoutConfig {
@@ -405,11 +632,13 @@ export function sanitizeBookLayoutConfig(raw: Partial<BookLayoutConfig> | null |
         )
       ).slice(0, 120)
     : [];
+  const spreadStyles = sanitizeSpreadStyles(raw?.spreadStyles);
   return {
     sortMode,
     bookStyle,
     customOrder,
     pageBreakBeforeKeys,
+    spreadStyles,
   };
 }
 
@@ -457,6 +686,7 @@ export async function saveBookLayoutToFirestore(
         bookStyle: clean.bookStyle,
         customOrder: clean.customOrder,
         pageBreakBeforeKeys: clean.pageBreakBeforeKeys,
+        spreadStyles: clean.spreadStyles ?? {},
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -466,6 +696,7 @@ export async function saveBookLayoutToFirestore(
         bookStyle: clean.bookStyle,
         customOrder: clean.customOrder,
         pageBreakBeforeKeys: clean.pageBreakBeforeKeys,
+        spreadStyles: clean.spreadStyles ?? {},
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -942,6 +1173,10 @@ export function subscribeFamilyStudioData(
               pageBreakBeforeKeys: Array.isArray(data.pageBreakBeforeKeys)
                 ? (data.pageBreakBeforeKeys as string[])
                 : [],
+              spreadStyles:
+                data.spreadStyles && typeof data.spreadStyles === 'object'
+                  ? (data.spreadStyles as Record<string, BookSpreadCustomization>)
+                  : {},
             })
           );
         }

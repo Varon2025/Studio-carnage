@@ -290,17 +290,91 @@ export type BookTapeStyle =
   | 'washi_blue'
   | 'washi_rose'
   | 'washi_sage'
-  | 'washi_mustard';
+  | 'washi_mustard'
+  | 'washi_check'
+  | 'pushpin_red'
+  | 'pushpin_gold'
+  | 'paperclip';
 
 export type BookFrameStyle =
   | 'photo_corners'
   | 'polaroid'
   | 'torn_paper'
-  | 'minimal';
+  | 'minimal'
+  | 'vintage_stamp'
+  | 'kraft_mat'
+  | 'comic_ink'
+  | 'sketch_double';
+
+export type BookImageFit = 'contain' | 'cover';
+
+export type BookAspectRatio = '4/3' | '1/1' | '3/4' | '16/9';
+
+export type BookImageFilter = 'none' | 'crisp_ink' | 'warm_paper' | 'vintage' | 'bw_ink';
+
+export type BookFontStyle = 'display' | 'handwritten' | 'comic' | 'marker' | 'serif' | 'mono';
+
+export type BookPaperTheme = 'cream' | 'dot_grid' | 'graph' | 'kraft' | 'charcoal';
+
+export type BookSpreadLayout = 'auto' | 'scrapbook' | 'hero_left' | 'magazine' | 'grid';
+
+export type BookTextBoxStyle = 'plain' | 'ribbon' | 'postit' | 'speech_bubble' | 'comic_burst';
+
+export type BookInkColor = 'ink' | 'cobalt' | 'crimson' | 'emerald' | 'amber' | 'violet' | 'white';
+
+export type BookStickerId =
+  | 'star_burst'
+  | 'crown'
+  | 'heart_doodle'
+  | 'lightning'
+  | 'pow_burst'
+  | 'boom_burst'
+  | 'top_badge'
+  | 'woah_bubble'
+  | 'pencil_tip'
+  | 'paintbrush'
+  | 'trophy'
+  | 'flame'
+  | 'paw_print'
+  | 'stamp_carnage'
+  | 'stamp_no_eraser'
+  | 'sparkle_trio';
 
 export type BookSortMode = 'newest' | 'oldest' | 'custom';
 
 export type BookPresentationStyle = 'classic' | 'collage';
+
+export interface BookPageTextNote {
+  id: string;
+  text: string;
+  font: BookFontStyle;
+  color: BookInkColor;
+  style: BookTextBoxStyle;
+  size: 'sm' | 'md' | 'lg';
+  x: number;
+  y: number;
+  rotate: number;
+}
+
+export interface BookPageSticker {
+  id: string;
+  stickerId: BookStickerId;
+  x: number;
+  y: number;
+  scale: number;
+  rotate: number;
+}
+
+export interface BookSpreadCustomization {
+  paper?: BookPaperTheme;
+  layout?: BookSpreadLayout;
+  heading?: string;
+  subtitle?: string;
+  headingFont?: BookFontStyle;
+  headingColor?: BookInkColor;
+  notes?: BookPageTextNote[];
+  stickers?: BookPageSticker[];
+}
 
 export interface BookDrawingLink {
   artistName?: string;
@@ -313,7 +387,18 @@ export interface BookDrawingLink {
   frameStyle?: BookFrameStyle;
   collageScale?: 'md' | 'lg';
   pinnedSticker?: string;
+  stickerId?: BookStickerId;
   forceOwnSpread?: boolean;
+  imageFit?: BookImageFit;
+  imageZoom?: number;
+  imagePosX?: number;
+  imagePosY?: number;
+  aspectRatio?: BookAspectRatio;
+  imageFilter?: BookImageFilter;
+  customTitle?: string;
+  characterName?: string;
+  captionText?: string;
+  titleFont?: BookFontStyle;
   updatedAtIso?: string;
 }
 
@@ -324,6 +409,7 @@ export interface BookLayoutConfig {
   bookStyle: BookPresentationStyle;
   customOrder: string[];
   pageBreakBeforeKeys: string[];
+  spreadStyles?: Record<string, BookSpreadCustomization>;
 }
 
 

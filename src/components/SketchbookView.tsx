@@ -5,10 +5,10 @@ import {
   ArrowUpDown,
   BookOpen,
   Calendar,
-  Check,
   ChevronLeft,
   ChevronRight,
   Cloud,
+  Crop,
   ExternalLink,
   ImagePlus,
   LayoutGrid,
@@ -16,16 +16,12 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Palette,
   Pin,
   RefreshCw,
-  RotateCw,
-  Scissors,
   Shuffle,
   Sparkles,
   Square,
-  Sticker,
-  Upload,
-  User,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -33,13 +29,28 @@ import { BookZoomSlide, SketchbookZoomModal } from './SketchbookZoomModal';
 import {
   BookStickerTag,
   BookTapeOverlay,
-  FRAME_OPTIONS,
   generateRandomCollagePatch,
   generateStraightenPatch,
+  getFrameWrapperClasses,
   resolveEffectiveCollageStyle,
-  STICKER_PRESETS,
-  TAPE_OPTIONS,
 } from './SketchbookCollageDecor';
+import {
+  BookStickerGraphic,
+  getAspectRatioClass,
+  getFontClass,
+  getImageFilterCss,
+  getInkColorClass,
+  getPaperThemeClass,
+} from './SketchbookStickers';
+import {
+  BookSpreadOverlayLayer,
+  SketchbookPageStudio,
+} from './SketchbookPageStudio';
+import {
+  DrawingStudioSavePayload,
+  DrawingStudioTab,
+  SketchbookDrawingStudioModal,
+} from './SketchbookDrawingStudioModal';
 import {
   OrganizerDrawingSummary,
   SketchbookOrganizerModal,
@@ -49,12 +60,11 @@ import {
   Artist,
   ArtistColorKey,
   BookDrawingLink,
-  BookFrameStyle,
   BookLayoutConfig,
   BookLinksMap,
   BookPresentationStyle,
   BookSortMode,
-  BookTapeStyle,
+  BookSpreadCustomization,
   ContestRound,
   DrawingOriginKey,
   FamilyProfileSession,
@@ -97,7 +107,6 @@ interface SketchbookViewProps {
 
 type BookTypeFilter = 'all' | 'carnage' | 'libre';
 type BookDensityMode = 'smart' | 'single';
-type EntryEditorTab = 'collage' | 'links';
 
 interface BookRefItem {
   id: string;
@@ -528,23 +537,14 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [zoomSlideIndex, setZoomSlideIndex] = useState<number | null>(null);
   const [organizerOpen, setOrganizerOpen] = useState(false);
+  const [pageStudioOpen, setPageStudioOpen] = useState(false);
 
-  // Interactive "Collage / Scotch & Réfs / Artiste" modal state
+  // Interactive per-drawing Studio modal state
   const [editingEntryKey, setEditingEntryKey] = useState<string | null>(null);
-  const [editorTab, setEditorTab] = useState<EntryEditorTab>('collage');
-  const [editArtistName, setEditArtistName] = useState<string>('');
-  const [editMissionId, setEditMissionId] = useState<string>('');
-  const [editRefDriveIds, setEditRefDriveIds] = useState<string[]>([]);
-  const [editShowAllDriveRefs, setEditShowAllDriveRefs] = useState<boolean>(false);
-  const [editTiltDeg, setEditTiltDeg] = useState<number>(0);
-  const [editTapeStyle, setEditTapeStyle] = useState<BookTapeStyle>('top');
-  const [editFrameStyle, setEditFrameStyle] = useState<BookFrameStyle>('polaroid');
-  const [editPinnedSticker, setEditPinnedSticker] = useState<string>('');
-  const [editForceOwnSpread, setEditForceOwnSpread] = useState<boolean>(false);
+  const [editorInitialTab, setEditorInitialTab] = useState<DrawingStudioTab>('crop');
   const [isSavingLink, setIsSavingLink] = useState(false);
   const [isUploadingNewRef, setIsUploadingNewRef] = useState(false);
   const [linkModalFeedback, setLinkModalFeedback] = useState<string | null>(null);
-  const newRefFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Google Drive drawings & /réf images state
   const [driveFiles, setDriveFiles] = useState<DriveDrawingFile[]>([]);
@@ -1093,6 +1093,42 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
   const canGoPrev = spreadIndex > 0;
   const canGoNext = spreadIndex < spreads.length - 1;
 
+  // Stable key identifying the active open double-page spread for cloud-synced Page Studio customization
+  const activeSpreadKey = useMemo(() => {
+    if (!currentSpread || currentSpread.kind === 'cover') return '';
+    if (currentSpread.kind === 'feature_with_refs') return currentSpread.entry.drawingKey;
+    return (
+      currentSpread.leftEntries[0]?.drawingKey ??
+      currentSpread.rightEntries[0]?.drawingKey ??
+      ''
+    );
+  }, [currentSpread]);
+
+  const activeSpreadStyle: BookSpreadCustomization = useMemo(() => {
+    if (!activeSpreadKey) return {};
+    return bookLayout.spreadStyles?.[activeSpreadKey] ?? {};
+  }, [activeSpreadKey, bookLayout.spreadStyles]);
+
+  const handleUpdateActiveSpreadStyle = useCallback(
+    (nextStyle: BookSpreadCustomization) => {
+      if (!activeSpreadKey) return;
+      onUpdateBookLayout({
+        spreadStyles: {
+          ...(bookLayout.spreadStyles ?? {}),
+          [activeSpreadKey]: nextStyle,
+        },
+      });
+    },
+    [activeSpreadKey, bookLayout.spreadStyles, onUpdateBookLayout]
+  );
+
+  // Close Page Studio automatically if navigating back to the cover
+  useEffect(() => {
+    if (currentSpread?.kind === 'cover' && pageStudioOpen) {
+      setPageStudioOpen(false);
+    }
+  }, [currentSpread?.kind, pageStudioOpen]);
+
   const goToSpread = useCallback(
     (targetIndex: number) => {
       const clamped = Math.max(0, Math.min(spreads.length - 1, targetIndex));
@@ -1234,33 +1270,9 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     [editingEntryKey, allEntries]
   );
 
-  const openLinkEditor = (entry: BookEntry, initialTab: EntryEditorTab = 'links') => {
-    const existingLink = bookLinks[entry.drawingKey];
-    const effectiveStyle = resolveEffectiveCollageStyle(
-      entry.drawingKey,
-      entryOrderIndexMap.get(entry.drawingKey) ?? 0,
-      existingLink,
-      bookStyle
-    );
-    const currentDriveRefIds = Array.from(
-      new Set([
-        ...(existingLink?.refDriveFileIds ?? []),
-        ...entry.references
-          .map((r) => r.driveFileId)
-          .filter((id): id is string => Boolean(id)),
-      ])
-    );
+  const openLinkEditor = (entry: BookEntry, initialTab: DrawingStudioTab = 'crop') => {
     setEditingEntryKey(entry.drawingKey);
-    setEditorTab(initialTab);
-    setEditArtistName(existingLink?.artistName || entry.artistName);
-    setEditMissionId(existingLink?.missionId || entry.missionId || '');
-    setEditRefDriveIds(currentDriveRefIds);
-    setEditTiltDeg(effectiveStyle.tiltDeg);
-    setEditTapeStyle(effectiveStyle.tapeStyle);
-    setEditFrameStyle(effectiveStyle.frameStyle);
-    setEditPinnedSticker(effectiveStyle.pinnedSticker);
-    setEditForceOwnSpread(effectiveStyle.forceOwnSpread);
-    setEditShowAllDriveRefs(false);
+    setEditorInitialTab(initialTab);
     setLinkModalFeedback(null);
   };
 
@@ -1333,26 +1345,22 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     onUpdateBookLink(drawingKey, { forceOwnSpread: !current });
   };
 
-  const toggleEditRefDriveId = (fileId: string) => {
-    setEditRefDriveIds((prev) =>
-      prev.includes(fileId) ? prev.filter((id) => id !== fileId) : [...prev, fileId]
-    );
-  };
-
-  const handleUploadNewRefForEntry = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const handleUploadNewRefForEntry = async (
+    file: File,
+    targetArtist: string,
+    targetMissionId: string,
+    onAddedId: (fileId: string) => void
+  ) => {
     if (!file || !editingEntry || !driveToken) return;
     setIsUploadingNewRef(true);
     setLinkModalFeedback(null);
     try {
       const dataUrl = await compressImageFile(file, 900);
-      const targetArtist = editArtistName || editingEntry.artistName || 'Famille';
       const label = file.name.replace(/\.[^/.]+$/, '').slice(0, 40) || 'Modèle';
       const uploaded = await uploadSingleReferenceImageToDrive(driveToken, {
-        artistName: targetArtist,
+        artistName: targetArtist || editingEntry.artistName || 'Famille',
         missionTitle: editingEntry.title,
-        missionId: editMissionId || undefined,
+        missionId: targetMissionId || undefined,
         label,
         dataUrl,
       });
@@ -1367,15 +1375,13 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
           artistName: uploaded.artistFolderName,
           title: editingEntry.title,
           entryType: 'mission_reference',
-          ...(editMissionId ? { missionId: editMissionId } : {}),
+          ...(targetMissionId ? { missionId: targetMissionId } : {}),
         },
       };
       setDriveRefFiles((prev) => [newRefFile, ...prev]);
       blobUrlsRef.current[uploaded.fileId] = dataUrl;
       setDriveBlobUrls({ ...blobUrlsRef.current });
-      setEditRefDriveIds((prev) =>
-        prev.includes(uploaded.fileId) ? prev : [uploaded.fileId, ...prev]
-      );
+      onAddedId(uploaded.fileId);
       setLinkModalFeedback(`Référence ajoutée dans « dessins/${uploaded.artistFolderName}/réf » !`);
     } catch (err) {
       if (err instanceof DriveAuthError) {
@@ -1413,37 +1419,35 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     }
   };
 
-  const handleSaveEntryLinks = async () => {
+  const handleSaveEntryStudio = async (payload: DrawingStudioSavePayload) => {
     if (!editingEntry) return;
     setIsSavingLink(true);
     setLinkModalFeedback(null);
     try {
-      const cleanArtist = editArtistName.trim() || editingEntry.artistName;
+      const cleanArtist = payload.artistName.trim() || editingEntry.artistName;
       const existingHidden = bookLinks[editingEntry.drawingKey]?.hiddenRefIds ?? [];
-      const reselectedDriveKeys = new Set(editRefDriveIds.map((id) => `drive:${id}`));
+      const reselectedDriveKeys = new Set(payload.refDriveFileIds.map((id) => `drive:${id}`));
       const cleanedHidden = existingHidden.filter(
-        (hid) => !reselectedDriveKeys.has(hid) && !editRefDriveIds.some((id) => hid === `drive-ref-${id}`)
+        (hid) =>
+          !reselectedDriveKeys.has(hid) &&
+          !payload.refDriveFileIds.some((id) => hid === `drive-ref-${id}`)
       );
 
       onUpdateBookLink(editingEntry.drawingKey, {
+        ...payload.linkPatch,
         artistName: cleanArtist,
-        missionId: editMissionId || undefined,
-        refDriveFileIds: editRefDriveIds,
+        missionId: payload.missionId || undefined,
+        refDriveFileIds: payload.refDriveFileIds,
         refsManualOverride: true,
         hiddenRefIds: cleanedHidden,
-        tiltDeg: editTiltDeg,
-        tapeStyle: editTapeStyle,
-        frameStyle: editFrameStyle,
-        pinnedSticker: editPinnedSticker.trim() || undefined,
-        forceOwnSpread: editForceOwnSpread,
       });
 
       if (driveToken && editingEntry.driveFileId) {
         try {
           await updateDriveDrawingMetadata(driveToken, editingEntry.driveFileId, {
             artistName: cleanArtist,
-            missionId: editMissionId || '',
-            linkedRefIds: editRefDriveIds,
+            missionId: payload.missionId || '',
+            linkedRefIds: payload.refDriveFileIds,
           });
           setDriveFiles((prev) =>
             prev.map((f) =>
@@ -1453,8 +1457,8 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     appProperties: {
                       ...(f.appProperties ?? {}),
                       artistName: cleanArtist,
-                      missionId: editMissionId || undefined,
-                      linkedRefIds: editRefDriveIds.join(',').slice(0, 100),
+                      missionId: payload.missionId || undefined,
+                      linkedRefIds: payload.refDriveFileIds.join(',').slice(0, 100),
                     },
                   }
                 : f
@@ -1551,8 +1555,13 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     );
   };
 
-  // Renders a single drawing plate mounted with scotch/washi tape, tilt angle, frame style, and quick actions
-  const renderDrawingPlate = (entry: BookEntry, compact: boolean) => {
+  // Renders a single drawing plate with zoom/crop, frames, tape/pins, character nameplate, stylized font & stickers
+  const renderDrawingPlate = (
+    entry: BookEntry,
+    compact: boolean,
+    options?: { darkPaper?: boolean; extraOffsetClass?: string; forceStraight?: boolean }
+  ) => {
+    const darkPaper = Boolean(options?.darkPaper);
     const swatch = entry.artistColor ? ARTIST_COLOR_STYLES[entry.artistColor].swatch : 'bg-zinc-800';
     const orderIdx = entryOrderIndexMap.get(entry.drawingKey) ?? 0;
     const canMoveEarlier = orderIdx > 0;
@@ -1565,38 +1574,51 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     );
 
     const isPolaroid = effective.frameStyle === 'polaroid';
-    const isTorn = effective.frameStyle === 'torn_paper';
     const showPhotoCorners = effective.frameStyle === 'photo_corners';
+    const frameShellClass = getFrameWrapperClasses(effective.frameStyle, compact);
+    const displayTitle = effective.customTitle.trim() || entry.title;
+    const displayCaption = effective.captionText.trim() || entry.note;
+    const titleFontClass = getFontClass(effective.titleFont);
+    const appliedTilt = options?.forceStraight ? 0 : effective.tiltDeg;
 
-    const frameShellClass = isPolaroid
-      ? 'book-polaroid-paper rounded-xs border border-stone-200/95 p-2.5 sm:p-3.5 pb-6 sm:pb-8'
-      : isTorn
-        ? 'book-frame-torn p-3 sm:p-4'
-        : effective.frameStyle === 'minimal'
-          ? 'bg-white rounded-md shadow-[0_6px_18px_rgba(24,24,27,0.09)] p-2'
-          : 'bg-white rounded-md border border-stone-300/80 shadow-[0_6px_18px_rgba(24,24,27,0.08)] p-2.5 sm:p-3.5';
+    const panOffsetX = (50 - effective.imagePosX) * 0.65;
+    const panOffsetY = (50 - effective.imagePosY) * 0.65;
+    const hasCustomTransform =
+      effective.imageZoom > 1 ||
+      (effective.imageFit === 'contain' &&
+        (effective.imagePosX !== 50 || effective.imagePosY !== 50));
 
     return (
       <figure
         key={entry.id}
-        className={`flex flex-col ${compact ? 'gap-2.5 px-1.5 pt-2' : 'gap-3.5 h-full justify-center px-2 pt-3'}`}
+        className={`flex flex-col ${compact ? 'gap-2.5 px-1.5 pt-2' : 'gap-3.5 h-full justify-center px-2 pt-3'} ${options?.extraOffsetClass ?? ''}`}
       >
         <div
           className="relative transition-transform duration-300 ease-out hover:z-20"
           style={{
-            transform: effective.tiltDeg !== 0 ? `rotate(${effective.tiltDeg}deg)` : undefined,
+            transform: appliedTilt !== 0 ? `rotate(${appliedTilt}deg)` : undefined,
           }}
         >
-          {/* Masking / Washi Tape Overlay */}
+          {/* Masking / Washi Tape / Pushpin / Paperclip Overlay */}
           <BookTapeOverlay tapeStyle={effective.tapeStyle} compact={compact} />
 
           {/* Optional handwritten sticker tag */}
           <BookStickerTag label={effective.pinnedSticker} />
 
+          {/* Optional illustrated SVG corner sticker */}
+          {effective.stickerId && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-5 -right-4 z-30 rotate-12"
+            >
+              <BookStickerGraphic stickerId={effective.stickerId} size={compact ? 48 : 58} />
+            </span>
+          )}
+
           <button
             type="button"
             onClick={() => openEntryZoom(entry)}
-            className={`group relative w-full ${frameShellClass} hover:shadow-[0_14px_28px_rgba(24,24,27,0.16)] transition-all overflow-hidden flex flex-col items-center justify-center cursor-pointer`}
+            className={`group relative w-full ${frameShellClass} hover:shadow-[0_14px_28px_rgba(24,24,27,0.18)] transition-all overflow-hidden flex flex-col items-center justify-center cursor-pointer`}
           >
             {/* Subtle charcoal studio photo-corners */}
             {showPhotoCorners && (
@@ -1621,18 +1643,39 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
             )}
 
             <div
-              className={`relative w-full flex items-center justify-center overflow-hidden ${
-                compact ? 'aspect-[4/3] max-h-[240px]' : 'aspect-[4/3] max-h-[450px]'
-              } ${isPolaroid ? 'bg-stone-50/70' : ''}`}
+              className={`relative w-full flex items-center justify-center overflow-hidden ${getAspectRatioClass(
+                effective.aspectRatio
+              )} ${compact ? 'max-h-[250px]' : 'max-h-[450px]'} ${
+                isPolaroid || effective.imageFit === 'cover' ? 'bg-stone-100/80' : ''
+              }`}
             >
               {entry.src ? (
                 <>
                   <img
                     src={entry.src}
-                    alt={entry.title}
+                    alt={displayTitle}
                     referrerPolicy="no-referrer"
-                    className="max-w-full max-h-full object-contain rounded-[2px] transition-transform duration-300 group-hover:scale-[1.02]"
+                    className={`w-full h-full ${
+                      effective.imageFit === 'cover' ? 'object-cover' : 'object-contain'
+                    } rounded-[2px] transition-transform duration-300 ${
+                      !hasCustomTransform ? 'group-hover:scale-[1.02]' : ''
+                    }`}
+                    style={{
+                      objectPosition: `${effective.imagePosX}% ${effective.imagePosY}%`,
+                      transform: hasCustomTransform
+                        ? `scale(${effective.imageZoom}) translate(${panOffsetX}%, ${panOffsetY}%)`
+                        : undefined,
+                      filter: getImageFilterCss(effective.imageFilter),
+                    }}
                   />
+                  {/* Character nameplate badge */}
+                  {effective.characterName && (
+                    <span
+                      className={`pointer-events-none absolute bottom-2 left-2 max-w-[78%] truncate px-2.5 py-0.5 bg-stone-950/90 text-amber-300 border border-amber-300/40 rounded-xs text-xs sm:text-sm shadow-md ${titleFontClass}`}
+                    >
+                      {effective.characterName}
+                    </span>
+                  )}
                   <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2 right-2 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950/85 text-white text-[11px] font-semibold shadow-md">
                     <ZoomIn className="w-3.5 h-3.5" />
                     <span>Zoomer</span>
@@ -1648,8 +1691,8 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
             {isPolaroid && (
               <div className="w-full pt-2.5 px-1 flex items-baseline justify-between gap-2 text-left">
-                <span className="font-display font-bold text-xs sm:text-sm text-stone-800 truncate">
-                  {entry.title}
+                <span className={`${titleFontClass} text-xs sm:text-sm text-stone-800 truncate`}>
+                  {displayTitle}
                 </span>
                 <span className="font-mono text-[10px] text-stone-400 shrink-0 tabular-nums">
                   {entry.artistName}
@@ -1662,27 +1705,45 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         <figcaption className="px-1 pt-1 space-y-0.5">
           <div className="flex items-baseline justify-between gap-2">
             <h3
-              className={`font-display font-bold text-stone-900 truncate ${
-                compact ? 'text-sm sm:text-base' : 'text-lg sm:text-xl'
+              className={`${titleFontClass} truncate ${
+                darkPaper ? 'text-stone-100' : 'text-stone-900'
+              } ${compact ? 'text-sm sm:text-base' : 'text-lg sm:text-2xl'}`}
+            >
+              {displayTitle}
+            </h3>
+            <span
+              className={`text-[11px] font-mono whitespace-nowrap shrink-0 tabular-nums ${
+                darkPaper ? 'text-stone-400' : 'text-stone-500'
               }`}
             >
-              {entry.title}
-            </h3>
-            <span className="text-[11px] font-mono text-stone-500 whitespace-nowrap shrink-0 tabular-nums">
               {formatShortDateFr(entry.dateIso)}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-stone-500">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-1.5 text-xs ${
+              darkPaper ? 'text-stone-400' : 'text-stone-500'
+            }`}
+          >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700">
+              <span
+                className={`inline-flex items-center gap-1.5 font-semibold ${
+                  darkPaper ? 'text-stone-200' : 'text-stone-700'
+                }`}
+              >
                 <span className={`w-2 h-2 rounded-xs ${swatch}`} aria-hidden="true" />
                 {entry.artistName}
               </span>
               <span aria-hidden="true">·</span>
               <span
                 className={
-                  entry.category === 'carnage' ? 'text-blue-700 font-medium' : 'text-emerald-700 font-medium'
+                  entry.category === 'carnage'
+                    ? darkPaper
+                      ? 'text-sky-300 font-medium'
+                      : 'text-blue-700 font-medium'
+                    : darkPaper
+                      ? 'text-emerald-300 font-medium'
+                      : 'text-emerald-700 font-medium'
                 }
               >
                 {entry.originLabel}
@@ -1691,13 +1752,23 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
             <div className="flex items-center gap-1">
               {filteredEntries.length > 1 && (
-                <div className="inline-flex items-center rounded-md border border-stone-200/90 bg-white/70 overflow-hidden mr-0.5">
+                <div
+                  className={`inline-flex items-center rounded-md border overflow-hidden mr-0.5 ${
+                    darkPaper
+                      ? 'border-stone-700 bg-stone-800/80'
+                      : 'border-stone-200/90 bg-white/70'
+                  }`}
+                >
                   <button
                     type="button"
                     disabled={!canMoveEarlier}
                     onClick={() => handleQuickMoveEntry(entry.drawingKey, -1)}
                     title="Avancer ce dessin dans le book"
-                    className="p-1 text-stone-500 hover:text-stone-950 hover:bg-stone-100 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default"
+                    className={`p-1 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default ${
+                      darkPaper
+                        ? 'text-stone-300 hover:text-white hover:bg-stone-700'
+                        : 'text-stone-500 hover:text-stone-950 hover:bg-stone-100'
+                    }`}
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
@@ -1706,7 +1777,11 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     disabled={!canMoveLater}
                     onClick={() => handleQuickMoveEntry(entry.drawingKey, 1)}
                     title="Reculer ce dessin dans le book"
-                    className="p-1 text-stone-500 hover:text-stone-950 hover:bg-stone-100 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default"
+                    className={`p-1 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-default ${
+                      darkPaper
+                        ? 'text-stone-300 hover:text-white hover:bg-stone-700'
+                        : 'text-stone-500 hover:text-stone-950 hover:bg-stone-100'
+                    }`}
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
@@ -1715,19 +1790,41 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
               <button
                 type="button"
+                onClick={() => openLinkEditor(entry, 'crop')}
+                title="Zoomer, recadrer ou adapter le dessin dans le cadre"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  darkPaper
+                    ? 'text-emerald-300 hover:bg-stone-800'
+                    : 'text-emerald-800 hover:bg-emerald-100/80'
+                }`}
+              >
+                <Crop className="w-3 h-3" />
+                <span>Cadrer</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => openLinkEditor(entry, 'collage')}
-                title="Mettre en biais, ajouter du scotch/washi ou changer le cadre"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-amber-900 hover:bg-amber-100/80 transition-colors cursor-pointer"
+                title="Scotch, cadre, police, personnage & stickers"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  darkPaper
+                    ? 'text-amber-300 hover:bg-stone-800'
+                    : 'text-amber-900 hover:bg-amber-100/80'
+                }`}
               >
                 <Sparkles className="w-3 h-3" />
-                <span>Scotch</span>
+                <span>Style</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => openLinkEditor(entry, 'links')}
                 title="Associer un artiste, une mission ou des images de référence"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-stone-600 hover:text-blue-700 hover:bg-stone-200/70 transition-colors cursor-pointer"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  darkPaper
+                    ? 'text-stone-300 hover:text-sky-300 hover:bg-stone-800'
+                    : 'text-stone-600 hover:text-blue-700 hover:bg-stone-200/70'
+                }`}
               >
                 <Link2 className="w-3 h-3" />
                 <span>Réfs</span>
@@ -1735,8 +1832,14 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
             </div>
           </div>
 
-          {entry.note && !compact && (
-            <p className="text-xs text-stone-600 italic pt-0.5 line-clamp-2">« {entry.note} »</p>
+          {displayCaption && (
+            <p
+              className={`text-xs italic pt-0.5 line-clamp-2 ${
+                darkPaper ? 'text-stone-300' : 'text-stone-600'
+              }`}
+            >
+              « {displayCaption} »
+            </p>
           )}
         </figcaption>
       </figure>
@@ -1998,8 +2101,33 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
     }
 
     // OPEN DOUBLE-PAGE SPIRAL BOOK SPREAD
+    const darkPaper = activeSpreadStyle.paper === 'charcoal';
+    const paperTextureClass = getPaperThemeClass(activeSpreadStyle.paper);
+    const spreadLayout = activeSpreadStyle.layout ?? 'auto';
+    const spreadEntriesFlat =
+      currentSpread.kind === 'gallery_spread'
+        ? [...currentSpread.leftEntries, ...currentSpread.rightEntries]
+        : [currentSpread.entry];
+    const isMultiDrawingSpread =
+      currentSpread.kind === 'gallery_spread' && spreadEntriesFlat.length >= 2;
+    const spreadDecorCount =
+      (activeSpreadStyle.notes?.length ?? 0) +
+      (activeSpreadStyle.stickers?.length ?? 0) +
+      (activeSpreadStyle.heading ? 1 : 0);
+
     return (
-      <div className="book-perspective relative mx-auto w-full max-w-6xl">
+      <div className="book-perspective relative mx-auto w-full max-w-6xl space-y-4">
+        {/* Live Collapsible Page Studio Drawer (mounted right above the open double page) */}
+        {pageStudioOpen && activeSpreadKey && (
+          <SketchbookPageStudio
+            spreadLabel={`Pages ${String(currentSpread.pageStart).padStart(2, '0')}–${String(currentSpread.pageEnd).padStart(2, '0')}`}
+            customization={activeSpreadStyle}
+            isMultiDrawingSpread={isMultiDrawingSpread}
+            onChange={handleUpdateActiveSpreadStyle}
+            onClose={() => setPageStudioOpen(false)}
+          />
+        )}
+
         {/* Matte Charcoal Hardcover Backing Board */}
         <div
           onTouchStart={handleTouchStart}
@@ -2013,10 +2141,14 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
               className="hidden sm:block w-2.5 my-1.5 rounded-l-sm sketchbook-page-stack-left border-y border-l border-stone-400/70 shrink-0"
             />
 
-            {/* Open 140g/m² Cold-Pressed Drawing Paper Spread */}
+            {/* Open 140g/m² Cold-Pressed Drawing Paper Spread (with optional custom paper theme) */}
             <div
               key={`${currentSpread.id}-${turnAnimNonce}`}
-              className={`relative flex-1 sketchbook-paper rounded-lg sm:rounded-md border border-stone-300/90 overflow-hidden min-h-[530px] sm:min-h-[620px] flex flex-col justify-between shadow-inner ${
+              className={`relative flex-1 ${
+                paperTextureClass || 'sketchbook-paper'
+              } rounded-lg sm:rounded-md border ${
+                darkPaper ? 'border-stone-700/90' : 'border-stone-300/90'
+              } overflow-hidden min-h-[530px] sm:min-h-[620px] flex flex-col justify-between shadow-inner ${
                 turnDirection === 'next'
                   ? 'animate-book-next'
                   : turnDirection === 'prev'
@@ -2044,8 +2176,44 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
               />
               <TwinWireCenterSpine />
 
+              {/* Free-placed Draggable Text Notes, Speech Bubbles & Illustrated SVG Stickers */}
+              <BookSpreadOverlayLayer
+                customization={activeSpreadStyle}
+                isEditing={pageStudioOpen}
+                darkPaper={darkPaper}
+                onChange={handleUpdateActiveSpreadStyle}
+              />
+
               {/* SPREAD CONTENT */}
-              <div className="relative z-10 flex-1 p-5 sm:p-8 lg:px-12 lg:py-9">
+              <div className="relative z-10 flex-1 p-5 sm:p-8 lg:px-12 lg:py-9 flex flex-col">
+                {/* Optional Custom Page Title & Subtitle Banner */}
+                {(activeSpreadStyle.heading || activeSpreadStyle.subtitle) && (
+                  <header
+                    className={`mb-5 pb-3 border-b text-center ${
+                      darkPaper ? 'border-stone-700/70' : 'border-stone-300/60'
+                    }`}
+                  >
+                    {activeSpreadStyle.heading && (
+                      <h2
+                        className={`text-2xl sm:text-4xl leading-tight ${getFontClass(
+                          activeSpreadStyle.headingFont
+                        )} ${getInkColorClass(activeSpreadStyle.headingColor, darkPaper)}`}
+                      >
+                        {activeSpreadStyle.heading}
+                      </h2>
+                    )}
+                    {activeSpreadStyle.subtitle && (
+                      <p
+                        className={`text-xs sm:text-sm mt-1 ${
+                          darkPaper ? 'text-stone-300' : 'text-stone-600'
+                        }`}
+                      >
+                        {activeSpreadStyle.subtitle}
+                      </p>
+                    )}
+                  </header>
+                )}
+
                 {currentSpread.kind === 'feature_with_refs' ? (
                   /* FEATURE SPREAD: Drawing prominent with its reference images arranged AROUND it */
                   (() => {
@@ -2057,14 +2225,45 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     const swatch = entry.artistColor
                       ? ARTIST_COLOR_STYLES[entry.artistColor].swatch
                       : 'bg-zinc-800';
+                    const heroIdx = entryOrderIndexMap.get(entry.drawingKey) ?? 0;
+                    const heroStyle = resolveEffectiveCollageStyle(
+                      entry.drawingKey,
+                      heroIdx,
+                      bookLinks[entry.drawingKey],
+                      bookStyle
+                    );
+                    const heroDisplayTitle = heroStyle.customTitle.trim() || entry.title;
+                    const heroDisplayCaption = heroStyle.captionText.trim() || entry.note;
+                    const heroFontClass = getFontClass(heroStyle.titleFont);
+                    const heroPolaroid = heroStyle.frameStyle === 'polaroid';
+                    const heroCorners = heroStyle.frameStyle === 'photo_corners';
+                    const heroFrameClass = getFrameWrapperClasses(heroStyle.frameStyle, false);
+                    const heroPanX = (50 - heroStyle.imagePosX) * 0.65;
+                    const heroPanY = (50 - heroStyle.imagePosY) * 0.65;
+                    const heroHasTransform =
+                      heroStyle.imageZoom > 1 ||
+                      (heroStyle.imageFit === 'contain' &&
+                        (heroStyle.imagePosX !== 50 || heroStyle.imagePosY !== 50));
 
                     return (
-                      <div className="space-y-6 h-full flex flex-col justify-center">
+                      <div className="space-y-6 flex-1 flex flex-col justify-center">
                         {/* Spread top editorial line */}
-                        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200/80 pb-3">
+                        <div
+                          className={`flex flex-wrap items-baseline justify-between gap-2 border-b pb-3 ${
+                            darkPaper ? 'border-stone-700/80' : 'border-stone-200/80'
+                          }`}
+                        >
                           <div className="space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-stone-800">
+                            <div
+                              className={`flex flex-wrap items-center gap-2 text-xs ${
+                                darkPaper ? 'text-stone-400' : 'text-stone-500'
+                              }`}
+                            >
+                              <span
+                                className={`inline-flex items-center gap-1.5 font-semibold ${
+                                  darkPaper ? 'text-stone-200' : 'text-stone-800'
+                                }`}
+                              >
                                 <span
                                   className={`w-2 h-2 rounded-xs ${swatch}`}
                                   aria-hidden="true"
@@ -2075,8 +2274,12 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                               <span
                                 className={
                                   entry.category === 'carnage'
-                                    ? 'text-blue-700 font-semibold'
-                                    : 'text-emerald-700 font-semibold'
+                                    ? darkPaper
+                                      ? 'text-sky-300 font-semibold'
+                                      : 'text-blue-700 font-semibold'
+                                    : darkPaper
+                                      ? 'text-emerald-300 font-semibold'
+                                      : 'text-emerald-700 font-semibold'
                                 }
                               >
                                 {entry.originLabel}
@@ -2086,21 +2289,37 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                                 {formatShortDateFr(entry.dateIso)}
                               </span>
                             </div>
-                            <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-stone-950">
-                              {entry.title}
+                            <h2
+                              className={`${heroFontClass} text-2xl sm:text-3xl ${
+                                darkPaper ? 'text-stone-50' : 'text-stone-950'
+                              }`}
+                            >
+                              {heroDisplayTitle}
                             </h2>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-medium text-stone-500 tabular-nums">
-                              {refs.length} référence{refs.length > 1 ? 's' : ''} autour du dessin
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`text-xs font-medium tabular-nums mr-1 ${
+                                darkPaper ? 'text-stone-400' : 'text-stone-500'
+                              }`}
+                            >
+                              {refs.length} réf{refs.length > 1 ? 's' : ''}
                             </span>
+                            <button
+                              type="button"
+                              onClick={() => openLinkEditor(entry, 'crop')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300/90 text-[11px] font-semibold text-emerald-950 transition-colors cursor-pointer"
+                            >
+                              <Crop className="w-3 h-3 text-emerald-700" />
+                              <span>Cadrer &amp; Zoom</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => openLinkEditor(entry, 'collage')}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300/90 text-[11px] font-semibold text-amber-950 transition-colors cursor-pointer"
                             >
                               <Sparkles className="w-3 h-3 text-amber-700" />
-                              <span>Scotch & biais</span>
+                              <span>Style &amp; Stickers</span>
                             </button>
                             <button
                               type="button"
@@ -2126,118 +2345,146 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                             )}
                           </div>
 
-                          {/* Central Hero Drawing with Collage Tape, Tilt & Frame */}
-                          {(() => {
-                            const heroIdx = entryOrderIndexMap.get(entry.drawingKey) ?? 0;
-                            const heroStyle = resolveEffectiveCollageStyle(
-                              entry.drawingKey,
-                              heroIdx,
-                              bookLinks[entry.drawingKey],
-                              bookStyle
-                            );
-                            const heroPolaroid = heroStyle.frameStyle === 'polaroid';
-                            const heroTorn = heroStyle.frameStyle === 'torn_paper';
-                            const heroCorners = heroStyle.frameStyle === 'photo_corners';
-                            const heroFrameClass = heroPolaroid
-                              ? 'book-polaroid-paper rounded-xs border border-stone-200/95 p-3 sm:p-4 pb-7 sm:pb-9'
-                              : heroTorn
-                                ? 'book-frame-torn p-3.5 sm:p-5'
-                                : heroStyle.frameStyle === 'minimal'
-                                  ? 'bg-white rounded-md shadow-[0_10px_28px_rgba(24,24,27,0.12)] p-2.5'
-                                  : 'bg-white rounded-md border border-stone-300/90 shadow-[0_10px_28px_rgba(24,24,27,0.12)] p-3 sm:p-4';
-
-                            return (
-                              <div
-                                className={`${
-                                  rightRefs.length > 0 ? 'lg:col-span-6' : 'lg:col-span-8'
-                                } order-1 lg:order-2 flex flex-col items-center gap-3 px-2 pt-3`}
-                              >
-                                <div
-                                  className="relative w-full transition-transform duration-300 ease-out"
-                                  style={{
-                                    transform:
-                                      heroStyle.tiltDeg !== 0
-                                        ? `rotate(${heroStyle.tiltDeg}deg)`
-                                        : undefined,
-                                  }}
+                          {/* Central Hero Drawing with Zoom/Crop, Collage Tape, Tilt, Frame, Nameplate & Sticker */}
+                          <div
+                            className={`${
+                              rightRefs.length > 0 ? 'lg:col-span-6' : 'lg:col-span-8'
+                            } order-1 lg:order-2 flex flex-col items-center gap-3 px-2 pt-3`}
+                          >
+                            <div
+                              className="relative w-full transition-transform duration-300 ease-out"
+                              style={{
+                                transform:
+                                  heroStyle.tiltDeg !== 0
+                                    ? `rotate(${heroStyle.tiltDeg}deg)`
+                                    : undefined,
+                              }}
+                            >
+                              <BookTapeOverlay tapeStyle={heroStyle.tapeStyle} />
+                              <BookStickerTag label={heroStyle.pinnedSticker} />
+                              {heroStyle.stickerId && (
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute -top-6 -right-5 z-30 rotate-12"
                                 >
-                                  <BookTapeOverlay tapeStyle={heroStyle.tapeStyle} />
-                                  <BookStickerTag label={heroStyle.pinnedSticker} />
+                                  <BookStickerGraphic stickerId={heroStyle.stickerId} size={62} />
+                                </span>
+                              )}
 
-                                  <button
-                                    type="button"
-                                    onClick={() => openEntryZoom(entry)}
-                                    className={`group relative w-full ${heroFrameClass} hover:shadow-[0_16px_36px_rgba(24,24,27,0.18)] transition-all flex flex-col items-center justify-center min-h-[280px] sm:min-h-[390px] max-h-[520px] cursor-pointer`}
-                                  >
-                                    {heroCorners && (
-                                      <>
-                                        <span
-                                          aria-hidden="true"
-                                          className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 border-stone-400/75"
-                                        />
-                                        <span
-                                          aria-hidden="true"
-                                          className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 border-stone-400/75"
-                                        />
-                                        <span
-                                          aria-hidden="true"
-                                          className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 border-stone-400/75"
-                                        />
-                                        <span
-                                          aria-hidden="true"
-                                          className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 border-stone-400/75"
-                                        />
-                                      </>
-                                    )}
+                              <button
+                                type="button"
+                                onClick={() => openEntryZoom(entry)}
+                                className={`group relative w-full ${heroFrameClass} hover:shadow-[0_16px_36px_rgba(24,24,27,0.18)] transition-all flex flex-col items-center justify-center cursor-pointer`}
+                              >
+                                {heroCorners && (
+                                  <>
+                                    <span
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 border-stone-400/75"
+                                    />
+                                    <span
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 border-stone-400/75"
+                                    />
+                                    <span
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 border-stone-400/75"
+                                    />
+                                    <span
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 border-stone-400/75"
+                                    />
+                                  </>
+                                )}
 
-                                    {entry.src ? (
-                                      <>
-                                        <img
-                                          src={entry.src}
-                                          alt={entry.title}
-                                          referrerPolicy="no-referrer"
-                                          className="max-w-full max-h-[440px] object-contain rounded-[2px] transition-transform duration-300 group-hover:scale-[1.015]"
-                                        />
-                                        <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/85 text-white text-xs font-semibold shadow-md">
-                                          <ZoomIn className="w-3.5 h-3.5" />
-                                          <span>Zoomer</span>
+                                <div
+                                  className={`relative w-full ${getAspectRatioClass(
+                                    heroStyle.aspectRatio
+                                  )} max-h-[440px] overflow-hidden flex items-center justify-center ${
+                                    heroPolaroid || heroStyle.imageFit === 'cover'
+                                      ? 'bg-stone-100/80'
+                                      : ''
+                                  }`}
+                                >
+                                  {entry.src ? (
+                                    <>
+                                      <img
+                                        src={entry.src}
+                                        alt={heroDisplayTitle}
+                                        referrerPolicy="no-referrer"
+                                        className={`w-full h-full ${
+                                          heroStyle.imageFit === 'cover'
+                                            ? 'object-cover'
+                                            : 'object-contain'
+                                        } rounded-[2px] transition-transform duration-300 ${
+                                          !heroHasTransform ? 'group-hover:scale-[1.015]' : ''
+                                        }`}
+                                        style={{
+                                          objectPosition: `${heroStyle.imagePosX}% ${heroStyle.imagePosY}%`,
+                                          transform: heroHasTransform
+                                            ? `scale(${heroStyle.imageZoom}) translate(${heroPanX}%, ${heroPanY}%)`
+                                            : undefined,
+                                          filter: getImageFilterCss(heroStyle.imageFilter),
+                                        }}
+                                      />
+                                      {heroStyle.characterName && (
+                                        <span
+                                          className={`pointer-events-none absolute bottom-3 left-3 max-w-[78%] truncate px-3 py-1 bg-stone-950/90 text-amber-300 border border-amber-300/40 rounded-xs text-sm shadow-md ${heroFontClass}`}
+                                        >
+                                          {heroStyle.characterName}
                                         </span>
-                                      </>
-                                    ) : (
-                                      <div className="flex flex-col items-center gap-2 text-stone-400">
-                                        <Loader2 className="w-6 h-6 animate-spin" />
-                                        <span className="text-xs">Chargement du dessin…</span>
-                                      </div>
-                                    )}
-
-                                    {heroPolaroid && (
-                                      <div className="w-full pt-3 px-1 flex items-baseline justify-between gap-2 text-left">
-                                        <span className="font-display font-bold text-sm text-stone-800 truncate">
-                                          {entry.title}
-                                        </span>
-                                        <span className="font-mono text-[11px] text-stone-400 shrink-0">
-                                          {entry.artistName}
-                                        </span>
-                                      </div>
-                                    )}
-                                  </button>
+                                      )}
+                                      <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/85 text-white text-xs font-semibold shadow-md">
+                                        <ZoomIn className="w-3.5 h-3.5" />
+                                        <span>Zoomer</span>
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <div className="flex flex-col items-center gap-2 text-stone-400">
+                                      <Loader2 className="w-6 h-6 animate-spin" />
+                                      <span className="text-xs">Chargement du dessin…</span>
+                                    </div>
+                                  )}
                                 </div>
 
-                                {(entry.note || (entry.challenges && entry.challenges.length > 0)) && (
-                                  <div className="text-center space-y-1 max-w-lg pt-1">
-                                    {entry.challenges && entry.challenges.length > 0 && (
-                                      <p className="text-xs text-stone-600">
-                                        Défis : {entry.challenges.join(' · ')}
-                                      </p>
-                                    )}
-                                    {entry.note && (
-                                      <p className="text-xs text-stone-500 italic">« {entry.note} »</p>
-                                    )}
+                                {heroPolaroid && (
+                                  <div className="w-full pt-3 px-1 flex items-baseline justify-between gap-2 text-left">
+                                    <span
+                                      className={`${heroFontClass} text-sm text-stone-800 truncate`}
+                                    >
+                                      {heroDisplayTitle}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-stone-400 shrink-0">
+                                      {entry.artistName}
+                                    </span>
                                   </div>
                                 )}
+                              </button>
+                            </div>
+
+                            {(heroDisplayCaption || (entry.challenges && entry.challenges.length > 0)) && (
+                              <div className="text-center space-y-1 max-w-lg pt-1">
+                                {entry.challenges && entry.challenges.length > 0 && (
+                                  <p
+                                    className={`text-xs ${
+                                      darkPaper ? 'text-stone-300' : 'text-stone-600'
+                                    }`}
+                                  >
+                                    Défis : {entry.challenges.join(' · ')}
+                                  </p>
+                                )}
+                                {heroDisplayCaption && (
+                                  <p
+                                    className={`text-xs italic ${
+                                      darkPaper ? 'text-stone-400' : 'text-stone-500'
+                                    }`}
+                                  >
+                                    « {heroDisplayCaption} »
+                                  </p>
+                                )}
                               </div>
-                            );
-                          })()}
+                            )}
+                          </div>
 
                           {/* Right reference column (when >= 2 refs) */}
                           {rightRefs.length > 0 && (
@@ -2251,7 +2498,11 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
 
                         {/* Additional references neatly along the bottom edge if more than 6 */}
                         {overflowBottomRefs.length > 0 && (
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 border-t border-stone-200/70">
+                          <div
+                            className={`grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 border-t ${
+                              darkPaper ? 'border-stone-700/70' : 'border-stone-200/70'
+                            }`}
+                          >
                             {overflowBottomRefs.map((ref, idx) =>
                               renderReferencePin(ref, idx + 6, entry)
                             )}
@@ -2261,87 +2512,227 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                     );
                   })()
                 ) : (
-                  /* GALLERY DOUBLE-PAGE SPREAD: Generous center gutter for the twin-wire spiral spine */
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-20 h-full items-stretch">
-                    {/* Left Page */}
-                    <div
-                      className={`flex flex-col justify-center ${
-                        currentSpread.leftEntries.length > 1 ? 'gap-6' : ''
-                      }`}
-                    >
-                      {currentSpread.leftEntries.map((entry) =>
-                        renderDrawingPlate(entry, currentSpread.leftEntries.length > 1)
-                      )}
-                    </div>
+                  /* GALLERY DOUBLE-PAGE SPREAD: Supports 5 customizable multi-drawing layouts */
+                  (() => {
+                    const emptyRightColophon = (
+                      <div
+                        className={`h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-4 border border-dashed rounded-xl ${
+                          darkPaper
+                            ? 'border-stone-600/80 bg-stone-900/35'
+                            : 'border-stone-300/80 bg-stone-50/40'
+                        }`}
+                      >
+                        <BookOpen className="w-7 h-7 text-stone-400" />
+                        <div className="space-y-1 max-w-xs">
+                          <p
+                            className={`font-display font-bold text-lg ${
+                              darkPaper ? 'text-stone-100' : 'text-stone-800'
+                            }`}
+                          >
+                            Page prête pour le prochain dessin
+                          </p>
+                          <p
+                            className={`text-xs leading-relaxed ${
+                              darkPaper ? 'text-stone-400' : 'text-stone-500'
+                            }`}
+                          >
+                            Ajoutez un nouveau dessin libre ou relevez un défi Atelier Carnage pour
+                            remplir la suite du carnet.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={onQuickSaveDrawing}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <ImagePlus className="w-3.5 h-3.5" />
+                            <span>Ajouter un dessin</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={onGoToGenerator}
+                            className="px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-200/80 hover:bg-stone-200 text-stone-800 text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Choisir un dessin
+                          </button>
+                        </div>
+                      </div>
+                    );
 
-                    {/* Right Page */}
-                    <div
-                      className={`flex flex-col justify-center border-t border-stone-200/80 pt-7 lg:border-t-0 lg:pt-0 ${
-                        currentSpread.rightEntries.length > 1 ? 'gap-6' : ''
-                      }`}
-                    >
-                      {currentSpread.rightEntries.length > 0 ? (
-                        currentSpread.rightEntries.map((entry) =>
-                          renderDrawingPlate(entry, currentSpread.rightEntries.length > 1)
-                        )
-                      ) : (
-                        /* Quiet sketchbook end-page colophon when odd number of drawings */
-                        <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-4 border border-dashed border-stone-300/80 rounded-xl bg-stone-50/40">
-                          <BookOpen className="w-7 h-7 text-stone-400" />
-                          <div className="space-y-1 max-w-xs">
-                            <p className="font-display font-bold text-lg text-stone-800">
-                              Page prête pour le prochain dessin
-                            </p>
-                            <p className="text-xs text-stone-500 leading-relaxed">
-                              Ajoutez un nouveau dessin libre ou relevez un défi Atelier Carnage pour
-                              remplir la suite du carnet.
-                            </p>
+                    // HERO LEFT: 1 big star drawing on left page + remaining compact drawings on right page
+                    if (spreadLayout === 'hero_left' && spreadEntriesFlat.length >= 2) {
+                      const [hero, ...others] = spreadEntriesFlat;
+                      return (
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 flex-1 items-center">
+                          <div className="lg:col-span-6 flex flex-col justify-center">
+                            {renderDrawingPlate(hero, false, { darkPaper })}
                           </div>
-                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={onQuickSaveDrawing}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors cursor-pointer"
-                            >
-                              <ImagePlus className="w-3.5 h-3.5" />
-                              <span>Ajouter un dessin</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={onGoToGenerator}
-                              className="px-3.5 py-2 min-h-[40px] rounded-xl bg-stone-200/80 hover:bg-stone-200 text-stone-800 text-xs font-semibold transition-colors cursor-pointer"
-                            >
-                              Choisir un dessin
-                            </button>
+                          <div
+                            className={`lg:col-span-6 grid gap-5 border-t pt-7 lg:border-t-0 lg:pt-0 ${
+                              darkPaper ? 'border-stone-700/80' : 'border-stone-200/80'
+                            } ${others.length >= 3 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}
+                          >
+                            {others.map((entry) =>
+                              renderDrawingPlate(entry, true, { darkPaper })
+                            )}
                           </div>
                         </div>
-                      )}
-                    </div>
-                  </div>
+                      );
+                    }
+
+                    // MAGAZINE: Editorial wide feature on left + crisp stacked feature column on right
+                    if (spreadLayout === 'magazine' && spreadEntriesFlat.length >= 2) {
+                      const [lead, ...rest] = spreadEntriesFlat;
+                      return (
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 flex-1 items-stretch">
+                          <div className="lg:col-span-7 flex flex-col justify-center">
+                            {renderDrawingPlate(lead, false, { darkPaper, forceStraight: true })}
+                          </div>
+                          <div
+                            className={`lg:col-span-5 flex flex-col justify-center gap-5 border-t pt-7 lg:border-t-0 lg:pt-0 ${
+                              darkPaper ? 'border-stone-700/80' : 'border-stone-200/80'
+                            }`}
+                          >
+                            {rest.map((entry) =>
+                              renderDrawingPlate(entry, true, { darkPaper, forceStraight: true })
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // SCRAPBOOK: Staggered playful vertical offsets across left & right pages
+                    if (spreadLayout === 'scrapbook') {
+                      const offsetsLeft = ['lg:-translate-y-2', 'lg:translate-y-3 lg:translate-x-2'];
+                      const offsetsRight = ['lg:translate-y-4', 'lg:-translate-y-2 lg:-translate-x-2'];
+                      return (
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-20 flex-1 items-center">
+                          <div
+                            className={`flex flex-col justify-center ${
+                              currentSpread.leftEntries.length > 1 ? 'gap-7' : ''
+                            }`}
+                          >
+                            {currentSpread.leftEntries.map((entry, idx) =>
+                              renderDrawingPlate(entry, currentSpread.leftEntries.length > 1, {
+                                darkPaper,
+                                extraOffsetClass: offsetsLeft[idx % offsetsLeft.length],
+                              })
+                            )}
+                          </div>
+                          <div
+                            className={`flex flex-col justify-center border-t pt-7 lg:border-t-0 lg:pt-0 ${
+                              darkPaper ? 'border-stone-700/80' : 'border-stone-200/80'
+                            } ${currentSpread.rightEntries.length > 1 ? 'gap-7' : ''}`}
+                          >
+                            {currentSpread.rightEntries.length > 0
+                              ? currentSpread.rightEntries.map((entry, idx) =>
+                                  renderDrawingPlate(entry, currentSpread.rightEntries.length > 1, {
+                                    darkPaper,
+                                    extraOffsetClass: offsetsRight[idx % offsetsRight.length],
+                                  })
+                                )
+                              : emptyRightColophon}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // AUTO & CRISP GRID
+                    const isStraightGrid = spreadLayout === 'grid';
+                    return (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-20 flex-1 items-stretch">
+                        {/* Left Page */}
+                        <div
+                          className={`flex flex-col justify-center ${
+                            currentSpread.leftEntries.length > 1 ? 'gap-6' : ''
+                          }`}
+                        >
+                          {currentSpread.leftEntries.map((entry) =>
+                            renderDrawingPlate(entry, currentSpread.leftEntries.length > 1, {
+                              darkPaper,
+                              forceStraight: isStraightGrid,
+                            })
+                          )}
+                        </div>
+
+                        {/* Right Page */}
+                        <div
+                          className={`flex flex-col justify-center border-t pt-7 lg:border-t-0 lg:pt-0 ${
+                            darkPaper ? 'border-stone-700/80' : 'border-stone-200/80'
+                          } ${currentSpread.rightEntries.length > 1 ? 'gap-6' : ''}`}
+                        >
+                          {currentSpread.rightEntries.length > 0
+                            ? currentSpread.rightEntries.map((entry) =>
+                                renderDrawingPlate(entry, currentSpread.rightEntries.length > 1, {
+                                  darkPaper,
+                                  forceStraight: isStraightGrid,
+                                })
+                              )
+                            : emptyRightColophon}
+                        </div>
+                      </div>
+                    );
+                  })()
                 )}
               </div>
 
-              {/* Bottom Paper Folio Strip with Page Numbers */}
-              <div className="relative z-10 px-5 sm:px-10 py-3 border-t border-stone-200/75 flex items-center justify-between text-[11px] font-mono text-stone-500 tabular-nums">
+              {/* Bottom Paper Folio Strip with Page Numbers & Direct Page Studio Toggle */}
+              <div
+                className={`relative z-20 px-5 sm:px-10 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
+                  darkPaper
+                    ? 'border-stone-700/75 text-stone-400'
+                    : 'border-stone-200/75 text-stone-500'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={handlePrevSpread}
                   disabled={!canGoPrev}
-                  className="inline-flex items-center gap-1.5 py-1 pr-2 hover:text-stone-950 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default"
+                  className={`inline-flex items-center gap-1.5 py-1 pr-2 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default ${
+                    darkPaper ? 'hover:text-white' : 'hover:text-stone-950'
+                  }`}
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                   <span>p. {String(currentSpread.pageStart).padStart(2, '0')}</span>
                 </button>
 
-                <span className="font-sans text-[11px] text-stone-400 truncate max-w-[180px] sm:max-w-none">
-                  {bookHeadline} · {filterSubtitle}
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`hidden md:inline font-sans text-[11px] truncate max-w-[260px] ${
+                      darkPaper ? 'text-stone-400' : 'text-stone-400'
+                    }`}
+                  >
+                    {bookHeadline} · {filterSubtitle}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPageStudioOpen((v) => !v)}
+                    className={`font-sans inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      pageStudioOpen
+                        ? 'bg-amber-400 text-stone-950 shadow-xs'
+                        : darkPaper
+                          ? 'bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-600'
+                          : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
+                    }`}
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>
+                      {pageStudioOpen ? 'Fermer l’atelier de page' : 'Décorer cette page'}
+                    </span>
+                    {spreadDecorCount > 0 && !pageStudioOpen && (
+                      <span className="font-mono text-[10px] opacity-80">({spreadDecorCount})</span>
+                    )}
+                  </button>
+                </div>
 
                 <button
                   type="button"
                   onClick={handleNextSpread}
                   disabled={!canGoNext}
-                  className="inline-flex items-center gap-1.5 py-1 pl-2 hover:text-stone-950 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default"
+                  className={`inline-flex items-center gap-1.5 py-1 pl-2 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-default ${
+                    darkPaper ? 'hover:text-white' : 'hover:text-stone-950'
+                  }`}
                 >
                   <span>p. {String(currentSpread.pageEnd).padStart(2, '0')}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -2769,9 +3160,25 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
             </button>
           </div>
 
-          {/* Open Page Organizer + Quick Auto Collage */}
+          {/* Open Page Studio, Page Organizer & Quick Auto Collage */}
           {filteredEntries.length > 0 && (
             <>
+              {currentSpread.kind !== 'cover' && (
+                <button
+                  type="button"
+                  onClick={() => setPageStudioOpen((v) => !v)}
+                  title="Personnaliser cette double page : papier, disposition, textes, bulles BD et stickers"
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                    pageStudioOpen
+                      ? 'bg-amber-400 text-stone-950 border-amber-500'
+                      : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300'
+                  }`}
+                >
+                  <Palette className="w-3.5 h-3.5 text-amber-700" />
+                  <span>{pageStudioOpen ? 'Fermer l’atelier' : 'Décorer cette page'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setOrganizerOpen(true)}
@@ -2786,7 +3193,7 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
                   type="button"
                   onClick={handleRandomizeCollage}
                   title="Attribuer de nouveaux angles en biais et scotchs/washi variés"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-900 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Shuffle className="w-3.5 h-3.5 text-amber-700" />
                   <span>Secouer le collage</span>
@@ -2953,531 +3360,49 @@ export const SketchbookView: React.FC<SketchbookViewProps> = ({
         }}
       />
 
-      {/* UNIFIED DRAWING STUDIO MODAL: COLLAGE / SCOTCH + RÉFÉRENCES & ARTISTE (Cloud-Synced) */}
+      {/* UNIFIED 3-TAB DRAWING STUDIO MODAL: CADRAGE & ZOOM | COLLAGE, TEXTE & STICKERS | RÉFS & ARTISTE */}
       {editingEntry && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Personnaliser le collage, l’artiste et les références du dessin"
-          className="fixed inset-0 z-50 bg-zinc-950/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !isSavingLink) {
-              setEditingEntryKey(null);
-            }
+        <SketchbookDrawingStudioModal
+          key={editingEntry.drawingKey}
+          entry={{
+            drawingKey: editingEntry.drawingKey,
+            title: editingEntry.title,
+            artistName: editingEntry.artistName,
+            src: editingEntry.src,
+            driveFileId: editingEntry.driveFileId,
+            missionId: editingEntry.missionId,
+            referenceCount: editingEntry.references.length,
           }}
-        >
-          <div className="bg-white rounded-3xl border border-zinc-200 shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-5 sm:px-6 pt-4 pb-3 border-b border-zinc-200 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-blue-700">
-                    Studio du Book · {firestoreConnected ? 'Synchronisé cloud' : 'Local'}
-                  </p>
-                  <h2 className="font-display font-extrabold text-lg text-zinc-950 truncate">
-                    {editingEntry.title}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingEntryKey(null)}
-                  aria-label="Fermer"
-                  className="w-9 h-9 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Tab Switcher: Collage & Scotch | Réfs & Artiste */}
-              <div className="inline-flex items-center gap-1 p-1 bg-zinc-100 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setEditorTab('collage')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    editorTab === 'collage'
-                      ? 'bg-white text-zinc-950 shadow-xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Collage, scotch & biais</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorTab('links')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    editorTab === 'links'
-                      ? 'bg-white text-zinc-950 shadow-xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
-                  }`}
-                >
-                  <Link2 className="w-3.5 h-3.5 text-blue-700" />
-                  <span>Réfs & Artiste ({editRefDriveIds.length})</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
-              {editorTab === 'collage' ? (
-                <>
-                  {/* Live Interactive Preview on Sketchbook Paper */}
-                  <div className="sketchbook-paper rounded-2xl border border-stone-300/90 p-6 sm:p-8 flex items-center justify-center overflow-hidden">
-                    <div
-                      className="relative w-52 sm:w-64 transition-transform duration-200"
-                      style={{
-                        transform: editTiltDeg !== 0 ? `rotate(${editTiltDeg}deg)` : undefined,
-                      }}
-                    >
-                      <BookTapeOverlay tapeStyle={editTapeStyle} compact />
-                      <BookStickerTag label={editPinnedSticker} />
-                      <div
-                        className={`relative ${
-                          editFrameStyle === 'polaroid'
-                            ? 'book-polaroid-paper rounded-xs border border-stone-200 p-2.5 pb-6'
-                            : editFrameStyle === 'torn_paper'
-                              ? 'book-frame-torn p-3'
-                              : editFrameStyle === 'minimal'
-                                ? 'bg-white rounded-md shadow-md p-1.5'
-                                : 'bg-white rounded-md border border-stone-300 shadow-md p-2.5'
-                        }`}
-                      >
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-stone-100 flex items-center justify-center">
-                          {editingEntry.src ? (
-                            <img
-                              src={editingEntry.src}
-                              alt={editingEntry.title}
-                              referrerPolicy="no-referrer"
-                              className="max-w-full max-h-full object-contain"
-                            />
-                          ) : (
-                            <BookOpen className="w-6 h-6 text-stone-400" />
-                          )}
-                        </div>
-                        {editFrameStyle === 'polaroid' && (
-                          <p className="pt-2 text-[11px] font-display font-bold text-stone-700 truncate">
-                            {editingEntry.title}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 1. Angle / Mise en biais */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label
-                        htmlFor="book-tilt-slider"
-                        className="text-xs font-bold text-zinc-800 flex items-center gap-1.5"
-                      >
-                        <RotateCw className="w-3.5 h-3.5 text-amber-700" />
-                        <span>Mettre en biais (angle)</span>
-                      </label>
-                      <span className="font-mono text-xs font-bold text-zinc-900 tabular-nums">
-                        {editTiltDeg > 0 ? `+${editTiltDeg}°` : `${editTiltDeg}°`}
-                      </span>
-                    </div>
-                    <input
-                      id="book-tilt-slider"
-                      type="range"
-                      min={-10}
-                      max={10}
-                      step={1}
-                      value={editTiltDeg}
-                      onChange={(e) => setEditTiltDeg(Number(e.target.value))}
-                      className="w-full accent-zinc-900 cursor-pointer"
-                    />
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {[-8, -5, -3, 0, 3, 5, 8].map((deg) => (
-                        <button
-                          key={deg}
-                          type="button"
-                          onClick={() => setEditTiltDeg(deg)}
-                          className={`px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-mono font-semibold transition-colors tabular-nums cursor-pointer ${
-                            editTiltDeg === deg
-                              ? 'bg-zinc-950 text-white border-zinc-950'
-                              : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                          }`}
-                        >
-                          {deg === 0 ? 'Droit (0°)' : deg > 0 ? `+${deg}°` : `${deg}°`}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* 2. Scotch / Washi Tape Picker */}
-                  <div className="space-y-2">
-                    <p className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
-                      <Scissors className="w-3.5 h-3.5 text-blue-700" />
-                      <span>Scotch & Washi tape</span>
-                    </p>
-                    <div className="grid grid-cols-3 gap-2">
-                      {TAPE_OPTIONS.map((opt) => {
-                        const selected = editTapeStyle === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setEditTapeStyle(opt.id)}
-                            className={`flex flex-col items-center gap-1.5 p-2.5 rounded-xl border-2 text-xs font-semibold transition-all cursor-pointer ${
-                              selected
-                                ? 'border-blue-700 bg-blue-50/70 text-zinc-950'
-                                : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
-                            }`}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={`block w-14 h-3.5 rounded-[2px] ${
-                                opt.id !== 'none' ? 'book-tape-strip' : ''
-                              } ${opt.swatchClass}`}
-                            />
-                            <span className="truncate max-w-full">{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 3. Frame Style Picker */}
-                  <div className="space-y-2">
-                    <p className="text-xs font-bold text-zinc-800">Style de cadre papier</p>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {FRAME_OPTIONS.map((opt) => {
-                        const selected = editFrameStyle === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setEditFrameStyle(opt.id)}
-                            className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
-                              selected
-                                ? 'border-blue-700 bg-blue-50/70'
-                                : 'border-zinc-200 hover:border-zinc-300 bg-white'
-                            }`}
-                          >
-                            <span className="block text-xs font-bold text-zinc-900">
-                              {opt.label}
-                            </span>
-                            <span className="block text-[10px] text-zinc-500 mt-0.5">
-                              {opt.hint}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 4. Optional Handwritten Sticker Tag & Spotlight Toggle */}
-                  <div className="space-y-2.5">
-                    <label
-                      htmlFor="book-sticker-input"
-                      className="text-xs font-bold text-zinc-800 flex items-center gap-1.5"
-                    >
-                      <Sticker className="w-3.5 h-3.5 text-amber-700" />
-                      <span>Étiquette collée (optionnel)</span>
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setEditPinnedSticker('')}
-                        className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                          !editPinnedSticker
-                            ? 'bg-zinc-950 text-white border-zinc-950'
-                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                        }`}
-                      >
-                        Aucune
-                      </button>
-                      {STICKER_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setEditPinnedSticker(preset)}
-                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                            editPinnedSticker === preset
-                              ? 'bg-amber-200 text-stone-950 border-amber-400'
-                              : 'bg-amber-50/60 hover:bg-amber-100/80 text-stone-800 border-amber-200'
-                          }`}
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      id="book-sticker-input"
-                      type="text"
-                      maxLength={28}
-                      value={editPinnedSticker}
-                      onChange={(e) => setEditPinnedSticker(e.target.value)}
-                      placeholder="Ou écrivez un petit mot (ex. Vacances 2026)…"
-                      className="w-full px-3 py-2 min-h-[40px] rounded-xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
-                    />
-                  </div>
-
-                  {editingEntry.references.length === 0 && (
-                    <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-50 border border-zinc-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={editForceOwnSpread}
-                        onChange={(e) => setEditForceOwnSpread(e.target.checked)}
-                        className="w-4 h-4 rounded accent-blue-700"
-                      />
-                      <span className="text-xs font-semibold text-zinc-800">
-                        Mettre ce dessin seul en vedette sur sa propre grande page
-                      </span>
-                    </label>
-                  )}
-                </>
-              ) : (
-                <>
-                  {/* 1. Artist Picker */}
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
-                      <User className="w-3.5 h-3.5 text-blue-700" />
-                      <span>Artiste qui a réalisé ce dessin</span>
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      {artists.map((artist) => {
-                        const selected =
-                          normalizeWordKey(editArtistName) === normalizeWordKey(artist.name);
-                        const style = ARTIST_COLOR_STYLES[artist.color];
-                        return (
-                          <button
-                            key={artist.id}
-                            type="button"
-                            onClick={() => setEditArtistName(artist.name)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                              selected
-                                ? 'bg-zinc-950 text-white border-zinc-950'
-                                : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200'
-                            }`}
-                          >
-                            <span className={`w-2.5 h-2.5 rounded-full ${style.swatch}`} />
-                            <span>{artist.name}</span>
-                            {selected && <Check className="w-3.5 h-3.5" />}
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={() => setEditArtistName('Famille')}
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                          normalizeWordKey(editArtistName) === 'famille'
-                            ? 'bg-zinc-950 text-white border-zinc-950'
-                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
-                        }`}
-                      >
-                        <span>Famille / Collectif</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 2. Mission Linker */}
-                  {acceptedMissions.length > 0 && (
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="book-mission-link-select"
-                        className="text-xs font-bold text-zinc-800 block"
-                      >
-                        Relier à une fiche mission (récupère automatiquement ses références & défis)
-                      </label>
-                      <select
-                        id="book-mission-link-select"
-                        value={editMissionId}
-                        onChange={(e) => setEditMissionId(e.target.value)}
-                        className="w-full px-3 py-2.5 min-h-[42px] rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
-                      >
-                        <option value="">Aucune mission liée</option>
-                        {acceptedMissions.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.artistName} — {m.prompt.title}
-                            {m.referenceImages && m.referenceImages.length > 0
-                              ? ` (${m.referenceImages.length} réf${m.referenceImages.length > 1 ? 's' : ''})`
-                              : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {/* 3. Google Drive /réf Image Picker + Direct Upload */}
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
-                        <Pin className="w-3.5 h-3.5 text-rose-600" />
-                        <span>
-                          Images de référence à épingler autour ({editRefDriveIds.length}{' '}
-                          sélectionnée{editRefDriveIds.length > 1 ? 's' : ''})
-                        </span>
-                      </p>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {editRefDriveIds.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setEditRefDriveIds([])}
-                            className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
-                          >
-                            Tout détacher
-                          </button>
-                        )}
-                        {driveRefFiles.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setEditShowAllDriveRefs((v) => !v)}
-                            className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
-                          >
-                            {editShowAllDriveRefs
-                              ? `Filtrer sur ${editArtistName || 'cet artiste'}`
-                              : `Voir toutes les réfs Drive (${driveRefFiles.length})`}
-                          </button>
-                        )}
-
-                        {driveToken && (
-                          <>
-                            <input
-                              ref={newRefFileInputRef}
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => void handleUploadNewRefForEntry(e)}
-                              className="hidden"
-                            />
-                            <button
-                              type="button"
-                              disabled={isUploadingNewRef}
-                              onClick={() => newRefFileInputRef.current?.click()}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              {isUploadingNewRef ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Upload className="w-3.5 h-3.5" />
-                              )}
-                              <span>Ajouter une réf dans Drive</span>
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {(() => {
-                      const targetNorm = normalizeWordKey(editArtistName);
-                      const visibleRefFiles =
-                        editShowAllDriveRefs || !targetNorm || targetNorm === 'famille'
-                          ? driveRefFiles
-                          : driveRefFiles.filter((rf) => {
-                              const rfNorm = normalizeWordKey(
-                                rf.childFolderName || rf.appProperties?.artistName || ''
-                              );
-                              return (
-                                !rfNorm ||
-                                rfNorm === targetNorm ||
-                                editRefDriveIds.includes(rf.id)
-                              );
-                            });
-
-                      if (visibleRefFiles.length === 0) {
-                        return (
-                          <div className="rounded-2xl border border-dashed border-zinc-300 bg-zinc-50 p-4 text-center space-y-1.5">
-                            <p className="text-xs font-semibold text-zinc-700">
-                              {driveRefFiles.length > 0
-                                ? `Aucune image de référence trouvée dans le dossier « ${editArtistName} / réf ».`
-                                : 'Aucune image trouvée dans les dossiers « /réf » de Google Drive.'}
-                            </p>
-                            {driveRefFiles.length > 0 && !editShowAllDriveRefs && (
-                              <button
-                                type="button"
-                                onClick={() => setEditShowAllDriveRefs(true)}
-                                className="text-xs font-bold text-blue-700 hover:underline cursor-pointer"
-                              >
-                                Afficher les {driveRefFiles.length} références des autres dossiers
-                              </button>
-                            )}
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[260px] overflow-y-auto pr-1">
-                          {visibleRefFiles.map((rf) => {
-                            const checked = editRefDriveIds.includes(rf.id);
-                            const thumb = driveBlobUrls[rf.id] || '';
-                            const refOwner =
-                              rf.childFolderName || rf.appProperties?.artistName || 'Drive';
-                            return (
-                              <button
-                                key={rf.id}
-                                type="button"
-                                onClick={() => toggleEditRefDriveId(rf.id)}
-                                className={`relative rounded-xl border-2 p-1.5 text-left transition-all cursor-pointer ${
-                                  checked
-                                    ? 'border-blue-700 bg-blue-50/70'
-                                    : 'border-zinc-200 hover:border-zinc-300 bg-white'
-                                }`}
-                              >
-                                <div className="relative aspect-[4/3] rounded-lg overflow-hidden bg-zinc-100 flex items-center justify-center">
-                                  {thumb ? (
-                                    <img
-                                      src={thumb}
-                                      alt={rf.name}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <Loader2 className="w-4 h-4 text-zinc-400 animate-spin" />
-                                  )}
-                                  {checked && (
-                                    <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-blue-700 text-white flex items-center justify-center shadow">
-                                      <Check className="w-3.5 h-3.5" />
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="mt-1.5 text-[11px] font-bold text-zinc-900 truncate">
-                                  {cleanDrawingTitle(rf.name)}
-                                </p>
-                                <p className="text-[10px] text-zinc-500 truncate">{refOwner} / réf</p>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  {linkModalFeedback && (
-                    <p className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                      {linkModalFeedback}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className="px-5 sm:px-6 py-4 border-t border-zinc-200 bg-zinc-50 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setEditingEntryKey(null)}
-                disabled={isSavingLink}
-                className="px-4 py-2.5 min-h-[42px] rounded-xl bg-white hover:bg-zinc-100 border border-zinc-200 text-xs font-bold text-zinc-700 cursor-pointer"
-              >
-                Annuler
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSaveEntryLinks()}
-                disabled={isSavingLink}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
-              >
-                {isSavingLink ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Check className="w-3.5 h-3.5" />
-                )}
-                <span>Enregistrer dans le Book</span>
-              </button>
-            </div>
-          </div>
-        </div>
+          initialTab={editorInitialTab}
+          initialStyle={resolveEffectiveCollageStyle(
+            editingEntry.drawingKey,
+            entryOrderIndexMap.get(editingEntry.drawingKey) ?? 0,
+            bookLinks[editingEntry.drawingKey],
+            bookStyle
+          )}
+          initialArtistName={bookLinks[editingEntry.drawingKey]?.artistName || editingEntry.artistName}
+          initialMissionId={bookLinks[editingEntry.drawingKey]?.missionId || editingEntry.missionId || ''}
+          initialRefDriveIds={Array.from(
+            new Set([
+              ...(bookLinks[editingEntry.drawingKey]?.refDriveFileIds ?? []),
+              ...editingEntry.references
+                .map((r) => r.driveFileId)
+                .filter((id): id is string => Boolean(id)),
+            ])
+          )}
+          artists={artists}
+          acceptedMissions={acceptedMissions}
+          driveRefFiles={driveRefFiles}
+          driveBlobUrls={driveBlobUrls}
+          driveToken={driveToken}
+          firestoreConnected={firestoreConnected}
+          isSaving={isSavingLink}
+          isUploadingRef={isUploadingNewRef}
+          feedback={linkModalFeedback}
+          onUploadRefFile={handleUploadNewRefForEntry}
+          onSave={handleSaveEntryStudio}
+          onClose={() => setEditingEntryKey(null)}
+        />
       )}
     </div>
   );

@@ -277,7 +277,7 @@
     },
     "FamilyBookLinks": {
       "title": "FamilyBookLinks",
-      "description": "Cloud-synced mapping linking sketchbook drawings (by Drive file ID or local photo ID) to their artist, missionId, Drive /réf IDs, and per-drawing scrapbook/collage styling (tilt, masking tape, frame, sticker, own spread).",
+      "description": "Cloud-synced mapping linking sketchbook drawings (by Drive file ID or local photo ID) to their artist, missionId, Drive /réf IDs, and per-drawing framing/zoom/collage/typography/sticker styling.",
       "type": "object",
       "properties": {
         "ownerUid": {
@@ -288,7 +288,7 @@
         },
         "links": {
           "type": "object",
-          "description": "Bounded map (max 250 entries) keyed by drawing key, each holding optional artistName, missionId, refDriveFileIds (max 12), tiltDeg (-12..12), tapeStyle, frameStyle, collageScale, pinnedSticker, forceOwnSpread, and updatedAtIso."
+          "description": "Bounded map (max 250 entries) keyed by drawing key, each holding optional artistName, missionId, refDriveFileIds (max 12), hiddenRefIds, tiltDeg (-12..12), tapeStyle, frameStyle, collageScale, pinnedSticker, stickerId, forceOwnSpread, imageFit, imageZoom, imagePosX/Y, aspectRatio, imageFilter, customTitle, characterName, captionText, titleFont, and updatedAtIso."
         },
         "createdAt": {
           "type": "string",
@@ -305,7 +305,7 @@
     },
     "FamilyBookLayout": {
       "title": "FamilyBookLayout",
-      "description": "Cloud-synced Mon Book presentation config: sort mode (newest, oldest, custom), classic vs collage scrapbook style, custom drawing/page order, and explicit page breaks.",
+      "description": "Cloud-synced Mon Book presentation config: sort mode (newest, oldest, custom), classic vs collage scrapbook style, custom drawing/page order, explicit page breaks, and per-spread customizations (paper texture, multi-drawing layout, headings, text notes, stickers).",
       "type": "object",
       "properties": {
         "ownerUid": {
@@ -331,6 +331,10 @@
         "pageBreakBeforeKeys": {
           "type": "array",
           "description": "Bounded list (max 120) of drawing keys that start a fresh double-page spread."
+        },
+        "spreadStyles": {
+          "type": "object",
+          "description": "Optional bounded map (max 80 spreads) keyed by spread key holding paper texture, layout template, heading/subtitle, free-placed text notes, and illustrated stickers."
         },
         "createdAt": {
           "type": "string",

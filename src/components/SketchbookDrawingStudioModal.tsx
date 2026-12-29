@@ -1,0 +1,1145 @@
+import React, { useRef, useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  Crop,
+  Link2,
+  Loader2,
+  Move,
+  Pin,
+  RotateCcw,
+  RotateCw,
+  Scissors,
+  Sparkles,
+  Sticker,
+  Type,
+  Upload,
+  User,
+  X,
+  ZoomIn,
+} from 'lucide-react';
+import {
+  AcceptedMission,
+  Artist,
+  BookAspectRatio,
+  BookDrawingLink,
+  BookFontStyle,
+  BookFrameStyle,
+  BookImageFilter,
+  BookImageFit,
+  BookStickerId,
+  BookTapeStyle,
+} from '../types';
+import { ARTIST_COLOR_STYLES, normalizeWordKey } from '../data/carnageData';
+import { DriveDrawingFile } from '../services/googleDrive';
+import {
+  BookStickerTag,
+  BookTapeOverlay,
+  EffectiveCollageStyle,
+  FRAME_OPTIONS,
+  getFrameWrapperClasses,
+  STICKER_PRESETS,
+  TAPE_OPTIONS,
+} from './SketchbookCollageDecor';
+import {
+  ASPECT_RATIO_OPTIONS,
+  BOOK_STICKERS,
+  BookStickerGraphic,
+  FONT_OPTIONS,
+  getAspectRatioClass,
+  getFontClass,
+  getImageFilterCss,
+  IMAGE_FILTER_OPTIONS,
+} from './SketchbookStickers';
+
+export type DrawingStudioTab = 'crop' | 'collage' | 'links';
+
+export interface DrawingStudioEntryInfo {
+  drawingKey: string;
+  title: string;
+  artistName: string;
+  src: string;
+  driveFileId?: string;
+  missionId?: string;
+  referenceCount: number;
+}
+
+export interface DrawingStudioSavePayload {
+  artistName: string;
+  missionId: string;
+  refDriveFileIds: string[];
+  linkPatch: BookDrawingLink;
+}
+
+interface SketchbookDrawingStudioModalProps {
+  entry: DrawingStudioEntryInfo;
+  initialTab: DrawingStudioTab;
+  initialStyle: EffectiveCollageStyle;
+  initialArtistName: string;
+  initialMissionId: string;
+  initialRefDriveIds: string[];
+  artists: Artist[];
+  acceptedMissions: AcceptedMission[];
+  driveRefFiles: DriveDrawingFile[];
+  driveBlobUrls: Record<string, string>;
+  driveToken: string | null;
+  firestoreConnected: boolean;
+  isSaving: boolean;
+  isUploadingRef: boolean;
+  feedback: string | null;
+  onUploadRefFile: (
+    file: File,
+    artistName: string,
+    missionId: string,
+    onAddedId: (fileId: string) => void
+  ) => Promise<void>;
+  onSave: (payload: DrawingStudioSavePayload) => Promise<void>;
+  onClose: () => void;
+}
+
+function cleanRefFileTitle(raw: string): string {
+  return raw
+    .replace(/^\d{4}-\d{2}-\d{2}\s*[-_]\s*/, '')
+    .replace(/\.[^/.]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export const SketchbookDrawingStudioModal: React.FC<SketchbookDrawingStudioModalProps> = ({
+  entry,
+  initialTab,
+  initialStyle,
+  initialArtistName,
+  initialMissionId,
+  initialRefDriveIds,
+  artists,
+  acceptedMissions,
+  driveRefFiles,
+  driveBlobUrls,
+  driveToken,
+  firestoreConnected,
+  isSaving,
+  isUploadingRef,
+  feedback,
+  onUploadRefFile,
+  onSave,
+  onClose,
+}) => {
+  const [tab, setTab] = useState<DrawingStudioTab>(initialTab);
+
+  // Framing & Zoom state
+  const [imageFit, setImageFit] = useState<BookImageFit>(initialStyle.imageFit);
+  const [imageZoom, setImageZoom] = useState<number>(initialStyle.imageZoom);
+  const [imagePosX, setImagePosX] = useState<number>(initialStyle.imagePosX);
+  const [imagePosY, setImagePosY] = useState<number>(initialStyle.imagePosY);
+  const [aspectRatio, setAspectRatio] = useState<BookAspectRatio>(initialStyle.aspectRatio);
+  const [imageFilter, setImageFilter] = useState<BookImageFilter>(initialStyle.imageFilter);
+
+  // Collage, Typography & Stickers state
+  const [tiltDeg, setTiltDeg] = useState<number>(initialStyle.tiltDeg);
+  const [tapeStyle, setTapeStyle] = useState<BookTapeStyle>(initialStyle.tapeStyle);
+  const [frameStyle, setFrameStyle] = useState<BookFrameStyle>(initialStyle.frameStyle);
+  const [customTitle, setCustomTitle] = useState<string>(initialStyle.customTitle);
+  const [characterName, setCharacterName] = useState<string>(initialStyle.characterName);
+  const [captionText, setCaptionText] = useState<string>(initialStyle.captionText);
+  const [titleFont, setTitleFont] = useState<BookFontStyle>(initialStyle.titleFont);
+  const [stickerId, setStickerId] = useState<BookStickerId | undefined>(initialStyle.stickerId);
+  const [pinnedSticker, setPinnedSticker] = useState<string>(initialStyle.pinnedSticker);
+  const [forceOwnSpread, setForceOwnSpread] = useState<boolean>(initialStyle.forceOwnSpread);
+
+  // Links & Artist state
+  const [artistName, setArtistName] = useState<string>(initialArtistName);
+  const [missionId, setMissionId] = useState<string>(initialMissionId);
+  const [refDriveIds, setRefDriveIds] = useState<string[]>(initialRefDriveIds);
+  const [showAllDriveRefs, setShowAllDriveRefs] = useState<boolean>(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewFrameRef = useRef<HTMLDivElement | null>(null);
+  const panDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origPosX: number;
+    origPosY: number;
+  } | null>(null);
+
+  const displayTitle = customTitle.trim() || entry.title;
+  const isPolaroid = frameStyle === 'polaroid';
+  const showPhotoCorners = frameStyle === 'photo_corners';
+
+  // Drag directly inside the live frame preview to pan/reframe the drawing
+  const handlePreviewPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!entry.src) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    panDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPosX: imagePosX,
+      origPosY: imagePosY,
+    };
+  };
+
+  const handlePreviewPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    const box = previewFrameRef.current;
+    if (!drag || !box || drag.pointerId !== e.pointerId) return;
+    const rect = box.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    // Moving mouse right shifts the image right -> focal point (objectPosition / translate) shifts
+    const sensitivity = 110 / Math.max(1, imageZoom);
+    const dxPct = ((e.clientX - drag.startX) / rect.width) * sensitivity;
+    const dyPct = ((e.clientY - drag.startY) / rect.height) * sensitivity;
+
+    const nextX = Math.max(0, Math.min(100, Math.round((drag.origPosX - dxPct) * 10) / 10));
+    const nextY = Math.max(0, Math.min(100, Math.round((drag.origPosY - dyPct) * 10) / 10));
+    setImagePosX(nextX);
+    setImagePosY(nextY);
+  };
+
+  const handlePreviewPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (panDragRef.current?.pointerId === e.pointerId) {
+      panDragRef.current = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
+  };
+
+  const handleRecenter = () => {
+    setImageZoom(1);
+    setImagePosX(50);
+    setImagePosY(50);
+  };
+
+  const toggleRefDriveId = (fileId: string) => {
+    setRefDriveIds((prev) =>
+      prev.includes(fileId) ? prev.filter((id) => id !== fileId) : [...prev, fileId]
+    );
+  };
+
+  const handleSubmit = async () => {
+    await onSave({
+      artistName: artistName.trim() || entry.artistName,
+      missionId,
+      refDriveFileIds: refDriveIds,
+      linkPatch: {
+        artistName: artistName.trim() || entry.artistName,
+        missionId: missionId || undefined,
+        refDriveFileIds: refDriveIds,
+        refsManualOverride: true,
+        tiltDeg,
+        tapeStyle,
+        frameStyle,
+        pinnedSticker: pinnedSticker.trim() || undefined,
+        stickerId,
+        forceOwnSpread,
+        imageFit,
+        imageZoom,
+        imagePosX,
+        imagePosY,
+        aspectRatio,
+        imageFilter,
+        customTitle: customTitle.trim() || undefined,
+        characterName: characterName.trim() || undefined,
+        captionText: captionText.trim() || undefined,
+        titleFont,
+      },
+    });
+  };
+
+  // Compute CSS image transform matching how SketchbookView renders the drawing
+  const panOffsetX = (50 - imagePosX) * 0.65;
+  const panOffsetY = (50 - imagePosY) * 0.65;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Personnaliser le dessin dans Mon Book"
+      className="fixed inset-0 z-50 bg-zinc-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSaving) {
+          onClose();
+        }
+      }}
+    >
+      <div className="bg-white rounded-3xl border border-zinc-200 shadow-2xl w-full max-w-3xl max-h-[93vh] flex flex-col overflow-hidden">
+        {/* Header + 3 Tabs */}
+        <div className="px-5 sm:px-6 pt-4 pb-3 border-b border-zinc-200 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-blue-700">
+                Studio du Book · {firestoreConnected ? 'Synchronisé cloud' : 'Local'}
+              </p>
+              <h2 className="font-display font-extrabold text-lg text-zinc-950 truncate">
+                {displayTitle}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer"
+              className="w-9 h-9 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-100 rounded-xl w-fit">
+            <button
+              type="button"
+              onClick={() => setTab('crop')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                tab === 'crop'
+                  ? 'bg-white text-zinc-950 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-950'
+              }`}
+            >
+              <Crop className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Cadrage &amp; Zoom</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('collage')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                tab === 'collage'
+                  ? 'bg-white text-zinc-950 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-950'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+              <span>Collage, Texte &amp; Stickers</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('links')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                tab === 'links'
+                  ? 'bg-white text-zinc-950 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-950'
+              }`}
+            >
+              <Link2 className="w-3.5 h-3.5 text-blue-700" />
+              <span>Réfs &amp; Artiste ({refDriveIds.length})</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
+          {/* Interactive Live Preview (shown on Crop & Collage tabs) */}
+          {tab !== 'links' && (
+            <div className="sketchbook-paper rounded-2xl border border-stone-300/90 p-5 sm:p-7 flex flex-col items-center justify-center gap-3 overflow-hidden">
+              <div
+                className="relative w-60 sm:w-72 transition-transform duration-200"
+                style={{
+                  transform: tiltDeg !== 0 ? `rotate(${tiltDeg}deg)` : undefined,
+                }}
+              >
+                <BookTapeOverlay tapeStyle={tapeStyle} compact />
+                <BookStickerTag label={pinnedSticker} />
+                {stickerId && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-5 -right-5 z-30 rotate-12"
+                  >
+                    <BookStickerGraphic stickerId={stickerId} size={52} />
+                  </span>
+                )}
+
+                <div className={`relative ${getFrameWrapperClasses(frameStyle, true)}`}>
+                  {showPhotoCorners && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1.5 left-1.5 w-3 h-3 border-t-2 border-l-2 border-stone-400/75"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1.5 right-1.5 w-3 h-3 border-t-2 border-r-2 border-stone-400/75"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute bottom-1.5 left-1.5 w-3 h-3 border-b-2 border-l-2 border-stone-400/75"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute bottom-1.5 right-1.5 w-3 h-3 border-b-2 border-r-2 border-stone-400/75"
+                      />
+                    </>
+                  )}
+
+                  <div
+                    ref={previewFrameRef}
+                    onPointerDown={handlePreviewPointerDown}
+                    onPointerMove={handlePreviewPointerMove}
+                    onPointerUp={handlePreviewPointerUp}
+                    className={`relative w-full ${getAspectRatioClass(aspectRatio)} overflow-hidden bg-stone-100 flex items-center justify-center select-none touch-none ${
+                      entry.src ? 'cursor-grab active:cursor-grabbing' : ''
+                    }`}
+                  >
+                    {entry.src ? (
+                      <img
+                        src={entry.src}
+                        alt={displayTitle}
+                        draggable={false}
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full ${
+                          imageFit === 'cover' ? 'object-cover' : 'object-contain'
+                        } transition-none`}
+                        style={{
+                          objectPosition: `${imagePosX}% ${imagePosY}%`,
+                          transform:
+                            imageZoom > 1 || (imageFit === 'contain' && (imagePosX !== 50 || imagePosY !== 50))
+                              ? `scale(${imageZoom}) translate(${panOffsetX}%, ${panOffsetY}%)`
+                              : undefined,
+                          filter: getImageFilterCss(imageFilter),
+                        }}
+                      />
+                    ) : (
+                      <BookOpen className="w-6 h-6 text-stone-400" />
+                    )}
+
+                    {/* Character nameplate ribbon preview */}
+                    {characterName.trim() && (
+                      <span
+                        className={`pointer-events-none absolute bottom-2 left-2 max-w-[85%] truncate px-2.5 py-0.5 bg-stone-950/90 text-amber-300 border border-amber-300/40 rounded-xs text-xs shadow-md ${getFontClass(titleFont)}`}
+                      >
+                        {characterName.trim()}
+                      </span>
+                    )}
+                  </div>
+
+                  {isPolaroid && (
+                    <div className="pt-2 px-0.5 flex items-baseline justify-between gap-2">
+                      <p className={`text-xs text-stone-800 truncate ${getFontClass(titleFont)}`}>
+                        {displayTitle}
+                      </p>
+                      <span className="text-[10px] font-mono text-stone-400 shrink-0">
+                        {artistName}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-stone-600">
+                <span className="inline-flex items-center gap-1">
+                  <Move className="w-3.5 h-3.5 text-stone-500" />
+                  Glisse l&apos;image dans le cadre pour recadrer
+                </span>
+                {(imageZoom !== 1 || imagePosX !== 50 || imagePosY !== 50) && (
+                  <button
+                    type="button"
+                    onClick={handleRecenter}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-stone-300 text-stone-800 hover:bg-stone-100 font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Recentrer
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 1: CROP, ZOOM & FILTER */}
+          {tab === 'crop' && (
+            <div className="space-y-5">
+              {/* Fit Mode: Contain vs Cover */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-800">Adaptation dans le cadre</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setImageFit('contain')}
+                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                      imageFit === 'contain'
+                        ? 'border-blue-700 bg-blue-50/70'
+                        : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                    }`}
+                  >
+                    <span className="block text-xs font-bold text-zinc-900">Adapter entier</span>
+                    <span className="block text-[11px] text-zinc-500 mt-0.5">
+                      Tout le dessin reste visible sans couper les bords
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImageFit('cover')}
+                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                      imageFit === 'cover'
+                        ? 'border-blue-700 bg-blue-50/70'
+                        : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                    }`}
+                  >
+                    <span className="block text-xs font-bold text-zinc-900">Remplir le cadre</span>
+                    <span className="block text-[11px] text-zinc-500 mt-0.5">
+                      Plein cadre style magazine (glisse pour ajuster)
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Zoom Slider */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="book-zoom-slider"
+                    className="text-xs font-bold text-zinc-800 flex items-center gap-1.5"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Zoom dans le cadre</span>
+                  </label>
+                  <span className="font-mono text-xs font-bold text-zinc-900 tabular-nums">
+                    {Math.round(imageZoom * 100)}%
+                  </span>
+                </div>
+                <input
+                  id="book-zoom-slider"
+                  type="range"
+                  min={1}
+                  max={2.5}
+                  step={0.05}
+                  value={imageZoom}
+                  onChange={(e) => setImageZoom(Number(e.target.value))}
+                  className="w-full accent-zinc-900 cursor-pointer"
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[1, 1.2, 1.4, 1.75, 2.2].map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => setImageZoom(z)}
+                      className={`px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-mono font-semibold tabular-nums cursor-pointer ${
+                        Math.abs(imageZoom - z) < 0.03
+                          ? 'bg-zinc-950 text-white border-zinc-950'
+                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                      }`}
+                    >
+                      {Math.round(z * 100)}%
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={handleRecenter}
+                    className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 text-xs font-semibold text-zinc-700 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Réinitialiser
+                  </button>
+                </div>
+              </div>
+
+              {/* Aspect Ratio */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-800">Format du cadre</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {ASPECT_RATIO_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setAspectRatio(opt.id)}
+                      className={`px-3 py-2.5 rounded-xl border-2 text-xs font-bold transition-all cursor-pointer ${
+                        aspectRatio === opt.id
+                          ? 'border-blue-700 bg-blue-50/70 text-zinc-950'
+                          : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Ink & Paper Image Filter */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-800">Ambiance photo / Encre</p>
+                <div className="flex flex-wrap gap-2">
+                  {IMAGE_FILTER_OPTIONS.map((flt) => (
+                    <button
+                      key={flt.id}
+                      type="button"
+                      onClick={() => setImageFilter(flt.id)}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                        imageFilter === flt.id
+                          ? 'bg-zinc-950 text-white border-zinc-950'
+                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                      }`}
+                    >
+                      {flt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: COLLAGE, TYPOGRAPHY, CHARACTER NAME & STICKERS */}
+          {tab === 'collage' && (
+            <div className="space-y-5">
+              {/* Character Nameplate + Custom Title + Caption */}
+              <div className="space-y-3 p-3.5 rounded-2xl bg-stone-50 border border-stone-200">
+                <p className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
+                  <Type className="w-3.5 h-3.5 text-blue-700" />
+                  <span>Textes, nom de personnage &amp; police stylisée</span>
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="book-character-input"
+                      className="block text-[11px] font-semibold text-zinc-600 mb-1"
+                    >
+                      Nom du personnage (badge sur le cadre)
+                    </label>
+                    <input
+                      id="book-character-input"
+                      type="text"
+                      maxLength={46}
+                      value={characterName}
+                      onChange={(e) => setCharacterName(e.target.value)}
+                      placeholder="Ex. Capitaine Moustache, Goku, Dragon Bleu..."
+                      className="w-full px-3 py-2 min-h-[40px] rounded-xl bg-white border border-zinc-300 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="book-custom-title-input"
+                      className="block text-[11px] font-semibold text-zinc-600 mb-1"
+                    >
+                      Titre affiché dans le book
+                    </label>
+                    <input
+                      id="book-custom-title-input"
+                      type="text"
+                      maxLength={78}
+                      value={customTitle}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      placeholder={entry.title}
+                      className="w-full px-3 py-2 min-h-[40px] rounded-xl bg-white border border-zinc-300 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="book-caption-input"
+                    className="block text-[11px] font-semibold text-zinc-600 mb-1"
+                  >
+                    Petite légende ou histoire du dessin (optionnel)
+                  </label>
+                  <input
+                    id="book-caption-input"
+                    type="text"
+                    maxLength={150}
+                    value={captionText}
+                    onChange={(e) => setCaptionText(e.target.value)}
+                    placeholder="Ex. Dessiné en 5 min avec des feutres posca !"
+                    className="w-full px-3 py-2 min-h-[40px] rounded-xl bg-white border border-zinc-300 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-zinc-600">Police stylisée</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {FONT_OPTIONS.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setTitleFont(f.id)}
+                        className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                          titleFont === f.id
+                            ? 'bg-zinc-950 text-white border-zinc-950'
+                            : 'bg-white text-zinc-800 border-zinc-200 hover:border-zinc-400'
+                        }`}
+                      >
+                        <span className={`block text-sm leading-tight ${f.className}`}>
+                          {f.sample}
+                        </span>
+                        <span
+                          className={`block text-[10px] mt-0.5 ${
+                            titleFont === f.id ? 'text-zinc-300' : 'text-zinc-500'
+                          }`}
+                        >
+                          {f.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Tilt Angle */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="book-tilt-slider"
+                    className="text-xs font-bold text-zinc-800 flex items-center gap-1.5"
+                  >
+                    <RotateCw className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Mettre en biais (angle)</span>
+                  </label>
+                  <span className="font-mono text-xs font-bold text-zinc-900 tabular-nums">
+                    {tiltDeg > 0 ? `+${tiltDeg}°` : `${tiltDeg}°`}
+                  </span>
+                </div>
+                <input
+                  id="book-tilt-slider"
+                  type="range"
+                  min={-10}
+                  max={10}
+                  step={1}
+                  value={tiltDeg}
+                  onChange={(e) => setTiltDeg(Number(e.target.value))}
+                  className="w-full accent-zinc-900 cursor-pointer"
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[-8, -5, -3, 0, 3, 5, 8].map((deg) => (
+                    <button
+                      key={deg}
+                      type="button"
+                      onClick={() => setTiltDeg(deg)}
+                      className={`px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-mono font-semibold transition-colors tabular-nums cursor-pointer ${
+                        tiltDeg === deg
+                          ? 'bg-zinc-950 text-white border-zinc-950'
+                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                      }`}
+                    >
+                      {deg === 0 ? 'Droit (0°)' : deg > 0 ? `+${deg}°` : `${deg}°`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Tape, Washi, Pushpins & Paperclip */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
+                  <Scissors className="w-3.5 h-3.5 text-blue-700" />
+                  <span>Scotch, Washi tape, Punaises &amp; Trombone</span>
+                </p>
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {TAPE_OPTIONS.map((opt) => {
+                    const selected = tapeStyle === opt.id;
+                    const isRoundPin = opt.id === 'pushpin_red' || opt.id === 'pushpin_gold';
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setTapeStyle(opt.id)}
+                        className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border-2 text-[11px] font-semibold transition-all cursor-pointer ${
+                          selected
+                            ? 'border-blue-700 bg-blue-50/70 text-zinc-950'
+                            : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`block ${
+                            isRoundPin ? 'w-4 h-4 rounded-full' : 'w-12 h-3.5 rounded-[2px]'
+                          } ${
+                            opt.id !== 'none' && !isRoundPin && opt.id !== 'paperclip'
+                              ? 'book-tape-strip'
+                              : ''
+                          } ${opt.swatchClass}`}
+                        />
+                        <span className="truncate max-w-full">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 8 Paper Frame Styles */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-800">Style de cadre papier</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {FRAME_OPTIONS.map((opt) => {
+                    const selected = frameStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setFrameStyle(opt.id)}
+                        className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                          selected
+                            ? 'border-blue-700 bg-blue-50/70'
+                            : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                        }`}
+                      >
+                        <span className="block text-xs font-bold text-zinc-900">{opt.label}</span>
+                        <span className="block text-[10px] text-zinc-500 mt-0.5">{opt.hint}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Illustrated SVG Sticker Badge on the Frame */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
+                    <Sticker className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Sticker illustré sur le cadre</span>
+                  </p>
+                  {stickerId && (
+                    <button
+                      type="button"
+                      onClick={() => setStickerId(undefined)}
+                      className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                    >
+                      Retirer le sticker
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                  {BOOK_STICKERS.map((st) => {
+                    const active = stickerId === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setStickerId(active ? undefined : st.id)}
+                        className={`flex flex-col items-center gap-0.5 p-1.5 rounded-xl border transition-all cursor-pointer ${
+                          active
+                            ? 'border-blue-700 bg-blue-50 ring-2 ring-blue-700/20'
+                            : 'border-zinc-200 bg-zinc-50 hover:bg-amber-50 hover:border-amber-300'
+                        }`}
+                      >
+                        <BookStickerGraphic stickerId={st.id} size={38} />
+                        <span className="text-[9px] font-semibold text-zinc-700 truncate max-w-full">
+                          {st.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Handwritten Label Tag */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="book-sticker-input"
+                  className="text-xs font-bold text-zinc-800 block"
+                >
+                  Étiquette papier collée (optionnel)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPinnedSticker('')}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      !pinnedSticker
+                        ? 'bg-zinc-950 text-white border-zinc-950'
+                        : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    Aucune
+                  </button>
+                  {STICKER_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setPinnedSticker(preset)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        pinnedSticker === preset
+                          ? 'bg-amber-200 text-stone-950 border-amber-400'
+                          : 'bg-amber-50/60 hover:bg-amber-100/80 text-stone-800 border-amber-200'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="book-sticker-input"
+                  type="text"
+                  maxLength={28}
+                  value={pinnedSticker}
+                  onChange={(e) => setPinnedSticker(e.target.value)}
+                  placeholder="Ou écrivez un petit mot (ex. Vacances 2026)…"
+                  className="w-full px-3 py-2 min-h-[40px] rounded-xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                />
+              </div>
+
+              {entry.referenceCount === 0 && (
+                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-50 border border-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={forceOwnSpread}
+                    onChange={(e) => setForceOwnSpread(e.target.checked)}
+                    className="w-4 h-4 rounded accent-blue-700"
+                  />
+                  <span className="text-xs font-semibold text-zinc-800">
+                    Mettre ce dessin seul en vedette sur sa propre grande page
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: REFS & ARTIST */}
+          {tab === 'links' && (
+            <div className="space-y-5">
+              {/* 1. Artist Picker */}
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-blue-700" />
+                  <span>Artiste qui a réalisé ce dessin</span>
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {artists.map((artist) => {
+                    const selected =
+                      normalizeWordKey(artistName) === normalizeWordKey(artist.name);
+                    const style = ARTIST_COLOR_STYLES[artist.color];
+                    return (
+                      <button
+                        key={artist.id}
+                        type="button"
+                        onClick={() => setArtistName(artist.name)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-zinc-950 text-white border-zinc-950'
+                            : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200'
+                        }`}
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full ${style.swatch}`} />
+                        <span>{artist.name}</span>
+                        {selected && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setArtistName('Famille')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                      normalizeWordKey(artistName) === 'famille'
+                        ? 'bg-zinc-950 text-white border-zinc-950'
+                        : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                    }`}
+                  >
+                    <span>Famille / Collectif</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Mission Linker */}
+              {acceptedMissions.length > 0 && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="book-mission-link-select"
+                    className="text-xs font-bold text-zinc-800 block"
+                  >
+                    Relier à une fiche mission (récupère automatiquement ses références &amp; défis)
+                  </label>
+                  <select
+                    id="book-mission-link-select"
+                    value={missionId}
+                    onChange={(e) => setMissionId(e.target.value)}
+                    className="w-full px-3 py-2.5 min-h-[42px] rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                  >
+                    <option value="">Aucune mission liée</option>
+                    {acceptedMissions.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.artistName} — {m.prompt.title}
+                        {m.referenceImages && m.referenceImages.length > 0
+                          ? ` (${m.referenceImages.length} réf${m.referenceImages.length > 1 ? 's' : ''})`
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* 3. Google Drive /réf Image Picker + Direct Upload */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
+                    <Pin className="w-3.5 h-3.5 text-rose-600" />
+                    <span>
+                      Images de référence à épingler autour ({refDriveIds.length} sélectionnée
+                      {refDriveIds.length > 1 ? 's' : ''})
+                    </span>
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {refDriveIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setRefDriveIds([])}
+                        className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                      >
+                        Tout détacher
+                      </button>
+                    )}
+                    {driveRefFiles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllDriveRefs((v) => !v)}
+                        className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                      >
+                        {showAllDriveRefs
+                          ? `Filtrer sur ${artistName || 'cet artiste'}`
+                          : `Voir toutes les réfs Drive (${driveRefFiles.length})`}
+                      </button>
+                    )}
+
+                    {driveToken && (
+                      <>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            void onUploadRefFile(
+                              file,
+                              artistName || entry.artistName || 'Famille',
+                              missionId,
+                              (newId) =>
+                                setRefDriveIds((prev) =>
+                                  prev.includes(newId) ? prev : [newId, ...prev]
+                                )
+                            );
+                          }}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          disabled={isUploadingRef}
+                          onClick={() => fileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isUploadingRef ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          <span>Ajouter une réf dans Drive</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {(() => {
+                  const targetNorm = normalizeWordKey(artistName);
+                  const visibleRefFiles =
+                    showAllDriveRefs || !targetNorm || targetNorm === 'famille'
+                      ? driveRefFiles
+                      : driveRefFiles.filter((rf) => {
+                          const rfNorm = normalizeWordKey(
+                            rf.childFolderName || rf.appProperties?.artistName || ''
+                          );
+                          return (
+                            !rfNorm || rfNorm === targetNorm || refDriveIds.includes(rf.id)
+                          );
+                        });
+
+                  if (visibleRefFiles.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-dashed border-zinc-300 bg-zinc-50 p-4 text-center space-y-1.5">
+                        <p className="text-xs font-semibold text-zinc-700">
+                          {driveRefFiles.length > 0
+                            ? `Aucune image de référence trouvée dans le dossier « ${artistName} / réf ».`
+                            : 'Aucune image trouvée dans les dossiers « /réf » de Google Drive.'}
+                        </p>
+                        {driveRefFiles.length > 0 && !showAllDriveRefs && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllDriveRefs(true)}
+                            className="text-xs font-bold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            Afficher les {driveRefFiles.length} références des autres dossiers
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[260px] overflow-y-auto pr-1">
+                      {visibleRefFiles.map((rf) => {
+                        const checked = refDriveIds.includes(rf.id);
+                        const thumb = driveBlobUrls[rf.id] || '';
+                        const refOwner =
+                          rf.childFolderName || rf.appProperties?.artistName || 'Drive';
+                        return (
+                          <button
+                            key={rf.id}
+                            type="button"
+                            onClick={() => toggleRefDriveId(rf.id)}
+                            className={`relative rounded-xl border-2 p-1.5 text-left transition-all cursor-pointer ${
+                              checked
+                                ? 'border-blue-700 bg-blue-50/70'
+                                : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                            }`}
+                          >
+                            <div className="relative aspect-[4/3] rounded-lg overflow-hidden bg-zinc-100 flex items-center justify-center">
+                              {thumb ? (
+                                <img
+                                  src={thumb}
+                                  alt={rf.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Loader2 className="w-4 h-4 text-zinc-400 animate-spin" />
+                              )}
+                              {checked && (
+                                <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-blue-700 text-white flex items-center justify-center shadow">
+                                  <Check className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1.5 text-[11px] font-bold text-zinc-900 truncate">
+                              {cleanRefFileTitle(rf.name)}
+                            </p>
+                            <p className="text-[10px] text-zinc-500 truncate">{refOwner} / réf</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {feedback && (
+                <p className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  {feedback}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 sm:px-6 py-4 border-t border-zinc-200 bg-zinc-50 flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSaving}
+            className="px-4 py-2.5 min-h-[42px] rounded-xl bg-white hover:bg-zinc-100 border border-zinc-200 text-xs font-bold text-zinc-700 cursor-pointer"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSubmit()}
+            disabled={isSaving}
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[42px] rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
+          >
+            {isSaving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Check className="w-3.5 h-3.5" />
+            )}
+            <span>Enregistrer dans le Book</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
